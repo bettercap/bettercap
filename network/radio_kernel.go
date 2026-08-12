@@ -3,6 +3,7 @@ package network
 import (
 	"fmt"
 	"net"
+	"strings"
 	"time"
 )
 
@@ -21,9 +22,16 @@ const kernelCaptureTimeout = 500 * time.Millisecond
 // It is the default on Linux and the reference behaviour every other backend
 // is expected to match.
 type kernelRadio struct {
-	name  string
-	iface *Endpoint
+	name           string
+	iface          *Endpoint
+	captureTimeout time.Duration
 }
+
+// SetCaptureTimeout overrides the capture read timeout used by Open. A zero
+// or negative value keeps the default (kernelCaptureTimeout). It lets callers
+// that need snappy frame delivery (e.g. the raw bruteforce backend) ask for a
+// shorter block than the default.
+func (r *kernelRadio) SetCaptureTimeout(d time.Duration) { r.captureTimeout = d }
 
 func newKernelRadio(name string) (Radio, error) {
 	iface, err := FindInterface(name)
@@ -53,7 +61,28 @@ func (r *kernelRadio) Channels() ([]int, error) {
 }
 
 func (r *kernelRadio) SetChannel(channel int) error {
-	return SetInterfaceChannel(r.name, channel)
+	// already there (e.g. pinned by another virtual interface on the same
+	// phy, as the raw bruteforce IBSS shadow / active monitor does): just
+	// record it and skip the set.
+	if GetInterfaceLiveChannel(r.name) == channel {
+		SetInterfaceCurrentChannel(r.name, channel)
+		return nil
+	}
+
+	err := SetInterfaceChannel(r.name, channel)
+	if err != nil && strings.Contains(err.Error(), "busy") {
+		// a managed interface that is up holds the channel context and
+		// refuses changes (EBUSY): take it down and retry, forcing monitor
+		// mode as a last resort (see #819).
+		Debug("set channel %d on %s failed (%v), deactivating and retrying", channel, r.name, err)
+		if DeactivateInterface(r.name) == nil {
+			err = SetInterfaceChannel(r.name, channel)
+		}
+		if err != nil && ForceMonitorMode(r.name) == nil {
+			err = SetInterfaceChannel(r.name, channel)
+		}
+	}
+	return err
 }
 
 func (r *kernelRadio) SetTxPower(txpower int) error {
@@ -75,6 +104,9 @@ func (r *kernelRadio) SetRegion(region string) error {
 func (r *kernelRadio) Open() (Handle, error) {
 	opts := CAPTURE_DEFAULTS
 	opts.Timeout = kernelCaptureTimeout
+	if r.captureTimeout > 0 {
+		opts.Timeout = r.captureTimeout
+	}
 	opts.Monitor = true
 
 	for retry := 0; ; retry++ {

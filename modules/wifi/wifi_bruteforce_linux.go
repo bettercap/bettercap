@@ -15,6 +15,13 @@ import (
 )
 
 func wifiBruteforce(mod *WiFiModule, job bruteforceJob) (bool, error) {
+	if mod.bruteforce.backend == bruteforceBackendRaw {
+		return wifiBruteforceRaw(mod, job)
+	}
+	return wifiBruteforceSupplicant(mod, job)
+}
+
+func wifiBruteforceSupplicant(mod *WiFiModule, job bruteforceJob) (bool, error) {
 	wpa_supplicant, err := exec.LookPath("wpa_supplicant")
 	if err != nil {
 		return false, errors.New("could not find wpa_supplicant in $PATH")

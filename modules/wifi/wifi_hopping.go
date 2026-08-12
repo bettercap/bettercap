@@ -42,11 +42,19 @@ func (mod *WiFiModule) tuneUnlocked(channel int, tune func(int) error) (mustStop
 			mod.Error("interface %s disconnected, stopping module", mod.iface.Name())
 			mustStop = true
 		} else {
-			mod.Warning("error while hopping to channel %d: %s", channel, err)
+			// throttle the warning on persistent failures
+			mod.hopErrors++
+			if mod.hopErrors == 1 || mod.hopErrors%50 == 0 {
+				mod.Warning("error while hopping to channel %d: %s (suppressing repeats, %d so far)", channel, err, mod.hopErrors)
+			} else {
+				mod.Debug("error while hopping to channel %d: %s", channel, err)
+			}
 		}
-	} else {
-		mod.State.Store("channel", channel)
+		return
 	}
+
+	mod.hopErrors = 0
+	mod.State.Store("channel", channel)
 
 	return
 }

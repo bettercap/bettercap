@@ -300,6 +300,19 @@ func ActivateInterface(name string) error {
 	return nil
 }
 
+func DeactivateInterface(name string) error {
+	if out, err := core.Exec("ifconfig", []string{name, "down"}); err != nil {
+		if out != "" {
+			return fmt.Errorf("%v: %s", err, out)
+		} else {
+			return err
+		}
+	} else if out != "" {
+		return fmt.Errorf("unexpected output while deactivating interface %s: %s", name, out)
+	}
+	return nil
+}
+
 func SetInterfaceTxPower(name string, txpower int) error {
 	return setInterfaceTxPower(name, &txpower)
 }

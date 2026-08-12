@@ -242,6 +242,19 @@ func Dot11ParseEncryption(packet gopacket.Packet, dot11 *layers.Dot11) (bool, st
 	if dot11.Flags.WEP() {
 		found = true
 		enc = "WEP"
+	} else {
+		// beacons and probe responses carry the privacy flag in the
+		// capability information field, not in the frame control
+		capability := uint16(0)
+		if beacon, ok := packet.Layer(layers.LayerTypeDot11MgmtBeacon).(*layers.Dot11MgmtBeacon); ok {
+			capability = beacon.Flags
+		} else if resp, ok := packet.Layer(layers.LayerTypeDot11MgmtProbeResp).(*layers.Dot11MgmtProbeResp); ok {
+			capability = resp.Flags
+		}
+		if capability&0x0010 != 0 { // privacy bit
+			found = true
+			enc = "WEP"
+		}
 	}
 
 	for _, layer := range packet.Layers() {

@@ -10,6 +10,13 @@ import (
 )
 
 func wifiBruteforce(mod *WiFiModule, job bruteforceJob) (bool, error) {
+	if mod.bruteforce.backend == bruteforceBackendRaw {
+		return wifiBruteforceRaw(mod, job)
+	}
+	return wifiBruteforceNetworkSetup(mod, job)
+}
+
+func wifiBruteforceNetworkSetup(mod *WiFiModule, job bruteforceJob) (bool, error) {
 	networksetup, err := exec.LookPath("networksetup")
 	if err != nil {
 		return false, errors.New("could not find networksetup in $PATH")

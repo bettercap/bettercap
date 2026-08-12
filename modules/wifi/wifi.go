@@ -30,6 +30,13 @@ import (
 	"github.com/evilsocket/islazy/str"
 )
 
+// captureTimeoutSetter is implemented by radios whose capture read timeout can
+// be tuned (the kernel radio). The raw bruteforce backend uses it to request a
+// shorter block than the default.
+type captureTimeoutSetter interface {
+	SetCaptureTimeout(time.Duration)
+}
+
 type WiFiModule struct {
 	session.SessionModule
 
@@ -75,6 +82,17 @@ type WiFiModule struct {
 	reads           *sync.WaitGroup
 	chanLock        *sync.Mutex
 	selector        *utils.ViewSelector
+
+	// raw monitor-mode bruteforce backend (wifi_bruteforce_raw.go)
+	rawRx             chan gopacket.Packet
+	rawTransport      *rawTransport
+	pcapTimeout       time.Duration
+	ibssShadow        bool
+	ibssShadowChannel int
+	ibssShadowOrigMAC net.HardwareAddr
+	activeMon         bool
+	noM1Streak        int
+	hopErrors         int
 }
 
 func NewWiFiModule(s *session.Session) *WiFiModule {
@@ -158,6 +176,11 @@ func NewWiFiModule(s *session.Session) *WiFiModule {
 	mod.AddParam(session.NewIntParameter("wifi.bruteforce.timeout",
 		fmt.Sprintf("%d", mod.bruteforce.timeout),
 		"Timeout in seconds for each association attempt."))
+
+	mod.AddParam(session.NewStringParameter("wifi.bruteforce.backend",
+		mod.bruteforce.backend,
+		"^(raw|wpa_supplicant)$",
+		"Backend for bruteforce attempts: 'raw' performs pure Go 802.11 authentication (WEP, WPA, WPA2 and WPA3-SAE) from the monitor interface - an IBSS shadow or active-monitor interface is created automatically so that frames are ACKed at the PHY level; 'wpa_supplicant' spawns the system wpa_supplicant on a managed interface."))
 
 	mod.AddHandler(session.NewModuleHandler("wifi.bruteforce on", "",
 		"Attempts to bruteforce WiFi authentication.",
@@ -744,6 +767,10 @@ func (mod *WiFiModule) configureLocked() (err error) {
 		}
 		mod.handle = handle
 	} else {
+		// NetworkManager fights monitor mode usage with scans and MAC
+		// changes: release the interface, best effort
+		mod.unmanageNetworkManager(ifName)
+
 		if mod.region != "" {
 			if err := mod.radio.SetRegion(mod.region); err != nil {
 				return err
@@ -774,6 +801,14 @@ func (mod *WiFiModule) configureLocked() (err error) {
 			}
 		}
 
+		// the raw bruteforce backend wants snappy frame delivery (short
+		// capture read timeout) to beat the AP's EAPOL retransmission
+		// timers; let the radio honor it when it can.
+		if mod.pcapTimeout > 0 {
+			if tunable, ok := mod.radio.(captureTimeoutSetter); ok {
+				tunable.SetCaptureTimeout(mod.pcapTimeout)
+			}
+		}
 		if mod.handle, err = mod.radio.Open(); err != nil {
 			return fmt.Errorf("error while opening radio %s: %s", ifName, err)
 		}
