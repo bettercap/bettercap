@@ -2,40 +2,62 @@ package wifi
 
 import (
 	"net"
+	"strings"
 	"time"
 
 	"github.com/bettercap/bettercap/v2/network"
 )
 
 func (mod *WiFiModule) isInterfaceConnected() bool {
-	ifaces, err := net.Interfaces()
-	if err != nil {
-		mod.Error("error while enumerating interfaces: %s", err)
-		return false
-	}
-
-	for _, iface := range ifaces {
-		if mod.iface.HwAddress == network.NormalizeMac(iface.HardwareAddr.String()) {
-			return true
-		}
-	}
-
-	return false
+	// check by index and not by MAC address: the MAC can legitimately
+	// change (NetworkManager randomization, IBSS shadow alignment), while
+	// the interface index only disappears when the device really is gone
+	_, err := net.InterfaceByIndex(mod.iface.Index)
+	return err == nil
 }
 
 func (mod *WiFiModule) hopUnlocked(channel int) (mustStop bool) {
 	// mod.Debug("hopping on channel %d", channel)
 
-	if err := network.SetInterfaceChannel(mod.iface.Name(), channel); err != nil {
+	if network.GetInterfaceLiveChannel(mod.iface.Name()) == channel {
+		// already there (e.g. pinned by another vif on the same phy)
+		mod.State.Store("channel", channel)
+		network.SetInterfaceCurrentChannel(mod.iface.Name(), channel)
+		return false
+	}
+
+	err := network.SetInterfaceChannel(mod.iface.Name(), channel)
+	if err != nil && strings.Contains(err.Error(), "busy") {
+		// a managed interface that is up holds the channel context and
+		// refuses changes (EBUSY): take it down and retry, forcing monitor
+		// mode as a last resort
+		mod.Debug("hop to channel %d failed (%v), deactivating %s and retrying", channel, err, mod.iface.Name())
+		if network.DeactivateInterface(mod.iface.Name()) == nil {
+			err = network.SetInterfaceChannel(mod.iface.Name(), channel)
+		}
+		if err != nil && network.ForceMonitorMode(mod.iface.Name()) == nil {
+			err = network.SetInterfaceChannel(mod.iface.Name(), channel)
+		}
+	}
+
+	if err != nil {
 		// check if the device has been disconnected
 		if mod.isInterfaceConnected() == false {
 			mod.Error("interface %s disconnected, stopping module", mod.iface.Name())
 			mustStop = true
 		} else {
-			mod.Warning("error while hopping to channel %d: %s", channel, err)
+			// throttle the warning on persistent failures
+			mod.hopErrors++
+			if mod.hopErrors == 1 || mod.hopErrors%50 == 0 {
+				mod.Warning("error while hopping to channel %d: %s (suppressing repeats, %d so far)", channel, err, mod.hopErrors)
+			} else {
+				mod.Debug("error while hopping to channel %d: %s", channel, err)
+			}
 		}
+		return
 	}
 
+	mod.hopErrors = 0
 	mod.State.Store("channel", channel)
 
 	return

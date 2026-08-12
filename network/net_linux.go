@@ -154,7 +154,7 @@ func iwSupportedFrequencies(iface string) ([]int, error) {
 func GetSupportedFrequencies(iface string) ([]int, error) {
 	var errs []string
 
-	// Prioritize modern 'iw' (nl80211) over legacy 'iwlist' (WEXT). 
+	// Prioritize modern 'iw' (nl80211) over legacy 'iwlist' (WEXT).
 	// See discussion: modern kernels/drivers often provide incomplete info via WEXT.
 	if core.HasBinary("iw") {
 		freqs, err := iwSupportedFrequencies(iface)

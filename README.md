@@ -49,7 +49,3 @@ bettercap is a powerful, easily extensible and portable framework written in Go 
 ## License
 
 `bettercap` is made with ♥ and released under the GPL 3 license.
-
-## Stargazers over time
-
-[![Stargazers over time](https://starchart.cc/bettercap/bettercap.svg)](https://starchart.cc/bettercap/bettercap)

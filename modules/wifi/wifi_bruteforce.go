@@ -5,10 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/bettercap/bettercap/v2/network"
+
+	"github.com/gopacket/gopacket"
+
 	"github.com/evilsocket/islazy/async"
 	"github.com/evilsocket/islazy/ops"
 	"github.com/evilsocket/islazy/str"
@@ -20,6 +24,15 @@ var (
 	errNotRunning     = errors.New("bruteforce not running")
 )
 
+const (
+	// bruteforceBackendRaw performs pure Go raw 802.11 authentication from
+	// the monitor interface.
+	bruteforceBackendRaw = "raw"
+	// bruteforceBackendSupplicant spawns the system wpa_supplicant on a
+	// managed interface.
+	bruteforceBackendSupplicant = "wpa_supplicant"
+)
+
 type bruteforceJob struct {
 	running  *atomic.Bool
 	done     *atomic.Uint64
@@ -27,6 +40,7 @@ type bruteforceJob struct {
 	essid    string
 	password string
 	timeout  time.Duration
+	raw      *rawTarget
 }
 
 type BruteforceSuccess struct {
@@ -47,14 +61,19 @@ type bruteforceConfig struct {
 	timeout       int
 	wide          bool
 	stop_at_first bool
+	backend       string
 
-	passwords []string
-	targets   []string
+	passwords  []string
+	targets    []string
+	rawTargets []*rawTarget
+	rawOnce    sync.Once
+	startTime  time.Time
 }
 
 func NewBruteForceConfig() *bruteforceConfig {
 	return &bruteforceConfig{
 		wordlist:      "/usr/share/dict/words",
+		backend:       bruteforceBackendRaw,
 		passwords:     make([]string, 0),
 		targets:       make([]string, 0),
 		workers:       1,
@@ -81,6 +100,8 @@ func (bruteforce *bruteforceConfig) setup(mod *WiFiModule) (err error) {
 	} else if err, bruteforce.wide = mod.BoolParam("wifi.bruteforce.wide"); err != nil {
 		return err
 	} else if err, bruteforce.stop_at_first = mod.BoolParam("wifi.bruteforce.stop_at_first"); err != nil {
+		return err
+	} else if err, bruteforce.backend = mod.StringParam("wifi.bruteforce.backend"); err != nil {
 		return err
 	}
 
@@ -109,6 +130,12 @@ func (bruteforce *bruteforceConfig) setup(mod *WiFiModule) (err error) {
 
 	mod.Info("selected %d target%s to bruteforce", nTargets, ops.Ternary(nTargets > 1, "s", ""))
 
+	if bruteforce.backend == bruteforceBackendRaw {
+		if err := mod.setupRawBruteforce(); err != nil {
+			return err
+		}
+	}
+
 	// load wordlist
 	bruteforce.passwords = make([]string, 0)
 	fp, err := os.Open(bruteforce.wordlist)
@@ -135,6 +162,23 @@ func (bruteforce *bruteforceConfig) setup(mod *WiFiModule) (err error) {
 	bruteforce.running.Store(true)
 
 	return
+}
+
+// newJob builds the job for the target at index targetIdx and the given
+// password, attaching the resolved raw target when the raw backend is used.
+func (bruteforce *bruteforceConfig) newJob(iface string, targetIdx int, password string) bruteforceJob {
+	job := bruteforceJob{
+		running:  &bruteforce.running,
+		done:     &bruteforce.done,
+		iface:    iface,
+		essid:    bruteforce.targets[targetIdx],
+		password: password,
+		timeout:  time.Second * time.Duration(bruteforce.timeout),
+	}
+	if targetIdx < len(bruteforce.rawTargets) {
+		job.raw = bruteforce.rawTargets[targetIdx]
+	}
+	return job
 }
 
 func (mod *WiFiModule) bruteforceWorker(arg async.Job) {
@@ -166,15 +210,45 @@ func (mod *WiFiModule) bruteforceWorker(arg async.Job) {
 	}
 }
 
+// formatETA renders a duration as dd:hh:mm:ss for the bruteforce ETA.
+func formatETA(d time.Duration) string {
+	d = d.Round(time.Second)
+	days := d / (24 * time.Hour)
+	d -= days * 24 * time.Hour
+	hours := d / time.Hour
+	d -= hours * time.Hour
+	mins := d / time.Minute
+	d -= mins * time.Minute
+	secs := d / time.Second
+	return fmt.Sprintf("%d:%02d:%02d:%02d", days, hours, mins, secs)
+}
+
 func (mod *WiFiModule) showBruteforceProgress() {
-	progress := 100.0 * (float64(mod.bruteforce.done.Load()) / float64(mod.bruteforce.todo))
+	done := mod.bruteforce.done.Load()
+	progress := 100.0 * (float64(done) / float64(mod.bruteforce.todo))
 	mod.State.Store("bruteforce.progress", progress)
 
 	if mod.bruteforce.running.Load() {
-		mod.Info("[%.2f%%] performed %d of %d bruteforcing attempts",
+		// average rate since the run started
+		rate := float64(0)
+		if elapsed := time.Since(mod.bruteforce.startTime).Seconds(); elapsed > 0 {
+			rate = float64(done) / elapsed
+		}
+		mod.State.Store("bruteforce.rate", rate)
+
+		eta := ""
+		if rate > 0 {
+			remaining := time.Duration(float64(mod.bruteforce.todo-done) / rate * float64(time.Second))
+			eta = fmt.Sprintf(", ETA ~%s", formatETA(remaining))
+			mod.State.Store("bruteforce.eta", formatETA(remaining))
+		}
+
+		mod.Info("[%.2f%%] performed %d of %d bruteforcing attempts (%.2f attempts/s%s)",
 			progress,
-			mod.bruteforce.done.Load(),
-			mod.bruteforce.todo)
+			done,
+			mod.bruteforce.todo,
+			rate,
+			eta)
 	}
 }
 
@@ -185,6 +259,57 @@ func (mod *WiFiModule) startBruteforce() (err error) {
 		return errRecon
 	} else if err = mod.bruteforce.setup(mod); err != nil {
 		return err
+	} else if mod.bruteforce.backend == bruteforceBackendRaw {
+		// the raw backend needs the monitor mode handle for both injection
+		// and reception, with fast frame delivery to beat the AP's EAPOL
+		// retransmission timers
+		mod.pcapTimeout = 50 * time.Millisecond
+
+		// resolve the interface early so it can be prepared
+		if err, ifName = mod.StringParam("wifi.interface"); err != nil {
+			return err
+		} else if ifName == "" {
+			ifName = mod.Session.Interface.Name()
+		}
+
+		// APs that require acknowledged associations only talk to stations
+		// whose frames are ACKed at the PHY level: prefer a native active
+		// monitor interface when the phy supports it, otherwise we'll rely
+		// on the IBSS shadow interface
+		if phy := network.InterfacePhy(ifName); network.SupportsActiveMonitor(phy) {
+			mod.Info("creating active monitor interface ...")
+			if vif, verr := mod.setupActiveMonitor(phy); verr != nil {
+				mod.Warning("could not create an active monitor interface: %v", verr)
+			} else {
+				mod.Debug("using active monitor interface %s", vif)
+				mod.Session.Env.Set("wifi.interface", vif)
+				mod.activeMon = true
+			}
+		}
+
+		if err = mod.Configure(); err != nil {
+			return err
+		}
+		ifName = mod.iface.Name()
+
+		// keep NetworkManager away from the interface, best effort
+		mod.unmanageNetworkManager(ifName)
+
+		mod.rawRx = make(chan gopacket.Packet, 256)
+		mod.rawTransport = &rawTransport{mod: mod, rx: mod.rawRx}
+		mod.bruteforce.rawOnce = sync.Once{}
+		mod.startRawReader()
+
+		// create the IBSS shadow interface so that the AP's frames get
+		// acknowledged at the PHY level (see wifi_ibss_linux.go)
+		if !mod.activeMon {
+			if err := mod.setupIBSSShadow(); err != nil {
+				mod.Warning("could not create the IBSS shadow interface: %v", err)
+				mod.Warning("APs that require acknowledged associations will not respond; use an ath9k_htc/mt76 adapter or the wpa_supplicant backend")
+			} else {
+				mod.ibssShadow = true
+			}
+		}
 	} else if err, ifName = mod.StringParam("wifi.interface"); err != nil {
 		return err
 	} else if ifName == "" {
@@ -196,10 +321,11 @@ func (mod *WiFiModule) startBruteforce() (err error) {
 		return fmt.Errorf("could not find interface %s", ifName)
 	}
 
-	mod.Info("using interface %s", ifName)
+	mod.Info("using interface %s with the %s backend", ifName, mod.bruteforce.backend)
 
 	mod.bruteforce.todo = uint64(len(mod.bruteforce.passwords) * len(mod.bruteforce.targets))
 	mod.bruteforce.done.Store(0)
+	mod.bruteforce.startTime = time.Now()
 
 	mod.Info("bruteforce running ...")
 
@@ -207,31 +333,17 @@ func (mod *WiFiModule) startBruteforce() (err error) {
 		go func() {
 			if mod.bruteforce.wide {
 				for _, password := range mod.bruteforce.passwords {
-					for _, essid := range mod.bruteforce.targets {
+					for i := range mod.bruteforce.targets {
 						if mod.bruteforce.running.Load() {
-							mod.bruteforce.queue.Add(async.Job(bruteforceJob{
-								running:  &mod.bruteforce.running,
-								done:     &mod.bruteforce.done,
-								iface:    mod.iface.Name(),
-								essid:    essid,
-								password: password,
-								timeout:  time.Second * time.Duration(mod.bruteforce.timeout),
-							}))
+							mod.bruteforce.queue.Add(async.Job(mod.bruteforce.newJob(mod.iface.Name(), i, password)))
 						}
 					}
 				}
 			} else {
-				for _, essid := range mod.bruteforce.targets {
+				for i := range mod.bruteforce.targets {
 					for _, password := range mod.bruteforce.passwords {
 						if mod.bruteforce.running.Load() {
-							mod.bruteforce.queue.Add(async.Job(bruteforceJob{
-								running:  &mod.bruteforce.running,
-								done:     &mod.bruteforce.done,
-								iface:    mod.iface.Name(),
-								essid:    essid,
-								password: password,
-								timeout:  time.Second * time.Duration(mod.bruteforce.timeout),
-							}))
+							mod.bruteforce.queue.Add(async.Job(mod.bruteforce.newJob(mod.iface.Name(), i, password)))
 						}
 					}
 				}
@@ -244,6 +356,10 @@ func (mod *WiFiModule) startBruteforce() (err error) {
 		}
 
 		mod.bruteforce.running.Store(false)
+
+		if mod.bruteforce.backend == bruteforceBackendRaw {
+			mod.stopRawBruteforce()
+		}
 
 		if mod.bruteforce.done.Load() == mod.bruteforce.todo {
 			mod.Info("bruteforcing completed")
@@ -263,6 +379,10 @@ func (mod *WiFiModule) stopBruteforce() error {
 	mod.Info("stopping bruteforcing ...")
 
 	mod.bruteforce.running.Store(false)
+
+	if mod.bruteforce.backend == bruteforceBackendRaw {
+		mod.stopRawBruteforce()
+	}
 
 	return nil
 }

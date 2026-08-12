@@ -65,6 +65,15 @@ type WiFiModule struct {
 	showManuf           bool
 	apConfig            packets.Dot11ApConfig
 	probeMac            net.HardwareAddr
+	rawRx               chan gopacket.Packet
+	rawTransport        *rawTransport
+	pcapTimeout         time.Duration
+	ibssShadow          bool
+	ibssShadowChannel   int
+	ibssShadowOrigMAC   net.HardwareAddr
+	activeMon           bool
+	noM1Streak          int
+	hopErrors           int
 	writes              *sync.WaitGroup
 	reads               *sync.WaitGroup
 	chanLock            *sync.Mutex
@@ -151,6 +160,11 @@ func NewWiFiModule(s *session.Session) *WiFiModule {
 	mod.AddParam(session.NewIntParameter("wifi.bruteforce.timeout",
 		fmt.Sprintf("%d", mod.bruteforce.timeout),
 		"Timeout in seconds for each association attempt."))
+
+	mod.AddParam(session.NewStringParameter("wifi.bruteforce.backend",
+		mod.bruteforce.backend,
+		"^(raw|wpa_supplicant)$",
+		"Backend for bruteforce attempts: 'raw' performs pure Go 802.11 authentication (WEP, WPA, WPA2 and WPA3-SAE) from the monitor interface - an IBSS shadow or active-monitor interface is created automatically so that frames are ACKed at the PHY level; 'wpa_supplicant' spawns the system wpa_supplicant on a managed interface."))
 
 	mod.AddHandler(session.NewModuleHandler("wifi.bruteforce on", "",
 		"Attempts to bruteforce WiFi authentication.",
@@ -627,6 +641,10 @@ func (mod *WiFiModule) Configure() error {
 			return fmt.Errorf("error while opening file %s: %s", mod.source, err)
 		}
 	} else {
+		// NetworkManager fights monitor mode usage with scans and MAC
+		// changes: release the interface, best effort
+		mod.unmanageNetworkManager(ifName)
+
 		if mod.region != "" {
 			if err := network.SetWiFiRegion(mod.region); err != nil {
 				return err
@@ -649,6 +667,11 @@ func (mod *WiFiModule) Configure() error {
 		 */
 		opts := network.CAPTURE_DEFAULTS
 		opts.Timeout = 500 * time.Millisecond
+		if mod.pcapTimeout > 0 {
+			// the raw bruteforce backend needs snappy frame delivery to
+			// beat the AP's EAPOL retransmission timers
+			opts.Timeout = mod.pcapTimeout
+		}
 		opts.Monitor = true
 
 		for retry := 0; ; retry++ {
@@ -697,10 +720,31 @@ func (mod *WiFiModule) Configure() error {
 
 		// we need to start somewhere, this is just to check if
 		// this OS supports switching channel programmatically.
-		if err = network.SetInterfaceChannel(ifName, 1); err != nil {
-			return fmt.Errorf("error while initializing %s to channel 1: %s", ifName, err)
+		// If the interface already is on a channel (e.g. pinned there by
+		// another virtual interface on the same phy), start from it.
+		if live := network.GetInterfaceLiveChannel(ifName); live > 0 {
+			mod.State.Store("channel", live)
+		} else {
+			if err = network.SetInterfaceChannel(ifName, 1); err != nil {
+				// a managed interface that is up holds the channel context
+				// and refuses changes (EBUSY): bring it down and retry
+				mod.Debug("could not set %s to channel 1 (%v), deactivating it and retrying", ifName, err)
+				if derr := network.DeactivateInterface(ifName); derr == nil {
+					err = network.SetInterfaceChannel(ifName, 1)
+				}
+				if err != nil {
+					// last resort: force monitor mode and retry
+					mod.Debug("still failing (%v), forcing monitor mode on %s", err, ifName)
+					if ferr := network.ForceMonitorMode(ifName); ferr == nil {
+						err = network.SetInterfaceChannel(ifName, 1)
+					}
+				}
+			}
+			if err != nil {
+				return fmt.Errorf("error while initializing %s to channel 1: %s", ifName, err)
+			}
+			mod.State.Store("channel", 1)
 		}
-		mod.State.Store("channel", 1)
 
 		mod.Info("started (min rssi: %d dBm)", mod.minRSSI)
 	}
