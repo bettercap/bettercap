@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/gopacket/gopacket"
 	"github.com/gopacket/gopacket/layers"
@@ -78,9 +79,11 @@ type WiFi struct {
 
 	aliases *data.UnsortedKV
 	aps     map[string]*AccessPoint
-	iface   *Endpoint
-	newCb   APNewCallback
-	lostCb  APLostCallback
+	// probe history: client mac -> ssid -> last seen (see wifi_probes.go)
+	probes map[string]map[string]time.Time
+	iface  *Endpoint
+	newCb  APNewCallback
+	lostCb APLostCallback
 }
 
 type wifiJSON struct {
@@ -90,6 +93,7 @@ type wifiJSON struct {
 func NewWiFi(iface *Endpoint, aliases *data.UnsortedKV, newcb APNewCallback, lostcb APLostCallback) *WiFi {
 	return &WiFi{
 		aps:     make(map[string]*AccessPoint),
+		probes:  make(map[string]map[string]time.Time),
 		aliases: aliases,
 		iface:   iface,
 		newCb:   newcb,
@@ -165,6 +169,17 @@ func isBogusMacESSID(essid string) bool {
 }
 
 func (w *WiFi) AddIfNew(ssid, mac string, frequency int, rssi int8) (*AccessPoint, bool) {
+	return w.addIfNew(ssid, mac, frequency, rssi, false)
+}
+
+// AddQuiet is AddIfNew without firing the new-AP event: used by the rogue AP
+// for its own impersonated networks, which are attack artifacts, not real
+// discoveries.
+func (w *WiFi) AddQuiet(ssid, mac string, frequency int, rssi int8) (*AccessPoint, bool) {
+	return w.addIfNew(ssid, mac, frequency, rssi, true)
+}
+
+func (w *WiFi) addIfNew(ssid, mac string, frequency int, rssi int8, quiet bool) (*AccessPoint, bool) {
 	mac = NormalizeMac(mac)
 	alias := w.aliases.GetOr(mac, "")
 	w.mu.RLock()
@@ -186,7 +201,7 @@ func (w *WiFi) AddIfNew(ssid, mac string, frequency int, rssi int8) (*AccessPoin
 	}
 	w.aps[mac] = candidate
 	w.mu.Unlock()
-	if w.newCb != nil {
+	if w.newCb != nil && !quiet {
 		w.newCb(candidate)
 	}
 	return candidate, true
@@ -214,6 +229,7 @@ func (w *WiFi) GetClient(mac string) (*Station, bool) {
 func (w *WiFi) Clear() {
 	w.mu.Lock()
 	w.aps = make(map[string]*AccessPoint)
+	w.probes = make(map[string]map[string]time.Time)
 	w.mu.Unlock()
 }
 

@@ -23,7 +23,14 @@ func (mod *WiFiModule) unmanageNetworkManager(iface string) {
 		mod.Debug("nmcli not found, NetworkManager might interfere with %s", iface)
 		return
 	}
-	if err := mod.execLog("nmcli", "device", "set", iface, "managed", "no"); err != nil {
-		mod.Warning("could not release %s from NetworkManager: %v", iface, err)
+	out, err := core.Exec("nmcli", []string{"device", "set", iface, "managed", "no"})
+	if err != nil {
+		// NetworkManager does not track interfaces it does not manage (e.g.
+		// already in monitor mode): that is what we are asking for anyway
+		if strings.Contains(out, "not found") {
+			mod.Debug("NetworkManager already ignores %s", iface)
+			return
+		}
+		mod.Warning("could not release %s from NetworkManager: %v (out: %s)", iface, err, strings.TrimSpace(out))
 	}
 }

@@ -144,6 +144,113 @@ func (mod *EventsStream) viewWiFiBruteforceEvent(output io.Writer, e session.Eve
 		success.Elapsed)
 }
 
+func (mod *EventsStream) viewWiFiRogueLeaseEvent(output io.Writer, e session.Event) {
+	lease := e.Data.(wifi.RogueLeaseEvent)
+	vend := ""
+	if v := network.ManufLookup(lease.Client); v != "" {
+		vend = fmt.Sprintf(" (%s)", v)
+	}
+	fmt.Fprintf(output, "[%s] [%s] leased %s to rogue client %s%s\n",
+		e.Time.Format(mod.timeFormat),
+		tui.Green(e.Tag),
+		tui.Bold(lease.IP),
+		lease.Client,
+		tui.Dim(vend))
+}
+
+func (mod *EventsStream) viewWiFiRogueCredEvent(output io.Writer, e session.Event) {
+	cred := e.Data.(wifi.RogueCredEvent)
+	vend := ""
+	if v := network.ManufLookup(cred.Client); v != "" {
+		vend = fmt.Sprintf(" (%s)", v)
+	}
+	if cred.Password != "" {
+		fmt.Fprintf(output, "[%s] [%s] captured enterprise credentials for %s from %s%s on '%s': password=%s\n",
+			e.Time.Format(mod.timeFormat),
+			tui.Green(tui.Bold(e.Tag)),
+			tui.Bold(cred.Username),
+			cred.Client,
+			tui.Dim(vend),
+			cred.SSID,
+			tui.Red(tui.Bold(cred.Password)))
+	} else {
+		fmt.Fprintf(output, "[%s] [%s] captured enterprise MSCHAPv2 hash for %s from %s%s on '%s': %s\n",
+			e.Time.Format(mod.timeFormat),
+			tui.Green(tui.Bold(e.Tag)),
+			tui.Bold(cred.Username),
+			cred.Client,
+			tui.Dim(vend),
+			cred.SSID,
+			tui.Red(tui.Bold(cred.Hash)))
+	}
+}
+
+func (mod *EventsStream) viewWiFiRogueIdentityEvent(output io.Writer, e session.Event) {
+	ident := e.Data.(wifi.RogueIdentityEvent)
+	vend := ""
+	if v := network.ManufLookup(ident.Client); v != "" {
+		vend = fmt.Sprintf(" (%s)", v)
+	}
+	where := "outer"
+	if ident.Inner {
+		where = "inner"
+	}
+	fmt.Fprintf(output, "[%s] [%s] enterprise %s identity %s from %s%s on '%s'\n",
+		e.Time.Format(mod.timeFormat),
+		tui.Green(e.Tag),
+		where,
+		tui.Bold(ident.Identity),
+		ident.Client,
+		tui.Dim(vend),
+		ident.SSID)
+}
+
+func (mod *EventsStream) viewWiFiRogueBypassEvent(output io.Writer, e session.Event) {
+	bypass := e.Data.(wifi.RogueBypassEvent)
+	vend := ""
+	if v := network.ManufLookup(bypass.Client); v != "" {
+		vend = fmt.Sprintf(" (%s)", v)
+	}
+	fmt.Fprintf(output, "[%s] [%s] %s%s accepted the enterprise TLV bypass (CVE-2023-52160) on '%s'\n",
+		e.Time.Format(mod.timeFormat),
+		tui.Green(tui.Bold(e.Tag)),
+		bypass.Client,
+		tui.Dim(vend),
+		bypass.SSID)
+}
+
+func (mod *EventsStream) viewWiFiRogueWPA3Event(output io.Writer, e session.Event) {
+	w3 := e.Data.(wifi.RogueWPA3Event)
+	vend := ""
+	if v := network.ManufLookup(w3.Client); v != "" {
+		vend = fmt.Sprintf(" (%s)", v)
+	}
+	fmt.Fprintf(output, "[%s] [%s] WPA3 password of %s%s recovered: %s\n",
+		e.Time.Format(mod.timeFormat),
+		tui.Green(tui.Bold(e.Tag)),
+		w3.Client,
+		tui.Dim(vend),
+		tui.Red(tui.Bold(w3.Password)))
+}
+
+func (mod *EventsStream) viewWiFiRoguePasspointEvent(output io.Writer, e session.Event) {
+	query := e.Data.(wifi.RoguePasspointEvent)
+	vend := ""
+	if v := network.ManufLookup(query.Client); v != "" {
+		vend = fmt.Sprintf(" (%s)", v)
+	}
+	ids := make([]string, 0, len(query.InfoIDs))
+	for _, id := range query.InfoIDs {
+		ids = append(ids, fmt.Sprintf("0x%04x", id))
+	}
+	fmt.Fprintf(output, "[%s] [%s] passpoint ANQP query from %s%s (global MAC): info ids %s\n",
+		e.Time.Format(mod.timeFormat),
+		tui.Green(e.Tag),
+		tui.Bold(query.Client),
+		tui.Dim(vend),
+		strings.Join(ids, ", "))
+}
+
 func (mod *EventsStream) viewWiFiEvent(output io.Writer, e session.Event) {
 	if strings.HasPrefix(e.Tag, "wifi.ap.") {
 		mod.viewWiFiApEvent(output, e)
@@ -157,6 +264,18 @@ func (mod *EventsStream) viewWiFiEvent(output io.Writer, e session.Event) {
 		mod.viewWiFiClientEvent(output, e)
 	} else if e.Tag == "wifi.bruteforce.success" {
 		mod.viewWiFiBruteforceEvent(output, e)
+	} else if e.Tag == "wifi.rogue.client.ip" {
+		mod.viewWiFiRogueLeaseEvent(output, e)
+	} else if e.Tag == "wifi.rogue.cred" {
+		mod.viewWiFiRogueCredEvent(output, e)
+	} else if e.Tag == "wifi.rogue.enterprise.identity" {
+		mod.viewWiFiRogueIdentityEvent(output, e)
+	} else if e.Tag == "wifi.rogue.enterprise.bypass" {
+		mod.viewWiFiRogueBypassEvent(output, e)
+	} else if e.Tag == "wifi.rogue.wpa3.success" {
+		mod.viewWiFiRogueWPA3Event(output, e)
+	} else if e.Tag == "wifi.rogue.passpoint.query" {
+		mod.viewWiFiRoguePasspointEvent(output, e)
 	} else {
 		fmt.Fprintf(output, "[%s] [%s] %#v\n", e.Time.Format(mod.timeFormat), tui.Green(e.Tag), e)
 	}

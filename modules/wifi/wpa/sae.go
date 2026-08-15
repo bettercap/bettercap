@@ -409,3 +409,73 @@ func (c *Client) authenticateSAE(ctx context.Context, t *Target, password string
 	c.debug("SAE authentication with %s completed", t.BSSID)
 	return state.pmk, nil
 }
+
+// ---------------------------------------------------------------------------
+// AP (authenticator) side, used by the rogue AP. The exchange is symmetric:
+// the peer is the client.
+// ---------------------------------------------------------------------------
+
+// SAEServer is the authenticator side of one SAE exchange, driven frame by
+// frame by the caller.
+type SAEServer struct {
+	state          *saeState
+	peerSendConf   uint16
+	peerConfirmTok []byte
+	valid          bool
+}
+
+// NewSAEServer prepares our commit for the given password. The exchange is
+// address-symmetric: client and bssid are the two MACs of the association.
+func NewSAEServer(password string, client, bssid net.HardwareAddr) (*SAEServer, error) {
+	state, err := saePrepareCommit(password, client, bssid)
+	if err != nil {
+		return nil, err
+	}
+	return &SAEServer{state: state}, nil
+}
+
+// CommitBody returns our commit payload (group || scalar || element), sent in
+// an authentication frame with transaction sequence 1.
+func (s *SAEServer) CommitBody() []byte {
+	return s.state.commitBody(nil)
+}
+
+// ProcessClientCommit parses the client's commit and derives KCK/PMK.
+func (s *SAEServer) ProcessClientCommit(body []byte) error {
+	if _, err := s.state.parsePeerCommit(body); err != nil {
+		return err
+	}
+	return s.state.deriveKeys()
+}
+
+// ProcessClientConfirm parses and verifies the client's confirm. With a
+// mismatched password the verification fails: the caller decides whether to
+// try another password on the client's next retry (online dictionary attack:
+// the confirm proves knowledge of the PWE, one guess per exchange).
+func (s *SAEServer) ProcessClientConfirm(body []byte) bool {
+	if len(body) < 2+sha256.Size {
+		return false
+	}
+	s.peerSendConf = binary.LittleEndian.Uint16(body[0:2])
+	s.peerConfirmTok = body[2 : 2+sha256.Size]
+	s.valid = s.state.verifyPeerConfirm(s.peerSendConf, s.peerConfirmTok)
+	return s.valid
+}
+
+// ConfirmBody returns our confirm payload, sent in an authentication frame
+// with transaction sequence 2.
+func (s *SAEServer) ConfirmBody() []byte {
+	return s.state.confirmBody()
+}
+
+// Valid reports whether the client's confirm verified: the passwords match.
+func (s *SAEServer) Valid() bool { return s.valid }
+
+// PMK returns the derived pairwise master key, or nil before the client's
+// commit was processed.
+func (s *SAEServer) PMK() []byte {
+	if s.state.kck == nil {
+		return nil
+	}
+	return s.state.pmk
+}

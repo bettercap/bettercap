@@ -67,13 +67,19 @@ type WiFiModule struct {
 	probeMac            net.HardwareAddr
 	rawRx               chan gopacket.Packet
 	rawTransport        *rawTransport
+	rxDrops             int
 	pcapTimeout         time.Duration
 	ibssShadow          bool
 	ibssShadowChannel   int
 	ibssShadowOrigMAC   net.HardwareAddr
+	ibssShadowCellMAC   net.HardwareAddr
+	apShadow            bool
+	shadowSSID          string
 	activeMon           bool
 	noM1Streak          int
 	hopErrors           int
+	rogue               *rogueState
+	rogueSubnet         string
 	writes              *sync.WaitGroup
 	reads               *sync.WaitGroup
 	chanLock            *sync.Mutex
@@ -95,6 +101,7 @@ func NewWiFiModule(s *session.Session) *WiFiModule {
 		ap:              nil,
 		skipBroken:      true,
 		apRunning:       false,
+		rogue:           &rogueState{},
 		deauthSkip:      []net.HardwareAddr{},
 		deauthSilent:    false,
 		deauthOpen:      false,
@@ -176,6 +183,221 @@ func NewWiFiModule(s *session.Session) *WiFiModule {
 		"Stop previously started bruteforcing.",
 		func(args []string) error {
 			return mod.stopBruteforce()
+		}))
+
+	mod.AddParam(session.NewStringParameter("wifi.rogue.ssid",
+		"FreeWiFi",
+		"",
+		"Base SSID advertised by the rogue access point. May be empty: then there is no base identity and only the attraction set (karma/loud/pool/learned SSIDs) is served."))
+
+	mod.AddParam(session.NewStringParameter("wifi.rogue.encryption",
+		"open",
+		"^(open|wpa2|wpa3|wpa3-only|enterprise|owe)$",
+		"Security advertised by the rogue AP: 'open' bridges client traffic (DHCP, NAT), 'wpa2' captures WPA2 half-handshakes, 'wpa3'/'wpa3-only' harvest SAE commit/confirm exchanges (offline dictionary material; full AP when the password is known), 'enterprise' captures EAP credentials (PEAP/MSCHAPv2, GTC), 'owe' runs Enhanced Open (encrypted, no password)."))
+
+	mod.AddParam(session.NewStringParameter("wifi.rogue.bssid",
+		"",
+		"",
+		"BSSID of the rogue AP. Defaults to the interface MAC address."))
+
+	mod.AddParam(session.NewIntParameter("wifi.rogue.channel",
+		"0",
+		"Channel to run the rogue AP on (0 = keep the current one)."))
+
+	mod.AddParam(session.NewBoolParameter("wifi.rogue.karma",
+		"true",
+		"Answer any directed probe request and learn per-client preferred network lists (KARMA/MANA)."))
+
+	mod.AddParam(session.NewBoolParameter("wifi.rogue.loud",
+		"false",
+		"Answer broadcast probes and beacon with the global learned SSID list (loud mode)."))
+
+	mod.AddParam(session.NewBoolParameter("wifi.rogue.hidden",
+		"true",
+		"Also emit a blank SSID beacon to trigger hidden network probing (iOS)."))
+
+	mod.AddParam(session.NewBoolParameter("wifi.rogue.dhcp",
+		"true",
+		"Run the built-in DHCP server for clients of the rogue AP."))
+
+	mod.AddParam(session.NewStringParameter("wifi.rogue.subnet",
+		"10.0.0.0/24",
+		"",
+		"Subnet used for the rogue AP DHCP pool; the gateway takes the first address and clients get .100-.199 of it."))
+
+	mod.AddParam(session.NewStringParameter("wifi.rogue.upstream",
+		"",
+		"",
+		"Upstream interface used for rogue client NAT (e.g. eth0). When empty, any interface with a route is used."))
+
+	mod.AddParam(session.NewBoolParameter("wifi.rogue.route_overlap",
+		"true",
+		"Push the route overlap trick (0.0.0.0/1 + 128.0.0.0/1) via DHCP options 121/249."))
+
+	mod.AddParam(session.NewStringParameter("wifi.rogue.dhcp.routes",
+		"",
+		"",
+		"Comma separated CIDRs pushed to rogue clients as classless static routes via us (DHCP options 121/249), e.g. public ranges to pull out of a client VPN tunnel (TunnelCrack LocalNet style)."))
+
+	mod.AddParam(session.NewBoolParameter("wifi.rogue.forward",
+		"true",
+		"Enable IP forwarding and NAT (masquerade) for rogue clients to the internet."))
+
+	mod.AddParam(session.NewStringParameter("wifi.rogue.password",
+		"",
+		"",
+		"WPA2 password for the rogue AP. When set, clients complete the full 4-way handshake and get a working encrypted data path; when empty, only the half handshake is captured."))
+
+	mod.AddParam(session.NewStringParameter("wifi.rogue.enterprise.cert",
+		"",
+		"",
+		"Optional PEM certificate path for the enterprise rogue AP PEAP server. Loaded if present, generated and persisted otherwise (with wifi.rogue.enterprise.key), so clients keep trusting it across restarts."))
+
+	mod.AddParam(session.NewStringParameter("wifi.rogue.enterprise.key",
+		"",
+		"",
+		"Optional PEM private key path for the enterprise rogue AP PEAP server."))
+
+	mod.AddParam(session.NewStringParameter("wifi.rogue.enterprise.cn",
+		"",
+		"",
+		"Common name for the generated enterprise PEAP server certificate (e.g. the target organization's RADIUS server name, for trust-prompt realism)."))
+
+	mod.AddParam(session.NewBoolParameter("wifi.rogue.enterprise.tlv_bypass",
+		"false",
+		"Acknowledge enterprise authentications right after the TLS handshake (CVE-2023-52160): vulnerable clients (wpa_supplicant <= 2.10, no certificate validation) get a working connection without sending credentials."))
+
+	mod.AddParam(session.NewBoolParameter("wifi.rogue.wpa3.tdi",
+		"false",
+		"Include the Transition Disable KDE in completed WPA3 handshakes: clients then permanently refuse WPA2 for this SSID (locks them onto WPA3 personas / out of WPA2 real APs)."))
+
+	mod.AddParam(session.NewBoolParameter("wifi.rogue.soft_deauth",
+		"true",
+		"After capturing a client's M2, kick it off with a reason-5 (AP busy) deauth: Android excludes this from wrong-password marking, so the client keeps re-associating and offering fresh M2s without blocklist escalation."))
+
+	mod.AddParam(session.NewBoolParameter("wifi.rogue.autosteer",
+		"false",
+		"Periodically deauthenticate clients of the real APs we impersonate (base and pool SSIDs) so they roam to the rogue."))
+
+	mod.AddParam(session.NewStringParameter("wifi.rogue.ack_shadow",
+		"ibss",
+		"^(ibss|ap|none)$",
+		"How to generate hardware acknowledgements for client frames: 'ibss' (ad-hoc shadow, widest driver support), 'ap' (kernel AP shadow: infrastructure frames only, needed by iOS firmwares that reset on ad-hoc frames from their AP's MAC), 'none' (no ACKs, association may fail)."))
+
+	mod.AddParam(session.NewStringParameter("wifi.rogue.shadow_ssid",
+		ibssShadowSSID,
+		"",
+		"SSID used by the acknowledgement shadow interface (its placeholder network name on the air)."))
+
+	mod.AddParam(session.NewBoolParameter("wifi.rogue.modern_phy",
+		"true",
+		"Clone the real APs' PHY capabilities (HT/VHT/HE) and advertise zero load: wins scan-selection tie-breaks against the real AP."))
+
+	mod.AddParam(session.NewStringParameter("wifi.rogue.wpa3.wordlist",
+		"",
+		"",
+		"Wordlist for the online dictionary attack against SAE clients of the rogue AP (one password tested per client commit/confirm exchange; clients retry indefinitely)."))
+
+	mod.AddParam(session.NewBoolParameter("wifi.rogue.owe_transition",
+		"false",
+		"Advertise an OWE companion BSS on the open base SSID: OWE-capable clients (Android 12+) with the open network saved upgrade to an encrypted link we can still read."))
+
+	mod.AddParam(session.NewStringParameter("wifi.rogue.pool",
+		"attwifi,xfinitywifi,Nintendo_Zone1,NZ@McD1,BTWiFi-with-FON,linksys,NETGEAR,FreeWifi",
+		"",
+		"Comma separated extra SSIDs to impersonate (beacon and answer to), on top of the learned ones. Defaults are known auto-join magnets (carrier offload, Nintendo Zone, legacy defaults)."))
+
+	mod.AddParam(session.NewStringParameter("wifi.rogue.pool.creds",
+		"Tesla Guest:abcd123456,sonoffDiy:20170618sn",
+		"",
+		"Comma separated ssid:password pairs giving impersonated SSIDs a WPA2 persona clients can fully connect to (defaults are documented device auto-join credentials)."))
+
+	mod.AddParam(session.NewBoolParameter("wifi.rogue.essid_strip",
+		"false",
+		"Append a carriage return to impersonated SSIDs: renders identically but is a different profile to the client, defeating the 'security settings changed' auto-connect block (Windows)."))
+
+	mod.AddParam(session.NewBoolParameter("wifi.rogue.passpoint",
+		"false",
+		"Advertise Passpoint/Hotspot 2.0 (802.11u interworking) on the enterprise persona and answer GAS/ANQP queries: clients with matching Passpoint profiles (OpenRoaming, eduroam, carrier offload) auto-join, the others leak their global MAC in pre-association queries."))
+
+	mod.AddParam(session.NewStringParameter("wifi.rogue.passpoint.ois",
+		"5a03ba0000,001bc50460",
+		"",
+		"Comma separated hex roaming consortium OIs (3 or 5 bytes each) advertised by the Passpoint rogue AP. Defaults are OpenRoaming and eduroam."))
+
+	mod.AddParam(session.NewStringParameter("wifi.rogue.passpoint.realms",
+		"",
+		"",
+		"Comma separated NAI realms advertised via ANQP (e.g. eduroam.org): clients with matching Passpoint credentials auto-join."))
+
+	mod.AddParam(session.NewStringParameter("wifi.rogue.passpoint.domains",
+		"",
+		"",
+		"Comma separated domain names (home FQDNs) advertised via the ANQP Domain Name element."))
+
+	mod.AddParam(session.NewStringParameter("wifi.rogue.passpoint.mccmnc",
+		"",
+		"^([0-9]{5}|[0-9]{6})?$",
+		"MCC+MNC (5 or 6 digits) for the 3GPP Cellular Network ANQP element (SIM/IMSI-based Passpoint bait, e.g. 00101). Empty = do not answer 3GPP queries."))
+
+	mod.AddParam(session.NewStringParameter("wifi.rogue.filter.ssid",
+		"",
+		"",
+		"Comma separated SSIDs to include or exclude from impersonation (the base SSID is always served)."))
+
+	mod.AddParam(session.NewStringParameter("wifi.rogue.filter.ssid.mode",
+		"allow",
+		"^(allow|deny)$",
+		"Filter mode for wifi.rogue.filter.ssid: 'allow' impersonates only the listed SSIDs, 'deny' impersonates all but them."))
+
+	mod.AddParam(session.NewStringParameter("wifi.rogue.filter.mac",
+		"",
+		"",
+		"Comma separated client MAC addresses to include or exclude."))
+
+	mod.AddParam(session.NewStringParameter("wifi.rogue.filter.mac.mode",
+		"allow",
+		"^(allow|deny)$",
+		"Filter mode for wifi.rogue.filter.mac: 'allow' serves only the listed clients, 'deny' serves all but them."))
+
+	mod.AddParam(session.NewIntParameter("wifi.rogue.deauth.reason",
+		"3",
+		"Reason code used by wifi.rogue.deauth (raw 802.11 value). 3 triggers a client rescan and auto-reconnects everywhere; avoid 4/6/7 (wpa_supplicant rejoins the same BSSID without scanning) and 8 (ESP32 stops auto-reconnecting)."))
+
+	mod.AddHandler(session.NewModuleHandler("wifi.rogue on", "",
+		"Start the rogue access point (KARMA/MANA).",
+		func(args []string) error {
+			return mod.startRogue()
+		}))
+
+	mod.AddHandler(session.NewModuleHandler("wifi.rogue off", "",
+		"Stop the rogue access point.",
+		func(args []string) error {
+			return mod.stopRogue()
+		}))
+
+	mod.AddHandler(session.NewModuleHandler("wifi.rogue show", "",
+		"Show the rogue AP status: connected clients, their IPs and traffic.",
+		func(args []string) error {
+			return mod.showRogue()
+		}))
+
+	mod.AddHandler(session.NewModuleHandler("wifi.rogue.deauth MAC [AP_BSSID]", `^wifi\.rogue\.deauth\s+([0-9a-fA-F:]{17})\s*([0-9a-fA-F:]{17})?$`,
+		"Deauthenticate a client off its access point (the AP is looked up in the collected stations when not given).",
+		func(args []string) error {
+			return mod.rogueDeauth(args[0], args[1])
+		}))
+
+	mod.AddHandler(session.NewModuleHandler("wifi.rogue.csa BSSID", `^wifi\.rogue\.csa\s+([0-9a-fA-F:]{17})$`,
+		"Announce the given access point is moving to the rogue's channel (channel switch announcement flood, works on 802.11w/PMF links).",
+		func(args []string) error {
+			return mod.rogueCSA(args[0])
+		}))
+
+	mod.AddHandler(session.NewModuleHandler("wifi.rogue.btm MAC [AP_BSSID]", `^wifi\.rogue\.btm\s+([0-9a-fA-F:]{17})\s*([0-9a-fA-F:]{17})?$`,
+		"Steer a client to the rogue AP with 802.11v BSS Transition Management requests, spoofed as its current AP (the AP is looked up in the collected stations when not given).",
+		func(args []string) error {
+			return mod.rogueBTM(args[0], args[1])
 		}))
 
 	mod.AddHandler(session.NewModuleHandler("wifi.clear", "",
@@ -802,6 +1024,9 @@ const wifiPrompt = "{by}{fb}{env.iface.name} {reset} {bold}» {reset}"
 func (mod *WiFiModule) Start() error {
 	if mod.bruteforce.running.Load() {
 		return errors.New("stop wifi.bruteforce first")
+	} else if mod.rogue.running.Load() {
+		// the phy is pinned to the rogue's channel: recon would fight it
+		return errors.New("stop wifi.rogue first")
 	} else if err := mod.Configure(); err != nil {
 		return err
 	}
@@ -872,6 +1097,14 @@ func (mod *WiFiModule) forcedStop() error {
 
 func (mod *WiFiModule) Stop() error {
 	mod.SetPrompt(session.DefaultPromptMonitor)
+
+	// make sure sub-commands don't leak their virtual interfaces
+	if mod.bruteforce.running.Load() {
+		mod.stopBruteforce()
+	}
+	if mod.rogue.running.Load() {
+		mod.stopRogue()
+	}
 
 	return mod.SetRunning(false, func() {
 		// wait any pending write operation

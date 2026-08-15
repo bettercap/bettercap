@@ -147,3 +147,71 @@ func TestSAEFullExchange(t *testing.T) {
 		t.Fatal("confirm token verified for the wrong password")
 	}
 }
+
+// TestSAEServerRoundtrip drives a full commit/confirm exchange between the
+// rogue-AP side (SAEServer) and the raw client-side state, both roles sharing
+// the same password: the confirm must verify and the PMKs must match.
+func TestSAEServerRoundtrip(t *testing.T) {
+	server, err := NewSAEServer(saeRefPass, saeRefSTA, saeRefBSSID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := saeRefState(t, 1, 33)
+
+	if err := server.ProcessClientCommit(client.commitBody(nil)); err != nil {
+		t.Fatal(err)
+	}
+	// the client processes ours
+	if _, err := client.parsePeerCommit(server.CommitBody()); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.deriveKeys(); err != nil {
+		t.Fatal(err)
+	}
+
+	if !server.ProcessClientConfirm(client.confirmBody()) {
+		t.Fatal("server rejected the client confirm with matching passwords")
+	}
+	if !server.Valid() {
+		t.Fatal("server exchange not marked valid")
+	}
+	if pmk := server.PMK(); pmk == nil || !bytes.Equal(pmk, client.pmk) {
+		t.Fatalf("PMK mismatch:\nserver %x\nclient %x", pmk, client.pmk)
+	}
+
+	// and the client accepts our confirm
+	if !client.verifyPeerConfirm(1, server.ConfirmBody()[2:]) {
+		t.Fatal("client rejected the server confirm")
+	}
+}
+
+// TestSAEServerOnlineGuess verifies the rogue-AP online dictionary attack
+// primitive: a server commit built from a wrong guess makes the client
+// confirm fail verification, the right password makes it succeed.
+func TestSAEServerOnlineGuess(t *testing.T) {
+	for _, password := range []string{"wrong-1", "wrong-2", saeRefPass} {
+		server, err := NewSAEServer(password, saeRefSTA, saeRefBSSID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		client := saeRefState(t, 1, 33) // password saeRefPass
+
+		if err := server.ProcessClientCommit(client.commitBody(nil)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.parsePeerCommit(server.CommitBody()); err != nil {
+			t.Fatal(err)
+		}
+		if err := client.deriveKeys(); err != nil {
+			t.Fatal(err)
+		}
+
+		got := server.ProcessClientConfirm(client.confirmBody())
+		if want := password == saeRefPass; got != want {
+			t.Fatalf("guess %q: valid=%v, want %v", password, got, want)
+		}
+		if got && !bytes.Equal(server.PMK(), client.pmk) {
+			t.Fatalf("guess %q: PMK mismatch", password)
+		}
+	}
+}

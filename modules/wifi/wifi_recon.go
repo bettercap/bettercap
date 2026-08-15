@@ -72,6 +72,11 @@ func (mod *WiFiModule) discoverAccessPoints(radiotap *layers.RadioTap, dot11 *la
 			return
 		}
 
+		// skip the rogue AP's own impersonation beacons
+		if mod.rogue.running.Load() && mod.rogue.ap != nil && bytes.Equal(from, mod.rogue.ap.BSSID()) {
+			return
+		}
+
 		if !network.IsZeroMac(from) && !network.IsBroadcastMac(from) {
 			if int(radio.DBMAntennaSignal) >= mod.minRSSI {
 				var frequency int
@@ -165,6 +170,8 @@ func (mod *WiFiModule) discoverProbes(radiotap *layers.RadioTap, dot11 *layers.D
 	if mod.filterProbeAP != nil && !mod.filterProbeAP.MatchString(apSSID) {
 		return
 	}
+
+	mod.Session.WiFi.AddProbe(clientSTA, apSSID)
 
 	mod.Session.Events.Add("wifi.client.probe", ProbeEvent{
 		FromAddr:   clientSTA,

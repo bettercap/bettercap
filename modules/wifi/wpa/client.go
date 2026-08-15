@@ -68,6 +68,9 @@ type Client struct {
 	Tx  Transport
 	// Log, if set, is used for debug messages.
 	Log func(format string, args ...any)
+	// NoDeauth, when true, skips the deauthentication sent at the end of an
+	// attempt (used by tests and by callers keeping the association).
+	NoDeauth bool
 
 	// LastStage records how far the last attempt got: "auth", "assoc",
 	// "m1" (answered at least one M1) or "m3".
@@ -205,7 +208,9 @@ func (c *Client) Attempt(ctx context.Context, t *Target, password string, timeou
 	}
 	c.LastStage = "assoc"
 	// leave the AP in a clean state whatever the verdict is
-	defer c.deauthenticate(t)
+	if !c.NoDeauth {
+		defer c.deauthenticate(t)
+	}
 
 	return c.handshake(ctx, t, pmk, timeout)
 }

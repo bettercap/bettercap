@@ -241,6 +241,10 @@ func (s *Session) setHandler(args []string, sess *Session) error {
 
 	if value == "\"\"" || value == "''" {
 		value = ""
+	} else if len(value) >= 2 && value[0] == value[len(value)-1] && (value[0] == '"' || value[0] == '\'') {
+		// strip surrounding quotes: caplet lines never go through the quote
+		// aware -eval parser, so they'd otherwise be part of the value
+		value = value[1 : len(value)-1]
 	}
 
 	s.Env.Set(key, value)

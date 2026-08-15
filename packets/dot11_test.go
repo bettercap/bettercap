@@ -1,11 +1,13 @@
 package packets
 
 import (
-	"github.com/gopacket/gopacket"
-	"github.com/gopacket/gopacket/layers"
+	"bytes"
 	"net"
 	"reflect"
 	"testing"
+
+	"github.com/gopacket/gopacket"
+	"github.com/gopacket/gopacket/layers"
 )
 
 func TestDot11Vars(t *testing.T) {
@@ -15,7 +17,8 @@ func TestDot11Vars(t *testing.T) {
 	}{
 		{openFlags, 1057},
 		{wpaFlags, 1041},
-		{fakeApRates, []byte{0x82, 0x84, 0x8b, 0x96, 0x24, 0x30, 0x48, 0x6c, 0x03, 0x01}},
+		{fakeApRates, []byte{0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24}},
+		{fakeApESRates, []byte{0x30, 0x48, 0x60, 0x6c}},
 		{fakeApWpaRSN, []byte{
 			0x01, 0x00, // RSN Version 1
 			0x00, 0x0f, 0xac, 0x02, // Group Cipher Suite : 00-0f-ac TKIP
@@ -130,6 +133,110 @@ func TestNewDot11Deauth(t *testing.T) {
 
 	if len(bytes) <= 0 {
 		t.Error("unable to create new dot11 beacon")
+	}
+}
+
+func TestNewDot11CSAAction(t *testing.T) {
+	client, _ := net.ParseMAC("de:ad:be:ef:00:01")
+	bssid, _ := net.ParseMAC("de:ad:be:ef:ca:fe")
+
+	err, raw := NewDot11CSAAction(client, bssid, 11, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pkt := gopacket.NewPacket(raw, layers.LayerTypeRadioTap, gopacket.DecodeOptions{Lazy: false, NoCopy: true})
+	ok, _, dot11 := Dot11Parse(pkt)
+	if !ok {
+		t.Fatal("could not parse CSA action frame")
+	}
+	if dot11.Type != layers.Dot11TypeMgmtAction {
+		t.Fatalf("bad type %v", dot11.Type)
+	}
+	// category 0 (spectrum management), action 4 (channel switch), then the
+	// CSA information element with the target channel
+	want := []byte{0, 4, byte(layers.Dot11InformationElementIDSwitchChannelAnnounce), 3, 0, 11, 1}
+	if !bytes.Equal(dot11.Payload, want) {
+		t.Fatalf("bad CSA payload %x", dot11.Payload)
+	}
+}
+
+func TestNewDot11BTMRequest(t *testing.T) {
+	client, _ := net.ParseMAC("de:ad:be:ef:00:01")
+	apBSSID, _ := net.ParseMAC("de:ad:be:ef:ca:fe")
+	rogueBSSID, _ := net.ParseMAC("00:11:22:33:44:55")
+
+	prefRogue := uint8(255)
+	prefReal := uint8(0)
+	candidates := []Dot11NeighborReport{
+		{BSSID: rogueBSSID, Channel: 6, Preference: &prefRogue},
+		{BSSID: apBSSID, Channel: 11, Preference: &prefReal},
+	}
+
+	err, raw := NewDot11BTMRequest(client, apBSSID, 9,
+		BTMModePreferredCandidateList|BTMModeAbridged|BTMModeDisassociationImminent,
+		30, 255, candidates, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pkt := gopacket.NewPacket(raw, layers.LayerTypeRadioTap, gopacket.DecodeOptions{Lazy: false, NoCopy: true})
+	ok, _, dot11 := Dot11Parse(pkt)
+	if !ok {
+		t.Fatal("could not parse BTM request frame")
+	}
+	if dot11.Type != layers.Dot11TypeMgmtAction {
+		t.Fatalf("bad type %v", dot11.Type)
+	}
+	if !bytes.Equal(dot11.Address1, client) || !bytes.Equal(dot11.Address2, apBSSID) {
+		t.Fatalf("bad addressing %s %s", dot11.Address1, dot11.Address2)
+	}
+
+	// category 10 (WNM), action 7 (BTM request), dialog 9, mode 0x07,
+	// disassoc timer 30, validity 255, then the two neighbor report elements
+	want := []byte{
+		10, 7, 9, 0x07, 30, 0, 255,
+		52, 16, // neighbor report element, 16 bytes
+		0x00, 0x11, 0x22, 0x33, 0x44, 0x55, // rogue BSSID
+		0, 0, 0, 0, // bssid info
+		81, 6, 6, // op class 81, channel 6, ERP
+		3, 1, 255, // preference subelement
+		52, 16,
+		0xde, 0xad, 0xbe, 0xef, 0xca, 0xfe,
+		0, 0, 0, 0,
+		81, 11, 6,
+		3, 1, 0,
+	}
+	if !bytes.Equal(dot11.Payload, want) {
+		t.Fatalf("bad BTM payload:\n got %x\nwant %x", dot11.Payload, want)
+	}
+}
+
+func TestNewDot11NeighborReportResponse(t *testing.T) {
+	client, _ := net.ParseMAC("de:ad:be:ef:00:01")
+	bssid, _ := net.ParseMAC("00:11:22:33:44:55")
+
+	err, raw := NewDot11NeighborReportResponse(client, bssid, 4,
+		[]Dot11NeighborReport{{BSSID: bssid, Channel: 1}}, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pkt := gopacket.NewPacket(raw, layers.LayerTypeRadioTap, gopacket.DecodeOptions{Lazy: false, NoCopy: true})
+	ok, _, dot11 := Dot11Parse(pkt)
+	if !ok {
+		t.Fatal("could not parse neighbor report response")
+	}
+	// category 5 (radio measurement), action 1 (response), dialog 4, report
+	want := []byte{
+		5, 1, 4,
+		52, 13,
+		0x00, 0x11, 0x22, 0x33, 0x44, 0x55,
+		0, 0, 0, 0,
+		81, 1, 6,
+	}
+	if !bytes.Equal(dot11.Payload, want) {
+		t.Fatalf("bad neighbor report payload:\n got %x\nwant %x", dot11.Payload, want)
 	}
 }
 

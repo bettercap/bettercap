@@ -10,8 +10,8 @@ import (
 )
 
 const (
-	// eapolVersion is the EAPOL protocol version we advertise.
-	eapolVersion = 1
+	// eapolVersion is the EAPOL protocol version we advertise (2 for RSN).
+	eapolVersion = 2
 	// eapolKeyFrameLen is the length of the EAPOL-Key descriptor body,
 	// without the key data (same as gopacket's internal constant).
 	eapolKeyFrameLen = 95
@@ -56,6 +56,80 @@ func eapolKeyPDU(key *layers.EAPOLKey) ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+// descriptorVersion maps a MIC version to the wire key descriptor version
+// ("AKM defined" algorithms serialize as 0).
+func descriptorVersion(micVersion int) layers.EAPOLKeyDescriptorVersion {
+	if micVersion == MICVersionHMACSHA256 {
+		return layers.EAPOLKeyDescriptorVersionOther
+	}
+	return layers.EAPOLKeyDescriptorVersion(micVersion)
+}
+
+// BuildEAPOLM3 builds message 3 of the 4-way handshake (install + ACK + MIC,
+// secure, ANonce echoed), carrying the encrypted key data (RSN IE and wrapped
+// GTK KDE).
+func BuildEAPOLM3(m1 *layers.EAPOLKey, micVersion int, replay uint64, keyData []byte, kck [16]byte) ([]byte, error) {
+	m3 := &layers.EAPOLKey{
+		KeyDescriptorType:    m1.KeyDescriptorType,
+		KeyDescriptorVersion: descriptorVersion(micVersion),
+		KeyType:              layers.EAPOLKeyTypePairwise,
+		Install:              true,
+		KeyACK:               true,
+		KeyMIC:               true,
+		Secure:               true,
+		HasEncryptedKeyData:  true,
+		KeyLength:            m1.KeyLength,
+		ReplayCounter:        replay,
+		Nonce:                m1.Nonce,
+		IV:                   make([]byte, 16),
+		MIC:                  make([]byte, 16),
+		EncryptedKeyData:     keyData,
+	}
+
+	// serialize with a zeroed MIC, compute the MIC, fill it in
+	pdu, err := eapolKeyPDU(m3)
+	if err != nil {
+		return nil, err
+	}
+	mic, err := EAPOLMIC(micVersion, kck, pdu)
+	if err != nil {
+		return nil, err
+	}
+	copy(pdu[micOffset:micOffset+16], mic)
+
+	return pdu, nil
+}
+
+// BuildEAPOLM4 builds message 4 of the 4-way handshake (MIC only, secure,
+// zeroed nonce, empty key data), answering the given M3.
+func BuildEAPOLM4(m3 *layers.EAPOLKey, micVersion int, kck [16]byte) ([]byte, error) {
+	m4 := &layers.EAPOLKey{
+		KeyDescriptorType:    m3.KeyDescriptorType,
+		KeyDescriptorVersion: layers.EAPOLKeyDescriptorVersion(micVersion),
+		KeyType:              layers.EAPOLKeyTypePairwise,
+		KeyMIC:               true,
+		Secure:               true,
+		KeyLength:            m3.KeyLength,
+		ReplayCounter:        m3.ReplayCounter,
+		Nonce:                make([]byte, 32),
+		IV:                   make([]byte, 16),
+		MIC:                  make([]byte, 16),
+	}
+
+	// serialize with a zeroed MIC, compute the MIC, fill it in
+	pdu, err := eapolKeyPDU(m4)
+	if err != nil {
+		return nil, err
+	}
+	mic, err := EAPOLMIC(micVersion, kck, pdu)
+	if err != nil {
+		return nil, err
+	}
+	copy(pdu[micOffset:micOffset+16], mic)
+
+	return pdu, nil
 }
 
 // BuildEAPOLM2 builds message 2 of the 4-way handshake answering the given M1.

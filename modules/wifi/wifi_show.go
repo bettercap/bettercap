@@ -213,6 +213,11 @@ func (mod *WiFiModule) doSelection() (err error, stations []*network.Station) {
 	}
 	sort.Slice(filtered, func(i, j int) bool {
 		left, right := filtered[i], filtered[j]
+		if apSelected {
+			// an AP's client list is always sorted by MAC: the selector
+			// fields (rssi, seen, ...) reshuffle rows on every refresh
+			return left.snapshot.HwAddress < right.snapshot.HwAddress
+		}
 		switch mod.selector.SortField {
 		case "seen":
 			return left.snapshot.LastSeen.Before(right.snapshot.LastSeen)

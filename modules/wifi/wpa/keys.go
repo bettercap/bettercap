@@ -6,6 +6,7 @@ import (
 	"crypto/md5"
 	"crypto/pbkdf2"
 	"crypto/sha1"
+	"crypto/sha256"
 	"fmt"
 	"net"
 )
@@ -22,6 +23,9 @@ const (
 	MICVersionHMACSHA1 = 2
 	// MICVersionAESCMAC is descriptor version 3 (WPA2 with 802.11w / WPA3-SAE).
 	MICVersionAESCMAC = 3
+	// MICVersionHMACSHA256 is the OWE AKM's choice on descriptor version 0:
+	// HMAC-SHA256 truncated to 16 bytes. Never serialized as-is.
+	MICVersionHMACSHA256 = 4
 )
 
 const (
@@ -116,6 +120,11 @@ func EAPOLMIC(version int, kck [kckLength]byte, eapolFrame []byte) ([]byte, erro
 			return nil, err
 		}
 		return mic[:], nil
+	case MICVersionHMACSHA256:
+		// the OWE AKM uses HMAC-SHA256 truncated to 16 bytes on version 0
+		mac := hmac.New(sha256.New, kck[:])
+		mac.Write(eapolFrame)
+		return mac.Sum(nil)[:16], nil
 	case MICVersionHMACMD5:
 		mac := hmac.New(md5.New, kck[:])
 		mac.Write(eapolFrame)

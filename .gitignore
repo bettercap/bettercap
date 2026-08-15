@@ -18,3 +18,6 @@ stage/
 /can-data
 /test*.yml
 /zerochaos.js
+
+/*.cap
+/*.pcap
