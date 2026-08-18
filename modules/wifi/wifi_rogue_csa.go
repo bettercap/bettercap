@@ -83,13 +83,13 @@ func (mod *WiFiModule) rogueCSA(apMac string) error {
 			CustomRSN:          customRSN,
 			SpectrumManagement: true,
 		}, i, csa); err == nil {
-			mod.rawTransport.Send(pkt)
+			mod.rawTransport.SendBestEffort(pkt)
 		}
 		// the action frame variant: clients that ignore CSA IEs in beacons
 		// (Android, unless the AP advertised spectrum management) often still
 		// honor the spectrum-management action frame
 		if err, pkt := packets.NewDot11CSAAction(network.BroadcastHw, apBSSID, ourChannel, i); err == nil {
-			mod.rawTransport.Send(pkt)
+			mod.rawTransport.SendBestEffort(pkt)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

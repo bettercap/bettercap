@@ -38,7 +38,7 @@ func (mod *WiFiModule) startRogue() error {
 	var entCert, entKey, entCN, upstream, saeWordlist, ackShadow, shadowSSID string
 	var ppOIs, ppRealms, ppDomains, ppMCCMNC string
 	var err error
-	var karma, loud, hidden, dhcp, overlap, forward, tlvBypass, essidStrip, wpa3TDI, oweTransition, passpoint bool
+	var karma, loud, hidden, dhcp, overlap, forward, forwardMcast, tlvBypass, essidStrip, wpa3TDI, oweTransition, passpoint bool
 	var softDeauth, autosteer, modernPhy bool
 	var channel int
 
@@ -81,6 +81,8 @@ func (mod *WiFiModule) startRogue() error {
 	} else if err, dhcpRoutes = mod.StringParam("wifi.rogue.dhcp.routes"); err != nil {
 		return err
 	} else if err, forward = mod.BoolParam("wifi.rogue.forward"); err != nil {
+		return err
+	} else if err, forwardMcast = mod.BoolParam("wifi.rogue.forward_mcast"); err != nil {
 		return err
 	} else if err, entCert = mod.StringParam("wifi.rogue.enterprise.cert"); err != nil {
 		return err
@@ -291,6 +293,7 @@ func (mod *WiFiModule) startRogue() error {
 	// phase 2: mutations — from here on any failure rolls everything back
 	// ----------------------------------------------------------------------
 	mod.rogue.running.Store(true)
+	mod.rogue.forwardMcast = forwardMcast
 	rollback := true
 	defer func() {
 		if rollback {
@@ -656,6 +659,12 @@ func (mod *WiFiModule) rogueStartTAPReader() {
 			copy(eth, buf[:n])
 			if len(eth) >= 14 && mod.rogue.ap != nil && mod.rogue.ap.SendToClient() != nil {
 				dst := net.HardwareAddr(eth[0:6])
+				// optionally drop broadcast/multicast from the host stack
+				// (mDNS, RAs, discovery chatter): a junk stream to every
+				// client stresses fragile firmware state machines
+				if !mod.rogue.forwardMcast && dst[0]&0x01 != 0 {
+					continue
+				}
 				mod.rogue.ap.SendToClient()(dst, eth)
 			}
 		}

@@ -34,6 +34,9 @@ type rogueState struct {
 	// SSIDs whose real APs get their clients deauthenticated by the autosteer
 	// loop (base SSID + pool), set at start time
 	autosteerTargets map[string]bool
+	// forward broadcast/multicast frames from the host stack to clients
+	// (wifi.rogue.forward_mcast)
+	forwardMcast bool
 }
 
 // RogueLeaseEvent is fired when the built-in DHCP server leases an address

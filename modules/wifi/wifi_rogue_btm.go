@@ -104,7 +104,7 @@ func (mod *WiFiModule) rogueBTM(clientMac string, apMac string) error {
 		if err, pkt := packets.NewDot11BTMRequest(client, apBSSID, byte(i)+1,
 			packets.BTMModePreferredCandidateList|packets.BTMModeAbridged|packets.BTMModeDisassociationImminent,
 			30, 255, candidates, i); err == nil {
-			if serr := mod.rawTransport.Send(pkt); serr != nil {
+			if serr := mod.rawTransport.SendBestEffort(pkt); serr != nil {
 				mod.Debug("could not send BTM request: %v", serr)
 			} else {
 				sent++

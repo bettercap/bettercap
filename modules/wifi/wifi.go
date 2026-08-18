@@ -243,6 +243,10 @@ func NewWiFiModule(s *session.Session) *WiFiModule {
 		"true",
 		"Enable IP forwarding and NAT (masquerade) for rogue clients to the internet."))
 
+	mod.AddParam(session.NewBoolParameter("wifi.rogue.forward_mcast",
+		"true",
+		"Forward broadcast/multicast frames from the host stack to rogue clients (mDNS, RAs, discovery chatter). Disable to keep the air clean of host junk."))
+
 	mod.AddParam(session.NewStringParameter("wifi.rogue.password",
 		"",
 		"",
