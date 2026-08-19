@@ -273,16 +273,21 @@ func (ap *RogueAP) wpa2Decrypt(from net.HardwareAddr, dot11 *layers.Dot11) ([]by
 		return nil, false
 	}
 
-	// QoS control, when present, is in the clear before the CCMP header
+	// QoS control, when present, is in the clear before the CCMP header;
+	// gopacket parses it into dot11.QOS, older decoders leave it in the payload
 	qos := dot11.Type == layers.Dot11TypeDataQOSData
 	priority := byte(0)
 	payload := dot11.Payload
 	if qos {
-		if len(payload) < 2 {
-			return nil, false
+		if dot11.QOS != nil {
+			priority = dot11.QOS.TID
+		} else {
+			if len(payload) < 2 {
+				return nil, false
+			}
+			priority = payload[0] & 0x0f
+			payload = payload[2:]
 		}
-		priority = payload[0] & 0x0f
-		payload = payload[2:]
 	}
 
 	pn, _, ok := wpa.CCMPParseHeader(payload)

@@ -49,6 +49,26 @@ func (ap *RogueAP) popQueued(cl *clientState) []byte {
 	return raw
 }
 
+// flushSleeping delivers queued frames to sleeping clients right after the
+// beacons that advertised them in the TIM: clients wake on the TIM bit and
+// receive what follows. Without this, frames for power-saving clients (iOS
+// does it aggressively) only ever move on PS-Poll — which iOS rarely sends,
+// deadlocking its DHCP/EAPOL exchanges.
+func (ap *RogueAP) flushSleeping() {
+	ap.mu.RLock()
+	var pending []*clientState
+	for _, cl := range ap.clients {
+		if cl.assoc && cl.asleep && len(cl.queue) > 0 {
+			pending = append(pending, cl)
+		}
+	}
+	ap.mu.RUnlock()
+
+	for _, cl := range pending {
+		ap.flushQueued(cl)
+	}
+}
+
 // flushQueued sends all frames queued for a client that just woke up.
 func (ap *RogueAP) flushQueued(cl *clientState) {
 	for {

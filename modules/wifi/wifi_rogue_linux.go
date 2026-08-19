@@ -37,6 +37,7 @@ func (mod *WiFiModule) startRogue() error {
 	var filterSSID, filterSSIDMode, filterMAC, filterMACMode string
 	var entCert, entKey, entCN, upstream, saeWordlist, ackShadow, shadowSSID string
 	var ppOIs, ppRealms, ppDomains, ppMCCMNC string
+	var captivePortal string
 	var err error
 	var karma, loud, hidden, dhcp, overlap, forward, forwardMcast, tlvBypass, essidStrip, wpa3TDI, oweTransition, passpoint bool
 	var softDeauth, autosteer, modernPhy bool
@@ -120,6 +121,19 @@ func (mod *WiFiModule) startRogue() error {
 		return err
 	} else if err, shadowSSID = mod.StringParam("wifi.rogue.shadow_ssid"); err != nil {
 		return err
+	} else if err, captivePortal = mod.StringParam("wifi.rogue.captive_portal"); err != nil {
+		return err
+	}
+
+	// a captive portal needs the DHCP server to point clients at us and must
+	// be an existing directory
+	if captivePortal != "" {
+		if !dhcp {
+			return fmt.Errorf("wifi.rogue.captive_portal requires wifi.rogue.dhcp on")
+		}
+		if st, serr := os.Stat(captivePortal); serr != nil || !st.IsDir() {
+			return fmt.Errorf("wifi.rogue.captive_portal %s is not a directory", captivePortal)
+		}
 	}
 
 	// an explicit upstream interface must exist
@@ -283,8 +297,12 @@ func (mod *WiFiModule) startRogue() error {
 			}
 			if forward {
 				// when forwarding, nothing answers DNS on the gateway: give
-				// clients a public resolver, NATed like the rest
-				dhcpCfg.DNS = net.ParseIP("8.8.8.8")
+				// clients a public resolver, NATed like the rest. With a
+				// captive portal, clients must resolve through us instead, or
+				// the platform checks would never reach the portal page.
+				if captivePortal == "" {
+					dhcpCfg.DNS = net.ParseIP("8.8.8.8")
+				}
 			}
 		}
 	}
@@ -445,8 +463,17 @@ func (mod *WiFiModule) startRogue() error {
 			// no internet upstream: answer the platform connectivity probes
 			// ourselves, or clients disassociate / poison auto-join for the
 			// SSID (Android) or drain traffic to cellular (iOS Wi-Fi Assist)
-			if keeper, kerr := startRogueKeeper(gwIP); kerr != nil {
+			if keeper, kerr := startRogueKeeper(gwIP, captivePortal, forward, mod.Info); kerr != nil {
 				mod.Warning("could not start the captive-probe keeper: %v", kerr)
+			} else {
+				mod.rogue.keeper = keeper
+			}
+		} else if dhcp && captivePortal != "" {
+			// a captive portal is served even with an upstream: the keeper's
+			// DNS relays non-portal domains to the system resolver, so real
+			// browsing keeps working through the NAT
+			if keeper, kerr := startRogueKeeper(gwIP, captivePortal, forward, mod.Info); kerr != nil {
+				mod.Warning("could not start the captive portal: %v", kerr)
 			} else {
 				mod.rogue.keeper = keeper
 			}
@@ -456,7 +483,7 @@ func (mod *WiFiModule) startRogue() error {
 	// ----------------------------------------------------------------------
 	// phase 3: fallible setup complete — start the readers and the AP
 	// ----------------------------------------------------------------------
-	mod.rawRx = make(chan gopacket.Packet, 256)
+	mod.rawRx = make(chan gopacket.Packet, 1024)
 	mod.rawTransport = &rawTransport{mod: mod, rx: mod.rawRx}
 	mod.startRawReader(mod.rogue.running.Load)
 

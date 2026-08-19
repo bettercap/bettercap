@@ -72,6 +72,10 @@ func (ap *RogueAP) beaconLoop() {
 			seq++
 		}
 
+		// deliver to sleeping clients right after the TIM-carrying beacons:
+		// they wake on their bit and receive what follows
+		ap.flushSleeping()
+
 		time.Sleep(100 * time.Millisecond)
 	}
 }

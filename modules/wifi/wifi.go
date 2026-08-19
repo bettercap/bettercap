@@ -247,6 +247,11 @@ func NewWiFiModule(s *session.Session) *WiFiModule {
 		"true",
 		"Forward broadcast/multicast frames from the host stack to rogue clients (mDNS, RAs, discovery chatter). Disable to keep the air clean of host junk."))
 
+	mod.AddParam(session.NewStringParameter("wifi.rogue.captive_portal",
+		"",
+		"",
+		"Path to a directory served as a captive portal: connecting devices get the platform popup (its index.html answers the connectivity checks), every other page is served from it. Empty disables. Requires wifi.rogue.dhcp."))
+
 	mod.AddParam(session.NewStringParameter("wifi.rogue.password",
 		"",
 		"",

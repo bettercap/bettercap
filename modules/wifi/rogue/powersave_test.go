@@ -39,6 +39,11 @@ func TestPowerSaveQueuing(t *testing.T) {
 	waitFrame(t, m.apToClient, layers.Dot11TypeMgmtAssociationResp)
 	<-assocCh
 
+	// age the association past the post-assoc grace window: a settled client
+	ap.mu.Lock()
+	ap.clients[testCliMAC.String()].assocAt = time.Now().Add(-10 * time.Second)
+	ap.mu.Unlock()
+
 	// client goes to sleep: any frame with the PM bit set
 	doze := mkDataFrame(t, testCliMAC, layers.Dot11FlagsToDS|layers.Dot11FlagsPowerManagement)
 	m.clientToAp <- toPacket(doze)

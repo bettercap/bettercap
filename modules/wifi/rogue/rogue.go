@@ -503,7 +503,11 @@ func (ap *RogueAP) markHot(ssid string) {
 }
 
 // hotList returns the SSIDs currently in the beacon burst set, pruning the
-// expired ones; capped to the few most recent to bound the TX load.
+// expired ones; capped to the few most recent to bound the TX load. SSIDs
+// with associated clients are always included: clients judge the link by
+// beacon continuity, and the pool-rotation cadence (seconds between
+// beacons) makes strict clients (iOS) declare the network dead and bail
+// seconds after associating.
 func (ap *RogueAP) hotList() []string {
 	ap.mu.Lock()
 	defer ap.mu.Unlock()
@@ -520,7 +524,20 @@ func (ap *RogueAP) hotList() []string {
 	if len(out) > 4 {
 		out = out[:4]
 	}
-	return out
+
+	seen := make(map[string]bool, len(out))
+	for _, ssid := range out {
+		seen[ssid] = true
+	}
+	var occupied []string
+	for _, cl := range ap.clients {
+		if cl.assoc && cl.ssid != "" && !seen[cl.ssid] {
+			seen[cl.ssid] = true
+			occupied = append(occupied, cl.ssid)
+		}
+	}
+	sort.Strings(occupied)
+	return append(out, occupied...)
 }
 
 // ClonedRSNIE returns the RSN information element cloned from the real

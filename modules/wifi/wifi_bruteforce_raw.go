@@ -235,11 +235,20 @@ func (mod *WiFiModule) startRawReader(running func() bool) {
 			} else if !running() {
 				return
 			}
-			select {
-			case mod.rawRx <- packet:
-			default:
-				mod.rxDrops++
+			// block until the consumer catches up instead of silently
+			// dropping frames: a full 256-slot channel used to eat EAPOL
+			// and DHCP exchanges under beacon load, for good
+			for {
+				select {
+				case mod.rawRx <- packet:
+					goto sent
+				case <-time.After(50 * time.Millisecond):
+					if !running() {
+						return
+					}
+				}
 			}
+		sent:
 		}
 	}()
 }

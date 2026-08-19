@@ -685,6 +685,7 @@ func (ap *RogueAP) isAssociated(mac net.HardwareAddr) bool {
 func (ap *RogueAP) handleData(packet gopacket.Packet, dot11 *layers.Dot11) {
 	from := dot11.Address2
 	if !ap.isAssociated(from) {
+		ap.debug("data from %s but not associated, dropped (type %s)", from, dot11.Type)
 		return
 	}
 
@@ -702,13 +703,7 @@ func (ap *RogueAP) handleData(packet gopacket.Packet, dot11 *layers.Dot11) {
 	// traffic is processed: karma SSIDs can differ from the base network
 	enc := cl.enc
 
-	payload := dot11.Payload
-	if isQoSData(dot11.Type) {
-		if len(payload) < 2 {
-			return
-		}
-		payload = payload[2:]
-	}
+	payload := dataPayload(dot11)
 
 	// enterprise: EAPOL frames (unprotected) carry the EAP conversation
 	if enc == EncryptionWPA2Enterprise {
@@ -739,6 +734,7 @@ func (ap *RogueAP) handleData(packet gopacket.Packet, dot11 *layers.Dot11) {
 	if enc == EncryptionWPA2 || enc == EncryptionOWE {
 		// only protected frames from clients with installed keys
 		if !dot11.Flags.WEP() {
+			ap.debug("data from %s dropped: unprotected but posture is %v", from, enc)
 			return
 		}
 		plain, ok := ap.wpa2Decrypt(from, dot11)
@@ -765,6 +761,9 @@ func (ap *RogueAP) handleData(packet gopacket.Packet, dot11 *layers.Dot11) {
 		if ap.cfg.OnClientData != nil {
 			ap.cfg.OnClientData(from, eth)
 		}
+	} else if len(dot11.Payload) > 0 {
+		// Null frames carry no payload by design (PS transitions)
+		ap.debug("data from %s dropped: not LLC/SNAP (type %s, %d bytes)", from, dot11.Type, len(dot11.Payload))
 	}
 }
 
@@ -799,17 +798,34 @@ func (ap *RogueAP) handleDHCP(client net.HardwareAddr, payload []byte) {
 }
 
 // isQoSData returns true for the QoS data frame subtypes, which carry a 2
-// bytes QoS control field at the beginning of the payload.
+// bytes QoS control field after the 802.11 addresses.
 func isQoSData(t layers.Dot11Type) bool {
 	return t == layers.Dot11TypeDataQOSData || t == layers.Dot11TypeDataQOSDataCFAck ||
 		t == layers.Dot11TypeDataQOSDataCFPoll || t == layers.Dot11TypeDataQOSDataCFAckPoll
+}
+
+// hasSNAPHeader reports whether the payload starts with an LLC/SNAP header
+func hasSNAPHeader(payload []byte) bool {
+	return len(payload) >= 8 && payload[0] == 0xaa && payload[1] == 0xaa && payload[2] == 0x03
+}
+
+// dataPayload positions a data frame payload at the LLC header. gopacket
+// already parses the QoS control (and HT control) field into dot11.QOS /
+// dot11.HTControl, so the payload normally starts at the LLC; only skip the
+// 2 QoS bytes when a decoder left them in place.
+func dataPayload(dot11 *layers.Dot11) []byte {
+	payload := dot11.Payload
+	if isQoSData(dot11.Type) && !hasSNAPHeader(payload) && len(payload) >= 2 {
+		payload = payload[2:]
+	}
+	return payload
 }
 
 // llcToEthernet converts an LLC/SNAP prefixed data payload to an ethernet
 // frame.
 func llcToEthernet(dot11 *layers.Dot11, payload []byte) []byte {
 	// LLC/SNAP header
-	if len(payload) < 8 || payload[0] != 0xaa || payload[1] != 0xaa || payload[2] != 0x03 {
+	if !hasSNAPHeader(payload) {
 		return nil
 	}
 	etherType := payload[6:8]
@@ -828,10 +844,14 @@ func llcToEthernet(dot11 *layers.Dot11, payload []byte) []byte {
 // when it wakes up). Only associated clients can be queued for: TIM/PS-Poll
 // delivery requires an AID, and a stale asleep flag from a previous
 // association must never eat the auth/assoc responses of a reconnect.
+// Frames are never queued in the first seconds after association: the client
+// just transmitted (it is awake), and its PM bit only takes effect once the
+// link is up — queueing its assoc response or first M1 deadlocks exactly the
+// exchange that window is for (iOS retries the whole association after ~1 s).
 func (ap *RogueAP) deliverToClient(client net.HardwareAddr, raw []byte) {
 	ap.mu.RLock()
 	cl, found := ap.clients[client.String()]
-	asleep := found && cl.asleep && cl.assoc
+	asleep := found && cl.asleep && cl.assoc && time.Since(cl.assocAt) > 4*time.Second
 	ap.mu.RUnlock()
 
 	if asleep {
