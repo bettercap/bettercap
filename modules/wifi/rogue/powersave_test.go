@@ -11,8 +11,10 @@ import (
 	"github.com/gopacket/gopacket/layers"
 )
 
-// TestPowerSaveQueuing: frames for a sleeping client are queued, advertised
-// in the TIM, and flushed when the client wakes.
+// TestPowerSaveQueuing: frames for a sleeping client are retained (never
+// dropped) and delivered at the TIM/beacon cadence — flushSleeping hands
+// them over right after the beacons that advertise the client's AID in the
+// TIM, which is when power-saving clients (iOS especially) actually listen.
 func TestPowerSaveQueuing(t *testing.T) {
 	m := newFakeMedium()
 	cfg := testConfig(EncryptionOpen)
@@ -49,37 +51,13 @@ func TestPowerSaveQueuing(t *testing.T) {
 	m.clientToAp <- toPacket(doze)
 	time.Sleep(100 * time.Millisecond)
 
-	// a frame for the client must be queued, not sent
+	// a frame for the sleeping client must be delivered at the beacon/TIM
+	// cadence (within a couple of beacon intervals), not sent past it nor
+	// dropped
 	gwMAC := testAPMAC
 	eth := append(append(append([]byte(nil), testCliMAC...), gwMAC...), 0x08, 0x00)
 	eth = append(eth, []byte("payload")...)
 	ap.sendToClient(testCliMAC, eth)
-
-	select {
-	case pkt := <-m.apToClient:
-		dot11 := mustDot11(t, pkt)
-		if dot11.Type.MainType() == layers.Dot11TypeData {
-			t.Fatal("frame was sent to a sleeping client")
-		}
-	case <-time.After(300 * time.Millisecond):
-	}
-
-	// and the TIM must carry its AID bit
-	ap.mu.RLock()
-	cl := ap.clients[testCliMAC.String()]
-	ap.mu.RUnlock()
-	if len(cl.queue) != 1 {
-		t.Fatalf("expected 1 queued frame, got %d", len(cl.queue))
-	}
-	tim := ap.beaconTIM()
-	aid := int(cl.aid & 0x3ff)
-	if len(tim) < 3+aid/8+1 || tim[3+aid/8]&(1<<(aid%8)) == 0 {
-		t.Fatalf("TIM does not advertise the client AID %d: %x", aid, tim)
-	}
-
-	// client wakes: PM bit clear -> queue flushed
-	wake := mkDataFrame(t, testCliMAC, layers.Dot11FlagsToDS)
-	m.clientToAp <- toPacket(wake)
 
 	deadline := time.After(2 * time.Second)
 	for {
@@ -87,11 +65,32 @@ func TestPowerSaveQueuing(t *testing.T) {
 		case pkt := <-m.apToClient:
 			dot11 := mustDot11(t, pkt)
 			if dot11.Type.MainType() == layers.Dot11TypeData {
-				return // flushed
+				return // delivered via the TIM flush
 			}
 		case <-deadline:
-			t.Fatal("queued frame not flushed on wake")
+			t.Fatal("frame for the sleeping client was never delivered")
 		}
+	}
+}
+
+// TestPowerSaveTIM: a pending frame sets the client's AID bit in the TIM.
+// Runs on a non-started AP so no beacon loop can flush between queueing and
+// inspection.
+func TestPowerSaveTIM(t *testing.T) {
+	m := newFakeMedium()
+	ap := New(testConfig(EncryptionOpen), apTransport{m})
+
+	cl := &clientState{mac: testCliMAC, ssid: "TestNet", assoc: true, asleep: true, aid: 0xc001}
+	ap.clients[testCliMAC.String()] = cl
+
+	ap.queueForClient(cl, []byte("frame"))
+	if len(cl.queue) != 1 {
+		t.Fatalf("expected 1 queued frame, got %d", len(cl.queue))
+	}
+	tim := ap.beaconTIM()
+	aid := int(cl.aid & 0x3ff)
+	if len(tim) < 3+aid/8+1 || tim[3+aid/8]&(1<<(aid%8)) == 0 {
+		t.Fatalf("TIM does not advertise the client AID %d: %x", aid, tim)
 	}
 }
 
