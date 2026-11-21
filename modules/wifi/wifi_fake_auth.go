@@ -39,6 +39,10 @@ func (mod *WiFiModule) startFakeAuth(bssid, client net.HardwareAddr) error {
 		defer mod.handle.Close()
 	}
 
+	if err := mod.requiresInjection("wifi.fake-auth"); err != nil {
+		return err
+	}
+
 	var ap *network.AccessPoint
 	var snapshot network.StationSnapshot
 

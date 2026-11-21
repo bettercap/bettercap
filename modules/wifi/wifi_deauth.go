@@ -104,6 +104,10 @@ func (mod *WiFiModule) startDeauth(target string) error {
 		return fmt.Errorf("%q is an unknown BSSID, client or ESSID, is in the deauth skip list, or doesn't have detected clients", selector.raw)
 	}
 
+	if err := mod.requiresInjection("wifi.deauth"); err != nil {
+		return err
+	}
+
 	mod.writes.Add(1)
 	go func() {
 		defer mod.writes.Done()

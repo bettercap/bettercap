@@ -8,6 +8,10 @@ import (
 )
 
 func (mod *WiFiModule) isInterfaceConnected() bool {
+	if mod.radio != nil {
+		return mod.radio.Healthy()
+	}
+
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		mod.Error("error while enumerating interfaces: %s", err)
@@ -26,9 +30,9 @@ func (mod *WiFiModule) isInterfaceConnected() bool {
 func (mod *WiFiModule) hopUnlocked(channel int) (mustStop bool) {
 	// mod.Debug("hopping on channel %d", channel)
 
-	if err := network.SetInterfaceChannel(mod.iface.Name(), channel); err != nil {
+	if err := mod.radio.SetChannel(channel); err != nil {
 		// check if the device has been disconnected
-		if mod.isInterfaceConnected() == false {
+		if !mod.radio.Healthy() {
 			mod.Error("interface %s disconnected, stopping module", mod.iface.Name())
 			mustStop = true
 		} else {

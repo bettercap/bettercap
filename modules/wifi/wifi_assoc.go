@@ -100,6 +100,10 @@ func (mod *WiFiModule) startAssoc(target string) error {
 		}
 		return fmt.Errorf("%q is an unknown BSSID or ESSID, or it is in the association skip list", selector.raw)
 	}
+
+	if err := mod.requiresInjection("wifi.assoc"); err != nil {
+		return err
+	}
 	mod.writes.Add(1)
 	go func() {
 		defer mod.writes.Done()

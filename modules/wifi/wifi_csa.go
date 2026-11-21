@@ -52,6 +52,10 @@ func (mod *WiFiModule) startCSA(to net.HardwareAddr, toChan int8) error {
 		defer mod.handle.Close()
 	}
 
+	if err := mod.requiresInjection("wifi.csa"); err != nil {
+		return err
+	}
+
 	var ap *network.AccessPoint
 	var snapshot network.StationSnapshot
 

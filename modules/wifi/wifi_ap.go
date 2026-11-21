@@ -31,6 +31,10 @@ func (mod *WiFiModule) parseApConfig() (err error) {
 }
 
 func (mod *WiFiModule) startAp() error {
+	if err := mod.requiresInjection("wifi.ap"); err != nil {
+		return err
+	}
+
 	// we need channel hopping and packet injection for this
 	if !mod.Running() {
 		return errNoRecon

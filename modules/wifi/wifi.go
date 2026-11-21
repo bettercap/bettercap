@@ -30,8 +30,9 @@ type WiFiModule struct {
 	session.SessionModule
 
 	iface               *network.Endpoint
+	radio               network.Radio
 	bruteforce          *bruteforceConfig
-	handle              *pcap.Handle
+	handle              network.Handle
 	source              string
 	region              string
 	txPower             int
@@ -199,7 +200,7 @@ func NewWiFiModule(s *session.Session) *WiFiModule {
 			if mod.iface == nil {
 				return fmt.Errorf("wifi.interface not set or not found")
 			}
-			freqs, err := network.GetSupportedFrequencies(mod.iface.Name())
+			freqs, err := mod.supportedFrequencies()
 			mod.setFrequencies(freqs)
 			// hopChanges is a "recompute now instead of waiting for your next
 			// per-channel timeout" nudge to channelHopper(). A plain blocking
@@ -490,7 +491,7 @@ func NewWiFiModule(s *session.Session) *WiFiModule {
 				mod.Debug("resetting hopping channels")
 				if mod.iface == nil {
 					return fmt.Errorf("wifi.interface not set or not found")
-				} else if freqs, err = network.GetSupportedFrequencies(mod.iface.Name()); err != nil {
+				} else if freqs, err = mod.supportedFrequencies(); err != nil {
 					return err
 				}
 			}
@@ -542,10 +543,33 @@ func (mod WiFiModule) Author() string {
 }
 
 const (
-	// Ugly, but gopacket folks are not exporting pcap errors, so ...
-	// ref. https://github.com/google/gopacket/blob/96986c90e3e5c7e01deed713ff8058e357c0c047/pcap/pcap.go#L281
-	ErrIfaceNotUp = "Interface Not Up"
+	// errNoRadioInjection is returned when a command needs to transmit raw
+	// 802.11 frames but the configured radio cannot (for example the macOS
+	// kernel driver, see issue #448).
+	errNoRadioInjection = "the configured radio cannot inject 802.11 frames (%s), use a supported USB adapter as wifi.interface (e.g. 'usb0') or a monitor mode interface with injection support"
 )
+
+// supportedFrequencies returns the frequencies the configured radio supports,
+// or the legacy interface lookup when reading from a pcap file (no radio).
+func (mod *WiFiModule) supportedFrequencies() ([]int, error) {
+	if mod.radio != nil {
+		return mod.radio.Channels()
+	} else if mod.iface == nil {
+		return nil, fmt.Errorf("wifi.interface not set or not found")
+	}
+
+	return network.GetSupportedFrequencies(mod.iface.Name())
+}
+
+// requiresInjection fails when the configured radio cannot transmit, instead
+// of accepting the command and then logging an error for every frame.
+func (mod *WiFiModule) requiresInjection(what string) error {
+	if mod.radio != nil && !mod.radio.Caps().Inject {
+		return fmt.Errorf("%s: "+errNoRadioInjection, what, mod.radio.Caps())
+	}
+
+	return nil
+}
 
 func (mod *WiFiModule) setFrequencies(freqs []int) {
 	mod.Debug("new frequencies: %v", freqs)
@@ -612,15 +636,27 @@ func (mod *WiFiModule) Configure() error {
 	if err, ifName = mod.StringParam("wifi.interface"); err != nil {
 		return err
 	} else if ifName == "" {
-		mod.iface = mod.Session.Interface
-		ifName = mod.iface.Name()
+		ifName = mod.Session.Interface.Name()
+	}
+
+	if mod.source == "" {
+		if mod.radio, err = network.NewRadio(ifName); err != nil {
+			return err
+		}
+
+		mod.iface = mod.radio.Endpoint()
+		ifName = mod.radio.Name()
 	} else if mod.iface, err = network.FindInterface(ifName); err != nil {
 		return fmt.Errorf("could not find interface %s: %v", ifName, err)
 	} else if mod.iface == nil {
 		return fmt.Errorf("could not find interface %s", ifName)
 	}
 
-	mod.Info("using interface %s (%s)", ifName, mod.iface.HwAddress)
+	if mod.radio != nil {
+		mod.Info("using interface %s (%s, %s)", ifName, mod.iface.HwAddress, mod.radio.Caps())
+	} else {
+		mod.Info("using interface %s (%s)", ifName, mod.iface.HwAddress)
+	}
 
 	if mod.source != "" {
 		if mod.handle, err = pcap.OpenOffline(mod.source); err != nil {
@@ -628,7 +664,7 @@ func (mod *WiFiModule) Configure() error {
 		}
 	} else {
 		if mod.region != "" {
-			if err := network.SetWiFiRegion(mod.region); err != nil {
+			if err := mod.radio.SetRegion(mod.region); err != nil {
 				return err
 			} else {
 				mod.Debug("WiFi region set to '%s'", mod.region)
@@ -636,43 +672,15 @@ func (mod *WiFiModule) Configure() error {
 		}
 
 		if mod.txPower > 0 {
-			if err := network.SetInterfaceTxPower(ifName, mod.txPower); err != nil {
+			if err := mod.radio.SetTxPower(mod.txPower); err != nil {
 				mod.Warning("could not set interface %s txpower to %d, 'Set Tx Power' requests not supported: %v", ifName, mod.txPower, err)
 			} else {
 				mod.Debug("interface %s txpower set to %d", ifName, mod.txPower)
 			}
 		}
 
-		/*
-		 * We don't want to pcap.BlockForever otherwise pcap_close(handle)
-		 * could hang waiting for a timeout to expire ...
-		 */
-		opts := network.CAPTURE_DEFAULTS
-		opts.Timeout = 500 * time.Millisecond
-		opts.Monitor = true
-
-		for retry := 0; ; retry++ {
-			if mod.handle, err = network.CaptureWithOptions(ifName, opts); err == nil {
-				// we're done
-				break
-			} else if retry == 0 && err.Error() == ErrIfaceNotUp {
-				// try to bring interface up and try again
-				mod.Info("interface %s is down, bringing it up ...", ifName)
-				if err := network.ActivateInterface(ifName); err != nil {
-					return err
-				}
-				continue
-			} else if !opts.Monitor {
-				// second fatal error, just bail
-				return fmt.Errorf("error while activating handle: %s", err)
-			} else {
-				// first fatal error, forcing monitor mode
-				// https://github.com/bettercap/bettercap/issues/819
-				opts.Monitor = false
-				if err := network.ForceMonitorMode(ifName); err != nil {
-					return err
-				}
-			}
+		if mod.handle, err = mod.radio.Open(); err != nil {
+			return fmt.Errorf("error while opening radio %s: %s", ifName, err)
 		}
 	}
 
@@ -686,7 +694,7 @@ func (mod *WiFiModule) Configure() error {
 
 	if mod.source == "" {
 		if len(mod.frequencies) == 0 {
-			if freqs, err := network.GetSupportedFrequencies(ifName); err != nil {
+			if freqs, err := mod.radio.Channels(); err != nil {
 				return fmt.Errorf("error while getting supported frequencies of %s: %s", ifName, err)
 			} else {
 				mod.setFrequencies(freqs)
@@ -697,7 +705,7 @@ func (mod *WiFiModule) Configure() error {
 
 		// we need to start somewhere, this is just to check if
 		// this OS supports switching channel programmatically.
-		if err = network.SetInterfaceChannel(ifName, 1); err != nil {
+		if err = mod.radio.SetChannel(1); err != nil {
 			return fmt.Errorf("error while initializing %s to channel 1: %s", ifName, err)
 		}
 		mod.State.Store("channel", 1)
