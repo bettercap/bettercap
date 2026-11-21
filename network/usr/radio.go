@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"sync"
 	"sync/atomic"
 
@@ -109,10 +110,12 @@ func (r *radio) Prepare() error {
 		}
 	}
 
-	// On Linux this detaches the kernel driver from the interface for us.
-	// Other platforms return an error, which is fine: there is nothing to
-	// detach there.
-	_ = dev.SetAutoDetach(true)
+	// Only Linux has kernel drivers to detach from the interface. Asking
+	// libusb for auto-detach on macOS makes it attempt an exclusive claim
+	// that fails with LIBUSB_ERROR_ACCESS (-3), so do not ask there.
+	if runtime.GOOS == "linux" {
+		_ = dev.SetAutoDetach(true)
+	}
 
 	desc := dev.Desc
 	profile, ok := Lookup(uint16(desc.Vendor), uint16(desc.Product))
@@ -124,11 +127,12 @@ func (r *radio) Prepare() error {
 
 	cfg, err := dev.Config(1)
 	if err != nil {
+		firstErr := err
 		// A few sticks expose the wireless interface as config 0.
 		if cfg, err = dev.Config(0); err != nil {
 			dev.Close()
 			ctx.Close()
-			return fmt.Errorf("usb: could not select configuration: %w", err)
+			return fmt.Errorf("usb: could not select configuration (config 1: %v): %w", firstErr, err)
 		}
 	}
 
@@ -191,7 +195,28 @@ func (r *radio) SetChannel(channel int) error {
 	if r.drv == nil {
 		return errors.New("usb: radio not prepared")
 	}
-	return r.drv.SetChannel(channel, false)
+
+	if err := r.drv.SetChannel(channel, false); err != nil {
+		return err
+	}
+
+	// The status bar reads the channel from this package level map, which
+	// the kernel backend fills in SetInterfaceChannel. A userland radio has
+	// to do it itself or bettercap displays "ch. -1".
+	network.SetInterfaceCurrentChannel(r.Name(), channel)
+	return nil
+}
+
+// TXCount exposes the chip TX counter when the driver provides one, which is
+// how TX can be verified on hardware without a second sniffer.
+func (r *radio) TXCount() (uint64, error) {
+	if r.drv == nil {
+		return 0, errors.New("usb: radio not prepared")
+	}
+	if s, ok := r.drv.(Statser); ok {
+		return s.TXCount()
+	}
+	return 0, errors.New("usb: this driver does not expose TX counters")
 }
 
 // SetTxPower is a no-op for now: TX power on these chips comes from the ROM

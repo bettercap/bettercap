@@ -150,6 +150,11 @@ type Disconnecter interface {
 	Disconnected() <-chan struct{}
 }
 
+// Statser is implemented by drivers that expose hardware counters.
+type Statser interface {
+	TXCount() (uint64, error)
+}
+
 // AckInjector is implemented by radios able to tell whether a frame was ACKed
 // by the receiver, which is what makes deauth/CSA actually reliable.
 type AckInjector interface {

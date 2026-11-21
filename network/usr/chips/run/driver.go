@@ -248,6 +248,16 @@ func (d *Driver) Close() error {
 	return nil
 }
 
+// TXCount returns the accumulated TX frame counter (TX_STA_CNT0), used to
+// validate the injection path on real hardware.
+func (d *Driver) TXCount() (uint64, error) {
+	val, err := d.read(RT2860_TX_STA_CNT0)
+	if err != nil {
+		return 0, err
+	}
+	return uint64(val), nil
+}
+
 func (d *Driver) delay(ms int) {
 	time.Sleep(time.Duration(ms) * time.Millisecond)
 }

@@ -11,6 +11,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"net"
 	"os"
 	"time"
 
@@ -25,6 +26,8 @@ func main() {
 	iface := flag.String("iface", "usb0", "radio spec: usb0, usb1, usb:VID:PID")
 	timeout := flag.Duration("timeout", 10*time.Second, "how long to listen for frames")
 	list := flag.Bool("list", false, "list supported devices and exit")
+	prepareOnly := flag.Bool("prepare", false, "only claim the device and read its ROM, do not enter monitor mode")
+	txCount := flag.Int("tx", 0, "inject N probe requests and report the hardware TX counter delta, then exit")
 	flag.Parse()
 
 	if *list {
@@ -52,13 +55,27 @@ func main() {
 		radio.Name(), time.Since(start).Round(time.Millisecond),
 		radio.Endpoint().HwAddress, radio.Caps())
 
+	channels, _ := radio.Channels()
+	fmt.Printf("[+] %d frequencies: %v\n", len(channels), channels)
+
+	if *prepareOnly {
+		return
+	}
+
 	handle, err := radio.Open()
 	if err != nil {
 		fail("could not open radio: %v", err)
 	}
 	defer radio.Close()
 
-	fmt.Printf("[+] monitor mode up, listening for %s ...\n", *timeout)
+	fmt.Printf("[+] monitor mode up\n")
+
+	if *txCount > 0 {
+		testTX(radio, handle, *txCount)
+		return
+	}
+
+	fmt.Printf("[+] listening for %s ...\n", *timeout)
 
 	src := gopacket.NewPacketSource(handle, handle.LinkType())
 	deadline := time.After(*timeout)
@@ -108,6 +125,49 @@ func main() {
 		fmt.Printf("[+] bssid=%s ssid=%q rssi=%d dBm chan=%d\n",
 			bssid, ssid, rssi, network.Dot11Freq2Chan(freq))
 	}
+}
+
+// testTX injects harmless probe requests (nobody acts on them) and compares
+// the chip's TX frame counter before and after, which validates the whole
+// descriptor/TXWI/endpoint path without needing a second sniffer.
+func testTX(radio network.Radio, handle network.Handle, count int) {
+	type statser interface {
+		TXCount() (uint64, error)
+	}
+
+	stats, ok := radio.(statser)
+	if !ok {
+		fail("this radio does not expose TX counters")
+	}
+
+	before, err := stats.TXCount()
+	if err != nil {
+		fail("could not read TX counter: %v", err)
+	}
+
+	src, _ := net.ParseMAC("02:00:ba:dc:0f:ee")
+	injected := 0
+
+	for i := 0; i < count; i++ {
+		if err, pkt := packets.NewDot11ProbeRequest(src, uint16(i), "bettercap-tx-test", 1); err != nil {
+			fail("could not build probe request: %v", err)
+			break
+		} else if err := handle.WritePacketData(pkt); err != nil {
+			fail("injection failed: %v", err)
+		}
+		injected++
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	time.Sleep(500 * time.Millisecond)
+
+	after, err := stats.TXCount()
+	if err != nil {
+		fail("could not read TX counter: %v", err)
+	}
+
+	fmt.Printf("[+] injected %d frames, chip TX counter delta: %d (before %d, after %d)\n",
+		injected, after-before, before, after)
 }
 
 func fail(format string, args ...any) {

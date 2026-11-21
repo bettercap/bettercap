@@ -805,7 +805,7 @@ func (mod *WiFiModule) Start() error {
 				continue
 			}
 
-			if mod.iface == mod.Session.Interface {
+			if mod.iface == mod.Session.Interface || mod.radio != nil {
 				mod.Session.Queue.TrackPacket(uint64(len(packet.Data())))
 			}
 
