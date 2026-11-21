@@ -12,9 +12,14 @@
 package mt76
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
 	"net"
+	"sync"
+	"sync/atomic"
+
+	"github.com/bettercap/bettercap/v2/network/usr"
 )
 
 // Driver is one MT76 USB device.
@@ -42,6 +47,14 @@ type Driver struct {
 	rfswitch     bool
 	chanGroup    int
 	bwCalibrated bool
+
+	ctx      context.Context
+	cancel   context.CancelFunc
+	frames   chan usr.Frame
+	done     chan struct{}
+	mu       sync.Mutex
+	channel  atomic.Int32
+	progress usr.ProgressFunc
 }
 
 func newDriver(b bus) *Driver {
@@ -142,5 +155,13 @@ func (d *Driver) Channels() []int {
 func (d *Driver) srom(addr uint16) (uint16, error) {
 	return d.efuseRead2(addr)
 }
+
+// Function-like macros from if_mtwreg.h.
+const (
+	MTW_TX_PWR_CFG_base = 0x1314
+)
+
+func usbRxAggTo(n uint32) uint32  { return n & 0xff }
+func usbRxAggLmt(n uint32) uint32 { return (n & 0xff) << 8 }
 
 func le16Pair(lo, hi byte) uint16 { return binary.LittleEndian.Uint16([]byte{lo, hi}) }

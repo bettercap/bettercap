@@ -21,7 +21,7 @@ copyright notice to be preserved and is compatible with bettercap's GPL-3.0.
 - Everything else is hand ported; the C function each piece comes from is
   named in the comments.
 
-## Scope (in progress)
+## Scope
 
 Done and unit tested (no hardware needed): register window protocol
 (`read`/`write`/kick polling), eFUSE address math, BBP and RF banked access,
@@ -30,10 +30,16 @@ group selection and `mt7601_set_chan`, RX record parsing (RXWI/RXD framing,
 FCS flags, PHY to radiotap rate), TX descriptor/TXWI construction, ucode header
 validation and chunking, firmware upload framing.
 
-Not done yet: the USB transport (vendor control requests, bulk endpoints), the
-init sequence (`mtw_wlan_enable` is in, `mtw_init_locked`/`mtw_txrx_enable`
-are not), and registration in `chips/all`. The driver is therefore not wired
-into bettercap yet.
+Also ported: USB transport (vendor control requests, RX/TX/command bulk
+endpoints), firmware resolution and upload, the init sequence
+(`mtw_init_locked` monitor subset: MAC defaults, MAC address, DMA, TX power,
+radio enable, RF/BBP init), the calibration sequence (`mt7601_rf_setup`,
+`mt7601_rxdc_cal`), `mtw_txrx_enable`, RX loop and TX injection, and
+registration for 148f:7601 / 148f:760b.
+
+Not ported: STA/AP state machines, aggregation, crypto/key tables, rate control,
+LEDs, 802.11n MCS rates, MT7610U/MT7612U specifics. The MT7601U path is
+untested on hardware (no device available while writing it).
 
 ## Firmware: NOT embedded
 
