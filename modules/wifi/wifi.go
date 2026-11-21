@@ -14,7 +14,8 @@ import (
 
 	"github.com/bettercap/bettercap/v2/modules/utils"
 	"github.com/bettercap/bettercap/v2/network"
-	_ "github.com/bettercap/bettercap/v2/network/usr" // registers the userland radio backend
+	_ "github.com/bettercap/bettercap/v2/network/usr"           // userland radio backend
+	_ "github.com/bettercap/bettercap/v2/network/usr/chips/all" // and its chip drivers
 	"github.com/bettercap/bettercap/v2/packets"
 	"github.com/bettercap/bettercap/v2/session"
 
@@ -114,7 +115,7 @@ func NewWiFiModule(s *session.Session) *WiFiModule {
 	mod.AddParam(session.NewStringParameter("wifi.interface",
 		"",
 		"",
-		"If filled, will use this interface name instead of the one provided by the -iface argument or detected automatically. A userland USB radio is addressed as 'usb0' (or 'usb:VID:PID') when bettercap is built with -tags usbwifi."))
+		"If filled, will use this interface name instead of the one provided by the -iface argument or detected automatically. A supported userland USB radio is addressed as 'usb0' (or 'usb:VID:PID')."))
 
 	mod.AddHandler(session.NewModuleHandler("wifi.recon on", "",
 		"Start 802.11 wireless base stations discovery and channel hopping.",

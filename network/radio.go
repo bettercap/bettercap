@@ -138,7 +138,7 @@ func NewRadio(spec string) (Radio, error) {
 	}
 
 	if IsUserlandSpec(spec) {
-		return nil, fmt.Errorf("no userland radio backend supports %q (was bettercap built with -tags usbwifi?)", spec)
+		return nil, fmt.Errorf("no userland radio backend supports %q: no driver is registered for that device", spec)
 	}
 
 	return newKernelRadio(spec)

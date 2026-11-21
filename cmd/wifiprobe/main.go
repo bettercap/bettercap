@@ -2,10 +2,7 @@
 //
 // It exists to debug chip bring-up without starting a whole bettercap session:
 //
-//	go run -tags usbwifi ./cmd/wifiprobe -iface usb0 -timeout 10s
-//
-// Without the usbwifi build tag no chip driver is registered and the probe
-// exits with a clear error.
+//	go run ./cmd/wifiprobe -iface usb0 -timeout 10s
 package main
 
 import (
@@ -19,6 +16,7 @@ import (
 
 	"github.com/bettercap/bettercap/v2/network"
 	"github.com/bettercap/bettercap/v2/network/usr"
+	_ "github.com/bettercap/bettercap/v2/network/usr/chips/all"
 	"github.com/bettercap/bettercap/v2/packets"
 )
 
@@ -33,7 +31,7 @@ func main() {
 	if *list {
 		devs := usr.Devices()
 		if len(devs) == 0 {
-			fmt.Println("no userland drivers registered (build with -tags usbwifi)")
+			fmt.Println("no userland drivers registered")
 			return
 		}
 		for _, d := range devs {

@@ -6,12 +6,13 @@ frame injection on Linux, macOS and Windows.
 
 ## Building
 
-The chip drivers are behind the `usbwifi` build tag so the default binary is
-unchanged:
+Userland radios are part of the default build: no build tag is required.
 
 ```sh
-go build -tags usbwifi ./...
+go build ./...
 ```
+
+The `run` driver and its 8KB firmware add about 60KB to the binary.
 
 `libusb-1.0` is required at build time (it is already a bettercap dependency
 through the HID module): `libusb-1.0-0-dev` on Debian/Ubuntu, `libusb` on
