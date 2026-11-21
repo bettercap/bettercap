@@ -1,0 +1,176 @@
+# Userland WiFi — branch status and roadmap
+
+Hand-off document for `feature/radio`. It describes what exists, what was
+verified on hardware, what is still missing, and how to add the next card
+without re-deriving any of it.
+
+Last updated: after commit `cf4828fd` (MT7601U complete).
+
+## Scope of the branch
+
+bettercap gets a second radio backend that drives the WiFi chip directly over
+USB instead of going through the operating system's wireless stack. That is
+what makes monitor mode **and frame injection** available on macOS and Windows,
+where the kernel path cannot inject at all, and it removes the dependency on
+`iw`/`iwlist`/nl80211 quirks on Linux.
+
+The kernel/libpcap path is untouched and remains the default on Linux for any
+card that has a normal driver.
+
+Non-goals (deliberate, they keep each port tractable): STA/AP/IBSS state
+machines, association logic, rate control, crypto/key offload, aggregation,
+beaconing, 40/80/160 MHz, LEDs. Bettercap already owns 802.11 parsing and
+crafting in `packets/`.
+
+## Architecture
+
+```
+modules/wifi            existing module, unchanged commands/events/REST/caplets
+  └─ network.Radio      new seam: kernel backend OR userland backend
+       ├─ network/radio_kernel.go     previous code moved verbatim (libpcap)
+       └─ network/usr                 userland backend
+            ├─ driver.go              Driver contract (Prepare/Open/Channels/
+            │                         SetChannel/InjectFrame/Frames/Close)
+            ├─ radio.go               network.Radio impl, USB enumeration,
+            │                         synthetic Endpoint, capability mapping
+            ├─ handle.go              adapts a driver to network.Handle so
+            │                         gopacket + WritePacketData are untouched
+            ├─ radiotap.go            synthesizes the radiotap bettercap reads
+            ├─ firmware/              embedded-vs-external asset policy
+            └─ chips/
+                 ├─ run/             Ralink RT2xxx/RT3xxx (ISC source)
+                 ├─ mt76/            MediaTek MT76 (ISC source)
+                 └─ all/             blank imports, compiled by default
+cmd/wifiprobe           bring-up/validation tool (prepare, RX, TX counter)
+tools/regtable/         C header -> Go register/table generators
+```
+
+Everything below the radio only needs radiotap + 802.11 bytes, which is why
+adding a chip does not touch discovery, handshakes, state, events or REST.
+
+## Progress by card
+
+| Card | Package | Status | Verified on hardware |
+|---|---|---|---|
+| Ralink RT2870/RT3070 | `chips/run` | **complete**: firmware embedded, RX, TX, hopping | **yes** — RT3070 `148f:3070` |
+| Ralink RT3572/RT5572 | `chips/run` | ported (dual-band, PLL/LDO, 5GHz tuning) | no device |
+| MediaTek MT7601U | `chips/mt76` | **complete**: transport, firmware, init, calibration, RX, TX | no device |
+| MediaTek MT7610U / MT7612U | `chips/mt76` | not started (shared helpers + tables generator ready) | — |
+| Realtek RTL8812AU/8822BU/CU/8821CU/8814AU/8723DU | — | not started (`rtw88`, GPL-2.0 **or** BSD-3) | — |
+| Realtek RTL8188EU/CU, 8192CU/EU | — | not started (FreeBSD `rtwn`, ISC) | — |
+| Atheros AR9271 | — | not started (FreeBSD `if_uath`, BSD) | — |
+| Realtek RTL8187L/B, Ralink RT2500/RT73 | — | not started (FreeBSD `if_urtw`/`if_ural`, ISC) | — |
+| Realtek RTL8852AU / RTL8922AU | — | **blocked**: vendor driver only, GPL-2.0-only, incompatible with GPL-3.0 unless kept as a separate process | — |
+
+The RT3070 was validated end to end: firmware upload, MAC/BBP/RF init, filter
+calibration, channel hopping (1/2/6/9/11 seen concurrently), `wifi.show` with
+encryption/ciphers/clients/RSSI, status bar channel and stats, and TX verified
+by the chip's own counter (+20 for 20 injected frames).
+
+## Firmware and asset policy
+
+`network/usr/firmware` resolves assets with this precedence:
+
+1. `BETTERCAP_WIFI_FIRMWARE` (single file, or a directory)
+2. `BETTERCAP_WIFI_FIRMWARE_DIR`
+3. `./`, `./<vendor>/`
+4. `/lib/firmware[/<vendor>]/`, `/usr/lib/firmware[/<vendor>]/`
+5. `/usr/local/share/bettercap[/<vendor>]/`
+6. user config dir, `~/.bettercap[/<vendor>]/`
+7. the `go:embed` copy, when the license allows shipping it
+
+Per-family decision:
+
+- **Ralink** (`rt2870.bin`): embedded. Ralink's terms allow unmodified binary
+  redistribution with the notice; `chips/run/firmware/LICENSE` must stay with
+  it.
+- **MediaTek** (`mt7601u.bin`): **not** embedded. MediaTek forbids distribution
+  "in any form which would require these files themselves to be covered by the
+  GNU GPL" and bettercap is GPL-3.0. It has to come from the distro or the user.
+- Check each new vendor's terms before embedding anything; the loader supports
+  both policies.
+
+## Validated behaviour and gotchas worth keeping
+
+- The FCS flag in the synthesized radiotap is left clear so gopacket recomputes
+  the CRC; `Dot11.ChecksumValid()` then passes and `wifi.skip-broken` keeps
+  working (covered by a test).
+- `Radio.Channels()` returns **frequencies in MHz**, not channel numbers — the
+  module's `setFrequencies()` converts and validates them.
+- A userland radio is not the session interface: it must call
+  `network.SetInterfaceCurrentChannel` (status bar) and be included in the packet
+  accounting condition, or `wifi.show` reports `ch. -1 / 0 pkts`.
+- macOS: `libusb_set_auto_detach_kernel_driver` must only be called on Linux;
+  on macOS it fails the config claim with `LIBUSB_ERROR_ACCESS`.
+- A radio owns the USB device while open: `Stop()`/`Configure()` must release it
+  or the next open fails with a busy device.
+- `wifi.interface usb0` selects the radio; `-iface` must stay on the normal NIC
+  (it is the session interface).
+- TX is verified without a second sniffer by comparing the chip's TX counter
+  (`wifiprobe -tx N`).
+
+## What is left for "full userland support"
+
+Per card, in order. One card per commit.
+
+1. **MT7610U** — firmware `mt7610u.bin` (external), MCU-driven MAC/BBP init,
+   `MT7610_BANK_SHIFT` RF access (already branchable), its own channel table and
+   RXWI/PHY handling, new PIDs.
+2. **MT7612U** — same package; `mt7662u.bin` + ROM patch, different init.
+3. **RTL8812AU** (`rtw88`) — dual-licensed: take the BSD-3 side. Biggest win for
+   real users (ALFA AWES036ACH). USB init, firmware `rtw88/rtw8822b_fw.bin` style
+   blobs, EFUSE, IQ calibration.
+4. **RTL8188EU/8192CU** (`rtwn`, ISC) — cheapest/most common dongles.
+5. **AR9271** (`if_uath`) — HTC protocol, `htc_9271.fw`.
+6. **RTL8187 / RT2500** — old but firmware-free.
+
+Cross-cutting work after the cards exist:
+
+- **Active monitor mode** (`Caps.ActiveMonitor`): hardware-ACKed spoofed MAC and
+  ACK-gated retry, so `wifi.fake-auth`/`wifi.assoc`/deauth become reliable
+  instead of fire-and-forget. The contract already has `AckInjector`; the
+  capability field exists.
+- **Multi-radio**: `wifi.recon` across several adapters, one dedicated to
+  injection.
+- **Setup helpers** with explicit consent: Linux udev/modprobe hints, Windows
+  WinUSB instructions. Never automatic.
+- **5 GHz / 40 MHz** where the chip supports it (the RT3572 path already tunes
+  5 GHz; the module-side channel list comes from the RF table).
+- **Windows/macOS CI matrix** for the driver packages once a second platform is
+  exercised on hardware.
+
+## Porting checklist (one card, one commit)
+
+1. Pick the source: prefer permissive (FreeBSD `if_*`, `rtwn`, `if_mtw`) or
+   BSD-3/GPL-2.0-or-later. Add `PROVENANCE.md` with files, license, scope.
+2. Generate registers/tables with `tools/regtable/gen*.py`; never type values by
+   hand. Record the command in `PROVENANCE.md`.
+3. Point the driver at the shared `usr.Driver` contract; keep chip register
+   protocol behind `read`/`write`/`bbp`/`rf` helpers so it is testable with a
+   fake bus.
+4. Implement `Prepare` (identify + ROM), `Open` (firmware + init + calibration +
+   monitor), `Channels`, `SetChannel`, `InjectFrame`, `Frames`, `Close`.
+5. Add unit tests for everything hardware-free: register sequences, eFUSE math,
+   ROM parsing, channel writes, RX framing, TX descriptor bytes, firmware
+   header/chunking.
+6. Register the VID/PIDs in the chip package, import it from `chips/all`.
+7. Validate on hardware: `wifiprobe -prepare`, then `-timeout`, then `-tx N`
+   (counter delta), then `wifi.recon on` + `wifi.show`.
+8. Commit that card alone.
+
+## How to build and test
+
+```sh
+go build ./...                      # userland radios are in the default build
+go test ./network/... ./modules/wifi/...
+
+go run ./cmd/wifiprobe -list
+go run ./cmd/wifiprobe -iface usb0 -prepare
+go run ./cmd/wifiprobe -iface usb0 -timeout 10s
+go run ./cmd/wifiprobe -iface usb0 -tx 20
+
+./bettercap -iface en0 -eval "set wifi.interface usb0; wifi.recon on; wifi.show"
+```
+
+`libusb-1.0` is required at build time (already a bettercap dependency through
+the HID module) and is installed by CI and both Dockerfiles.
