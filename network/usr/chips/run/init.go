@@ -140,11 +140,10 @@ func (d *Driver) initChip() error {
 		}
 	}
 
-	// 1T1R parts use the main antenna.
+	// 1T1R parts use the main antenna. Upstream ignores errors here (the
+	// MCU may be busy); it is a sensitivity nicety, not a requirement.
 	if d.rfRev == rt3070RF3020 || d.rfRev == RT5390_RF_5370 {
-		if err := d.setRxAntenna(false); err != nil {
-			return err
-		}
+		_ = d.setRxAntenna(false)
 	}
 
 	if err := d.rfInit3070(); err != nil {

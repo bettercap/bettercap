@@ -168,11 +168,23 @@ func (r *radio) Prepare() error {
 	return nil
 }
 
+// Channels returns the supported frequencies in MHz: the wifi module's
+// setFrequencies() expects MHz (channels are derived from them), exactly like
+// network.GetSupportedFrequencies does for the kernel backend.
 func (r *radio) Channels() ([]int, error) {
 	if r.drv == nil {
 		return nil, errors.New("usb: radio not prepared")
 	}
-	return r.drv.Channels(), nil
+
+	channels := r.drv.Channels()
+	freqs := make([]int, 0, len(channels))
+	for _, channel := range channels {
+		if freq := ChannelFreq(channel); freq != 0 {
+			freqs = append(freqs, freq)
+		}
+	}
+
+	return freqs, nil
 }
 
 func (r *radio) SetChannel(channel int) error {
