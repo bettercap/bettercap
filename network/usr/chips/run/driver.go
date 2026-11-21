@@ -1,0 +1,253 @@
+// Package run implements a userland driver for the Ralink/MediaTek RT2xxx and
+// RT3xxx USB family (rt2800usb / run(4)).
+//
+// Ported from FreeBSD's sys/dev/usb/wlan/if_run.{c,h} and if_runvar.h, which
+// are distributed under the ISC license (see PROVENANCE.md). Only the
+// monitor mode paths are ported: no STA/AP state machine, no rate control, no
+// crypto offload, 20MHz channels only. That is all bettercap needs and it is
+// what makes the port tractable.
+package run
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/google/gousb"
+
+	"github.com/bettercap/bettercap/v2/network/usr"
+)
+
+const (
+	vendorRalink = 0x148f
+)
+
+var deviceInfo = usr.Info{
+	Name:               "Ralink RT3070",
+	Bands:              []int{2},
+	ConflictingModules: []string{"rt2800usb", "rt2870sta", "rt3070sta"},
+	NeedsFirmware:      true,
+	FirmwareName:       firmwareFile,
+	ActiveMonitor:      usr.ActiveMonitorNone,
+}
+
+func init() {
+	// Only the MAC revisions this port actually implements. A device that
+	// reports a different revision fails in Prepare with a clear message
+	// instead of half-working.
+	for _, pid := range []uint16{0x3070, 0x3071, 0x3072} {
+		usr.Register(usr.Device{
+			VID:  vendorRalink,
+			PID:  pid,
+			Info: deviceInfo,
+			New:  func() usr.Driver { return &Driver{} },
+		})
+	}
+}
+
+// Driver is one Ralink chip instance.
+type Driver struct {
+	usb *usr.USB
+
+	macVer uint16
+	macRev uint16
+	rfRev  uint16
+	mac    net.HardwareAddr
+
+	freq      uint8
+	ntxchains uint8
+	nrxchains uint8
+	rf24      uint8 // calibrated 20MHz RF filter value (reg 24/31)
+
+	ext2ghzLNA bool
+	patchDAC   bool
+	txmixgain  uint8
+
+	lna      [4]uint8
+	txpow1   [54]int8
+	txpow2   [54]int8
+	txpow20  [5]uint32
+	rssi2ghz [3]int8
+	rssi5ghz [3]int8
+
+	bbp [10]bbpEntry
+	rf  [10]rfEntry
+
+	srom sromReader
+
+	channels []int
+	channel  int
+
+	in     *gousb.InEndpoint
+	out    *gousb.OutEndpoint
+	frames chan usr.Frame
+	done   chan struct{}
+
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	open     bool
+	closed   bool
+	mu       sync.Mutex
+	rxMu     sync.Mutex
+	txSeq    uint16
+	txMu     sync.Mutex
+	progress usr.ProgressFunc
+}
+
+// Prepare identifies the chip and reads the ROM. It mirrors run_attach() and
+// run_read_eeprom(), minus everything net80211 related.
+func (d *Driver) Prepare(ctx context.Context, usb *usr.USB, progress usr.ProgressFunc) error {
+	d.usb = usb
+	d.progress = progress
+
+	var ver uint32
+	var err error
+
+	// "wait for the chip to settle": the 8051 boot ROM answers register
+	// reads before any firmware is loaded, but not immediately.
+	for i := 0; i < 100; i++ {
+		if ver, err = d.read(rt2860ASICVerID); err == nil && ver != 0 && ver != 0xffffffff {
+			break
+		}
+		d.delay(10)
+	}
+	if ver == 0 || ver == 0xffffffff {
+		return fmt.Errorf("run: timeout waiting for NIC to initialize (last error: %v)", err)
+	}
+
+	d.macVer = uint16(ver >> 16)
+	d.macRev = uint16(ver & 0xffff)
+
+	if d.macVer < 0x3070 || d.macVer >= 0x3572 {
+		return fmt.Errorf("run: MAC/BBP RT%04X rev 0x%04X is not supported by this port yet (RT3070/3071/3072 only)",
+			d.macVer, d.macRev)
+	}
+
+	if err := d.readEEPROM(); err != nil {
+		return fmt.Errorf("run: could not read ROM: %w", err)
+	}
+
+	d.channels = d.supportedChannels()
+
+	progress(1, fmt.Sprintf("RT%04X rev 0x%04X, %s, %dT%dR, %s",
+		d.macVer, d.macRev, rfName(d.rfRev), d.ntxchains, d.nrxchains, d.mac))
+
+	return nil
+}
+
+// MAC implements usr.Driver.
+func (d *Driver) MAC() net.HardwareAddr { return d.mac }
+
+// Channels implements usr.Driver.
+func (d *Driver) Channels() []int { return d.channels }
+
+func (d *Driver) supportedChannels() []int {
+	chans := make([]int, 0, 54)
+
+	dualBand := d.rfRev == rt2860RF2850 || d.rfRev == rt2860RF2750 || d.rfRev == rt3070RF3052
+
+	for i := range rf2850 {
+		ch := int(rf2850[i].channel)
+		if ch <= 14 || dualBand {
+			chans = append(chans, ch)
+		}
+	}
+
+	sort.Ints(chans)
+	return chans
+}
+
+// Open loads the firmware, runs the init path and starts the RX reader.
+func (d *Driver) Open(ctx context.Context) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if d.open {
+		return errors.New("run: already open")
+	}
+
+	// Quiesce the MAC before touching firmware: the boot ROM (or a kernel
+	// driver that ran before us) may have left DMA running.
+	d.progress(0.1, "resetting MAC")
+	if err := d.stopMAC(); err != nil {
+		return fmt.Errorf("run: reset: %w", err)
+	}
+
+	d.progress(0.2, "loading firmware")
+	if err := d.loadFirmware(); err != nil {
+		return fmt.Errorf("run: firmware: %w", err)
+	}
+
+	d.progress(0.5, "initializing chip")
+	if err := d.initChip(); err != nil {
+		return fmt.Errorf("run: init: %w", err)
+	}
+
+	// RX endpoint: the first bulk IN endpoint of the interface.
+	epNum := 1
+	if d.usb.Intf != nil && d.usb.Intf.Setting.Endpoints != nil {
+		for _, ep := range d.usb.Intf.Setting.Endpoints {
+			if ep.Direction == gousb.EndpointDirectionIn && ep.TransferType == gousb.TransferTypeBulk {
+				epNum = ep.Number
+				break
+			}
+		}
+	}
+
+	in, err := d.usb.In(epNum)
+	if err != nil {
+		return fmt.Errorf("run: could not open RX endpoint %d: %w", epNum, err)
+	}
+	d.in = in
+
+	d.ctx, d.cancel = context.WithCancel(ctx)
+	d.frames = make(chan usr.Frame, 64)
+	d.done = make(chan struct{})
+	d.open = true
+
+	go d.rxLoop()
+
+	d.progress(1, "monitor mode ready")
+	return nil
+}
+
+// Frames implements usr.Driver.
+func (d *Driver) Frames() <-chan usr.Frame { return d.frames }
+
+// SetChannel implements usr.Driver.
+func (d *Driver) SetChannel(channel int, scan bool) error {
+	d.txMu.Lock()
+	defer d.txMu.Unlock()
+	return d.setChannel(channel)
+}
+
+// Close implements usr.Driver.
+func (d *Driver) Close() error {
+	d.mu.Lock()
+	if d.closed {
+		d.mu.Unlock()
+		return nil
+	}
+	d.closed = true
+	d.mu.Unlock()
+
+	if d.cancel != nil {
+		d.cancel()
+	}
+	// The interface owns the endpoints: they are released when the radio
+	// closes the USB interface.
+	if d.done != nil {
+		<-d.done
+	}
+
+	return nil
+}
+
+func (d *Driver) delay(ms int) {
+	time.Sleep(time.Duration(ms) * time.Millisecond)
+}

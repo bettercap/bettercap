@@ -66,6 +66,10 @@ func (c Caps) String() string {
 type Radio interface {
 	// Name is how the radio is addressed (an OS interface name, or a usb spec).
 	Name() string
+	// Prepare acquires the radio and learns its identity (for a userland
+	// device this means claiming the USB interface and reading the ROM), so
+	// that Endpoint() is valid before Open() brings it in monitor mode.
+	Prepare() error
 	// Endpoint describes the radio to the rest of the session.
 	Endpoint() *Endpoint
 	// Channels returns the frequencies this radio can tune to, in MHz.

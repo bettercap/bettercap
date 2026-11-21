@@ -1,0 +1,53 @@
+# Userland WiFi radios
+
+bettercap can drive supported USB WiFi adapters directly, without the operating
+system's wireless stack. That is how the same code path gives monitor mode and
+frame injection on Linux, macOS and Windows.
+
+## Building
+
+The chip drivers are behind the `usbwifi` build tag so the default binary is
+unchanged:
+
+```sh
+go build -tags usbwifi ./...
+```
+
+`libusb-1.0` is required at build time (it is already a bettercap dependency
+through the HID module): `libusb-1.0-0-dev` on Debian/Ubuntu, `libusb` on
+Homebrew, vcpkg/WinUSB on Windows.
+
+## Using
+
+Point `wifi.interface` at the device instead of an OS interface name:
+
+```
+wifi.interface usb0                 # first supported adapter
+wifi.interface usb:148f:3070        # by VID:PID
+wifi.recon on
+wifi.show
+```
+
+Everything else is unchanged: the same handlers, events, REST API, caplets and
+`.pcap` handshake output.
+
+## Requirements
+
+- The kernel driver must not own the device. On Linux the driver asks libusb to
+  auto-detach it; a chip that was initialized by the kernel may still need a
+  replug. `modprobe -r rt2800usb` (or a blacklist entry) avoids surprises.
+- Firmware: `rt2870.bin` for the Ralink family. Set `BETTERCAP_WIFI_FIRMWARE`
+  or place it in `./`, `/lib/firmware/`, `/usr/local/share/bettercap/` or
+  `~/.bettercap/`.
+- Transfer heavy work draws more current than a laptop USB port may allow;
+  use a powered hub.
+
+## Supported devices
+
+| Family | Chips | Firmware | Status |
+|---|---|---|---|
+| `run` (Ralink) | RT3070 / RT3071 / RT3072 | `rt2870.bin` | first port, RX/TX/hop, testing |
+
+The contract a driver implements is in `network/usr/driver.go`. It is
+deliberately small (prepare, open, channels, set channel, inject, frames,
+close) because 802.11 parsing and crafting already live in `packets/`.

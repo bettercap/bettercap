@@ -40,6 +40,10 @@ func newKernelRadioFromEndpoint(name string, iface *Endpoint) *kernelRadio {
 	return &kernelRadio{name: name, iface: iface}
 }
 
+// Prepare is a no-op for the kernel radio: the interface already exists and
+// its identity comes from the OS.
+func (r *kernelRadio) Prepare() error { return nil }
+
 func (r *kernelRadio) Name() string { return r.name }
 
 func (r *kernelRadio) Endpoint() *Endpoint { return r.iface }

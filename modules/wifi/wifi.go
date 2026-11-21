@@ -14,6 +14,7 @@ import (
 
 	"github.com/bettercap/bettercap/v2/modules/utils"
 	"github.com/bettercap/bettercap/v2/network"
+	_ "github.com/bettercap/bettercap/v2/network/usr" // registers the userland radio backend
 	"github.com/bettercap/bettercap/v2/packets"
 	"github.com/bettercap/bettercap/v2/session"
 
@@ -641,6 +642,8 @@ func (mod *WiFiModule) Configure() error {
 
 	if mod.source == "" {
 		if mod.radio, err = network.NewRadio(ifName); err != nil {
+			return err
+		} else if err = mod.radio.Prepare(); err != nil {
 			return err
 		}
 
