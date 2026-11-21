@@ -31,6 +31,13 @@ wifi.show
 Everything else is unchanged: the same handlers, events, REST API, caplets and
 `.pcap` handshake output.
 
+Note that `-iface` is the *session* interface (the one used for LAN modules), so
+keep it on your normal NIC and select the radio through the module:
+
+```sh
+bettercap -iface en0 -eval "set wifi.interface usb0; wifi.recon on; wifi.show"
+```
+
 ## Requirements
 
 - The kernel driver must not own the device. On Linux the driver asks libusb to

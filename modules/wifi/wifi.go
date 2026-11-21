@@ -114,7 +114,7 @@ func NewWiFiModule(s *session.Session) *WiFiModule {
 	mod.AddParam(session.NewStringParameter("wifi.interface",
 		"",
 		"",
-		"If filled, will use this interface name instead of the one provided by the -iface argument or detected automatically."))
+		"If filled, will use this interface name instead of the one provided by the -iface argument or detected automatically. A userland USB radio is addressed as 'usb0' (or 'usb:VID:PID') when bettercap is built with -tags usbwifi."))
 
 	mod.AddHandler(session.NewModuleHandler("wifi.recon on", "",
 		"Start 802.11 wireless base stations discovery and channel hopping.",
@@ -641,9 +641,18 @@ func (mod *WiFiModule) Configure() error {
 	}
 
 	if mod.source == "" {
+		// A previous Configure (recon off then an attack, or a failed
+		// start) may have left a radio claimed; release it before
+		// creating a new one or a userland device cannot be claimed twice.
+		if mod.radio != nil {
+			_ = mod.radio.Close()
+			mod.radio = nil
+		}
+
 		if mod.radio, err = network.NewRadio(ifName); err != nil {
 			return err
 		} else if err = mod.radio.Prepare(); err != nil {
+			mod.radio = nil
 			return err
 		}
 
@@ -834,6 +843,10 @@ func (mod *WiFiModule) forcedStop() error {
 		}
 		// close the pcap handle to make the main for exit
 		mod.handle.Close()
+		if mod.radio != nil {
+			_ = mod.radio.Close()
+			mod.radio = nil
+		}
 	})
 }
 
@@ -850,5 +863,11 @@ func (mod *WiFiModule) Stop() error {
 		mod.reads.Wait()
 		// close the pcap handle to make the main for exit
 		mod.handle.Close()
+		// release a userland radio: the USB device has to be claimed again
+		// by the next Configure, and the chip's RX loop stops with it.
+		if mod.radio != nil {
+			_ = mod.radio.Close()
+			mod.radio = nil
+		}
 	})
 }

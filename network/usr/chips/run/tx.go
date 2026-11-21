@@ -63,7 +63,7 @@ func (d *Driver) InjectFrame(mpdu []byte) error {
 	d.txMu.Lock()
 	defer d.txMu.Unlock()
 
-	if !d.open || d.closed {
+	if !d.open.Load() || d.closed.Load() {
 		return errors.New("run: radio is not up")
 	}
 	if len(mpdu) == 0 || len(mpdu) > 4096 {

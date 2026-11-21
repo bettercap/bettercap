@@ -376,7 +376,7 @@ func (d *Driver) setChannel(channel int) error {
 	}
 
 	time.Sleep(10 * time.Millisecond)
-	d.channel = channel
+	d.channel.Store(int32(channel))
 	return nil
 }
 

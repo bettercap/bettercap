@@ -94,7 +94,7 @@ func (d *Driver) deliver(record []byte, rxd uint32) {
 
 	frame := usr.Frame{
 		MPDU:  mpdu,
-		Freq:  usr.ChannelFreq(d.channel),
+		Freq:  usr.ChannelFreq(int(d.channel.Load())),
 		RSSI:  d.rssiToDBM(rssi, ant),
 		Rate:  phyToRate(rxwi),
 		L2Pad: l2pad,
@@ -137,13 +137,14 @@ func (d *Driver) maxRSSIChain(rxwi []byte) int {
 // rssiToDBM ports run_rssi2dbm().
 func (d *Driver) rssiToDBM(rssi int8, chain int) int8 {
 	delta := int8(0)
+	channel := int(d.channel.Load())
 
-	if d.channel > 14 {
+	if channel > 14 {
 		delta = d.rssi5ghz[chain]
 		switch {
-		case d.channel <= 64:
+		case channel <= 64:
 			delta -= int8(d.lna[1])
-		case d.channel <= 128:
+		case channel <= 128:
 			delta -= int8(d.lna[2])
 		default:
 			delta -= int8(d.lna[3])

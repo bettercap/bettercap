@@ -15,6 +15,7 @@ import (
 	"net"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/gousb"
@@ -80,7 +81,7 @@ type Driver struct {
 	srom sromReader
 
 	channels []int
-	channel  int
+	channel  atomic.Int32
 
 	in     *gousb.InEndpoint
 	out    *gousb.OutEndpoint
@@ -90,8 +91,8 @@ type Driver struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	open     bool
-	closed   bool
+	open     atomic.Bool
+	closed   atomic.Bool
 	mu       sync.Mutex
 	rxMu     sync.Mutex
 	txSeq    uint16
@@ -167,7 +168,7 @@ func (d *Driver) Open(ctx context.Context) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	if d.open {
+	if d.open.Load() {
 		return errors.New("run: already open")
 	}
 
@@ -208,7 +209,7 @@ func (d *Driver) Open(ctx context.Context) error {
 	d.ctx, d.cancel = context.WithCancel(ctx)
 	d.frames = make(chan usr.Frame, 64)
 	d.done = make(chan struct{})
-	d.open = true
+	d.open.Store(true)
 
 	go d.rxLoop()
 
@@ -229,11 +230,10 @@ func (d *Driver) SetChannel(channel int, scan bool) error {
 // Close implements usr.Driver.
 func (d *Driver) Close() error {
 	d.mu.Lock()
-	if d.closed {
+	if d.closed.Swap(true) {
 		d.mu.Unlock()
 		return nil
 	}
-	d.closed = true
 	d.mu.Unlock()
 
 	if d.cancel != nil {
