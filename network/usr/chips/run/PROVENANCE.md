@@ -13,7 +13,7 @@ Ported from FreeBSD's `run(4)` USB driver:
 Origin: OpenBSD `if_run.c` by Damien Bergamini, ported to FreeBSD by Akinori
 Furukoshi, Hans Petter Selasky, Kevin Lo and others.
 
-Copyright notices:
+Copyright notices for the driver code:
 
 ```
 Copyright (c) 2008,2010 Damien Bergamini <damien.bergamini@free.fr>
@@ -65,7 +65,19 @@ compensation, RT3572/RT3593/RT5390/RT5592 specific paths.
 
 ## Firmware
 
-The driver loads `rt2870.bin` (8KB, first half used by RT2860/RT2870/RT3070,
-second half by RT3071/RT3072) from the user's filesystem. It is not embedded
-because its redistribution terms differ per vendor and jurisdiction. On Linux
-it is usually already present at `/lib/firmware/rt2870.bin`.
+The driver loads `rt2870.bin` (8KB; the first half is used by
+RT2860/RT2870/RT3070, the second half by RT3071/RT3072).
+
+A copy is **embedded** in this package (`firmware/rt2870.bin`, unmodified) so
+that monitor mode works out of the box. It is redistributed under Ralink
+Technology Corporation's binary redistribution terms, which require the
+copyright notice and disclaimer to ship with it: that text is
+`firmware/LICENSE` and must stay next to the blob in the source tree and in any
+binary distribution.
+
+Users can override the embedded copy with `BETTERCAP_WIFI_FIRMWARE` or by
+placing a file in one of the standard firmware locations; the embedded blob is
+the last resort.
+
+Upstream source of the blob: `linux-firmware` (`rt2870.bin`), sha256
+`251b8918391eac6415d60dca239e415aad0177e885376f2a17782e64fcbbe317`.

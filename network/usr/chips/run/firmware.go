@@ -1,17 +1,25 @@
 package run
 
 import (
+	_ "embed"
 	"fmt"
 	"os"
 	"path/filepath"
 	"time"
 )
 
-// The Ralink firmware is a 8KB blob: the first half is for RT2860/RT2870/RT3070,
-// the second half for RT3071/RT3072. It is not redistributable in all
-// jurisdictions, so it is not embedded: the user points BETTERCAP_WIFI_FIRMWARE
-// at it, or drops it in one of the standard locations.
+// The Ralink firmware is an 8KB blob: the first half is for RT2860/RT2870/RT3070,
+// the second half for RT3071/RT3072.
+//
+// It is embedded so that `wifi.interface usb0` works out of the box, but it can
+// be overridden: BETTERCAP_WIFI_FIRMWARE, then the usual locations, then this
+// copy. The blob is redistributed unmodified under Ralink's binary
+// redistribution terms; see firmware/LICENSE (shipped next to the blob and in
+// this package's PROVENANCE.md).
 const firmwareFile = "rt2870.bin"
+
+//go:embed firmware/rt2870.bin
+var embeddedFirmware []byte
 
 func firmwareCandidates() []string {
 	paths := []string{
@@ -37,6 +45,8 @@ func firmwareCandidates() []string {
 	return paths
 }
 
+// findFirmware returns the firmware image and a description of where it came
+// from, for the bring-up log.
 func findFirmware() (data []byte, path string, err error) {
 	if env := os.Getenv("BETTERCAP_WIFI_FIRMWARE"); env != "" {
 		if data, err = os.ReadFile(env); err == nil {
@@ -51,9 +61,11 @@ func findFirmware() (data []byte, path string, err error) {
 		}
 	}
 
-	return nil, "", fmt.Errorf(
-		"run: firmware %q not found; set BETTERCAP_WIFI_FIRMWARE=/path/to/%s (it ships with the Linux kernel as %s)",
-		firmwareFile, firmwareFile, firmwareFile)
+	if len(embeddedFirmware) > 0 {
+		return embeddedFirmware, "embedded", nil
+	}
+
+	return nil, "", fmt.Errorf("run: firmware %q is not embedded and was not found; set BETTERCAP_WIFI_FIRMWARE", firmwareFile)
 }
 
 // loadFirmware ports run_load_microcode().

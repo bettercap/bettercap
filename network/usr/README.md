@@ -43,9 +43,11 @@ bettercap -iface en0 -eval "set wifi.interface usb0; wifi.recon on; wifi.show"
 - The kernel driver must not own the device. On Linux the driver asks libusb to
   auto-detach it; a chip that was initialized by the kernel may still need a
   replug. `modprobe -r rt2800usb` (or a blacklist entry) avoids surprises.
-- Firmware: `rt2870.bin` for the Ralink family. Set `BETTERCAP_WIFI_FIRMWARE`
-  or place it in `./`, `/lib/firmware/`, `/usr/local/share/bettercap/` or
-  `~/.bettercap/`.
+- Firmware: `rt2870.bin` for the Ralink family is **embedded** in the binary,
+  so nothing has to be installed. To override it (different card revision,
+  distro blob), set `BETTERCAP_WIFI_FIRMWARE=/path/to/rt2870.bin` or place the
+  file in `./`, `/lib/firmware/`, `/usr/local/share/bettercap/` or
+  `~/.bettercap/`; those take precedence over the embedded copy.
 - Transfer heavy work draws more current than a laptop USB port may allow;
   use a powered hub.
 
