@@ -55,13 +55,15 @@ Only the monitor mode paths are ported, matching what bettercap needs:
   `run_stop`, `run_set_macaddr` -> `init.go`
 - `run_rt3070_rf_init`, `run_rt3070_filter_calib`, `run_rt3070_rf_setup`,
   `run_rt3070_set_chan`, `run_select_chan_group`, `run_set_agc` -> `rf.go`
+- `run_rt3572_set_chan` and the RT3572 branches of the same functions ->
+  `rf.go` (dual-band: RT3572/RT5572)
 - `run_bulk_rx_callback`, `run_rx_frame`, `run_rssi2dbm`,
   `run_maxrssi_chain` -> `rx.go`
 - `run_set_tx_desc`, tail of `run_tx` -> `tx.go`
 
 Not ported: STA/AP/IBSS state machines, rate control (AMRR), crypto/key
 tables, aggregation, beaconing, TSF sync, LEDs, 40MHz and 5GHz txpower
-compensation, RT3572/RT3593/RT5390/RT5592 specific paths.
+compensation, RT3593/RT5390/RT5592 specific paths.
 
 ## Firmware
 

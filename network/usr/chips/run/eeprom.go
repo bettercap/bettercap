@@ -195,7 +195,12 @@ func (d *Driver) readEEPROM() error {
 		d.lna[2] = uint8(w >> 8)
 	}
 
-	if w = srom(RT2860_EEPROM_RSSI2_5GHZ); d.macVer != 0x3572 {
+	if w = srom(RT2860_EEPROM_RSSI2_5GHZ); d.macVer == 0x3572 {
+		// On RT3572 the low byte is the 5GHz TX mixer gain.
+		if w&0xff != 0xff {
+			d.txmixgain5 = uint8(w & 0x7)
+		}
+	} else {
 		d.lna[3] = uint8(w >> 8)
 	}
 

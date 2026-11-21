@@ -27,32 +27,3 @@ func TestEmbeddedFirmware(t *testing.T) {
 		t.Errorf("firmware/LICENSE is missing: %v", err)
 	}
 }
-
-func TestFindFirmwareFallsBackToEmbedded(t *testing.T) {
-	t.Setenv("BETTERCAP_WIFI_FIRMWARE", "")
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-
-	// Run from a directory without rt2870.bin so only the embedded copy can
-	// satisfy the lookup.
-	dir := t.TempDir()
-	previous, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(dir); err != nil {
-		t.Fatal(err)
-	}
-	defer os.Chdir(previous)
-
-	data, path, err := findFirmware()
-	if err != nil {
-		t.Fatalf("findFirmware: %v", err)
-	}
-	if path != "embedded" {
-		t.Errorf("path = %q, want embedded", path)
-	}
-	if len(data) != 8192 {
-		t.Errorf("firmware size = %d, want 8192", len(data))
-	}
-}

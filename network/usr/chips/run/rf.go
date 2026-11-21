@@ -181,7 +181,11 @@ func (d *Driver) selectChanGroup(group int) error {
 			}
 		}
 	} else {
-		if err := d.bbpWrite(82, 0xf2); err != nil {
+		fiveGHzBBP82 := uint8(0xf2)
+		if d.macVer == 0x3572 {
+			fiveGHzBBP82 = 0x94
+		}
+		if err := d.bbpWrite(82, fiveGHzBBP82); err != nil {
 			return err
 		}
 		if d.ext2ghzLNA {
@@ -224,13 +228,27 @@ func (d *Driver) selectChanGroup(group int) error {
 		}
 	}
 
-	if err := d.write(RT2860_TX_PIN_CFG, tmp); err != nil {
+	if d.macVer == 0x3572 {
+		// The reference driver toggles RF R8 around the pin configuration
+		// on this chip.
+		if err := d.rfWrite(8, 0x00); err != nil {
+			return err
+		}
+		if err := d.write(RT2860_TX_PIN_CFG, tmp); err != nil {
+			return err
+		}
+		if err := d.rfWrite(8, 0x80); err != nil {
+			return err
+		}
+	} else if err := d.write(RT2860_TX_PIN_CFG, tmp); err != nil {
 		return err
 	}
 
 	var agc uint8
 	if group == 0 {
 		agc = uint8(0x1c + int(lna)*2)
+	} else if d.macVer == 0x3572 {
+		agc = uint8(0x22 + (int(lna)*5)/3)
 	} else {
 		agc = uint8(0x32 + (int(lna)*5)/3)
 	}
@@ -263,7 +281,8 @@ func (d *Driver) setRxAntenna(aux bool) error {
 	return d.write(RT2860_GPIO_CTRL, tmp)
 }
 
-// setChannel ports run_rt3070_set_chan() + run_set_chan().
+// setChannel ports run_set_chan(): tune the RF for the channel, then select
+// the channel group (band dependent PA/LNA/AGC setup).
 func (d *Driver) setChannel(channel int) error {
 	idx := -1
 	for i := range rf2850 {
@@ -276,6 +295,37 @@ func (d *Driver) setChannel(channel int) error {
 		return fmt.Errorf("run: channel %d is not in the RF table", channel)
 	}
 
+	if d.macVer == 0x3572 {
+		if err := d.tune3572(idx); err != nil {
+			return err
+		}
+	} else if err := d.tune3070(idx); err != nil {
+		return err
+	}
+
+	group := 0
+	switch {
+	case channel <= 14:
+		group = 0
+	case channel <= 64:
+		group = 1
+	case channel <= 128:
+		group = 2
+	default:
+		group = 3
+	}
+
+	if err := d.selectChanGroup(group); err != nil {
+		return err
+	}
+
+	time.Sleep(10 * time.Millisecond)
+	d.channel.Store(int32(channel))
+	return nil
+}
+
+// tune3070 ports run_rt3070_set_chan().
+func (d *Driver) tune3070(idx int) error {
 	if err := d.rfWrite(2, rf3052[idx].n); err != nil {
 		return err
 	}
@@ -310,22 +360,7 @@ func (d *Driver) setChannel(channel int) error {
 		return err
 	}
 
-	// Disable the chains this chip does not have.
-	if rf, err = d.rfRead(1); err != nil {
-		return err
-	}
-	rf &^= 0xfc
-	if d.ntxchains == 1 {
-		rf |= 1<<7 | 1<<5
-	} else if d.ntxchains == 2 {
-		rf |= 1 << 7
-	}
-	if d.nrxchains == 1 {
-		rf |= 1<<6 | 1<<4
-	} else if d.nrxchains == 2 {
-		rf |= 1 << 6
-	}
-	if err := d.rfWrite(1, rf); err != nil {
+	if err := d.setStreams(); err != nil {
 		return err
 	}
 
@@ -355,29 +390,246 @@ func (d *Driver) setChannel(channel int) error {
 	if rf, err = d.rfRead(7); err != nil {
 		return err
 	}
+	return d.rfWrite(7, rf|0x01)
+}
+
+// setStreams disables the TX/RX chains the chip does not have (RF R1).
+func (d *Driver) setStreams() error {
+	rf, err := d.rfRead(1)
+	if err != nil {
+		return err
+	}
+
+	rf &^= 0xfc
+	if d.ntxchains == 1 {
+		rf |= 1<<7 | 1<<5
+	} else if d.ntxchains == 2 {
+		rf |= 1 << 7
+	}
+	if d.nrxchains == 1 {
+		rf |= 1<<6 | 1<<4
+	} else if d.nrxchains == 2 {
+		rf |= 1 << 6
+	}
+
+	return d.rfWrite(1, rf)
+}
+
+// tune3572 ports run_rt3572_set_chan().
+func (d *Driver) tune3572(idx int) error {
+	channel := int(rf2850[idx].channel)
+	txpow1 := d.txpow1[idx]
+	txpow2 := d.txpow2[idx]
+
+	if channel <= 14 {
+		if err := d.bbpWrite(25, d.bbp25); err != nil {
+			return err
+		}
+		if err := d.bbpWrite(26, d.bbp26); err != nil {
+			return err
+		}
+	} else {
+		// Enable IQ phase correction.
+		if err := d.bbpWrite(25, 0x09); err != nil {
+			return err
+		}
+		if err := d.bbpWrite(26, 0xff); err != nil {
+			return err
+		}
+	}
+
+	if err := d.rfWrite(2, rf3052[idx].n); err != nil {
+		return err
+	}
+	if err := d.rfWrite(3, rf3052[idx].k); err != nil {
+		return err
+	}
+
+	rf, err := d.rfRead(6)
+	if err != nil {
+		return err
+	}
+	rf = (rf &^ 0x0f) | rf3052[idx].r
+	if channel <= 14 {
+		rf |= 0x08
+	} else {
+		rf |= 0x04
+	}
+	if err := d.rfWrite(6, rf); err != nil {
+		return err
+	}
+
+	// PLL mode.
+	if rf, err = d.rfRead(5); err != nil {
+		return err
+	}
+	rf &^= 0x08 | 0x04
+	if channel <= 14 {
+		rf |= 0x04
+	} else {
+		rf |= 0x08
+	}
+	if err := d.rfWrite(5, rf); err != nil {
+		return err
+	}
+
+	// Per chain TX power.
+	if channel <= 14 {
+		if err := d.rfWrite(12, 0x60|uint8(txpow1)); err != nil {
+			return err
+		}
+		if err := d.rfWrite(13, 0x60|uint8(txpow2)); err != nil {
+			return err
+		}
+	} else {
+		if err := d.rfWrite(12, 0xe0|uint8(txpow1&0xc)<<1|uint8(txpow1&0x3)); err != nil {
+			return err
+		}
+		if err := d.rfWrite(13, 0xe0|uint8(txpow2&0xc)<<1|uint8(txpow2&0x3)); err != nil {
+			return err
+		}
+	}
+
+	if err := d.setStreams(); err != nil {
+		return err
+	}
+
+	// RF offset.
+	if rf, err = d.rfRead(23); err != nil {
+		return err
+	}
+	if err := d.rfWrite(23, (rf&^0x7f)|d.freq); err != nil {
+		return err
+	}
+
+	// Filter.
+	if err := d.rfWrite(24, d.rf24); err != nil {
+		return err
+	}
+	if err := d.rfWrite(31, d.rf24); err != nil {
+		return err
+	}
+
+	// Enable RF tuning.
+	if rf, err = d.rfRead(7); err != nil {
+		return err
+	}
+	if channel <= 14 {
+		rf = 0xd8
+	} else {
+		rf = (rf &^ 0xc8) | 0x14
+	}
+	if err := d.rfWrite(7, rf); err != nil {
+		return err
+	}
+
+	if err := d.rfWrite(9, ternaryByte(channel <= 14, 0xc3, 0xc0)); err != nil {
+		return err
+	}
+	if err := d.rfWrite(10, 0xf1); err != nil {
+		return err
+	}
+	if err := d.rfWrite(11, ternaryByte(channel <= 14, 0xb9, 0x00)); err != nil {
+		return err
+	}
+	if err := d.rfWrite(15, ternaryByte(channel <= 14, 0x53, 0x43)); err != nil {
+		return err
+	}
+
+	// tx_mx1_ic: mixer gain from the ROM, per band.
+	if channel <= 14 {
+		rf = 0x48 | d.txmixgain
+	} else {
+		rf = 0x78 | d.txmixgain5
+	}
+	if err := d.rfWrite(16, rf); err != nil {
+		return err
+	}
+
+	if err := d.rfWrite(17, 0x23); err != nil {
+		return err
+	}
+
+	switch {
+	case channel <= 14:
+		rf = 0x93
+	case channel <= 64:
+		rf = 0xb7
+	case channel <= 128:
+		rf = 0x74
+	default:
+		rf = 0x72
+	}
+	if err := d.rfWrite(19, rf); err != nil {
+		return err
+	}
+
+	switch {
+	case channel <= 14:
+		rf = 0xb3
+	case channel <= 64:
+		rf = 0xf6
+	case channel <= 128:
+		rf = 0xf4
+	default:
+		rf = 0xf3
+	}
+	if err := d.rfWrite(20, rf); err != nil {
+		return err
+	}
+
+	switch {
+	case channel <= 14:
+		rf = 0x15
+	case channel <= 64:
+		rf = 0x3d
+	default:
+		rf = 0x01
+	}
+	if err := d.rfWrite(25, rf); err != nil {
+		return err
+	}
+
+	if err := d.rfWrite(26, ternaryByte(channel <= 14, 0x85, 0x87)); err != nil {
+		return err
+	}
+	if err := d.rfWrite(27, ternaryByte(channel <= 14, 0x00, 0x01)); err != nil {
+		return err
+	}
+	if err := d.rfWrite(29, ternaryByte(channel <= 14, 0x9b, 0x9f)); err != nil {
+		return err
+	}
+
+	// Antenna switch.
+	tmp, err := d.read(RT2860_GPIO_CTRL)
+	if err != nil {
+		return err
+	}
+	tmp &^= 0x8080
+	if channel <= 14 {
+		tmp |= 0x80
+	}
+	if err := d.write(RT2860_GPIO_CTRL, tmp); err != nil {
+		return err
+	}
+
+	// Enable RF tuning.
+	if rf, err = d.rfRead(7); err != nil {
+		return err
+	}
 	if err := d.rfWrite(7, rf|0x01); err != nil {
 		return err
 	}
 
-	group := 0
-	switch {
-	case channel <= 14:
-		group = 0
-	case channel <= 64:
-		group = 1
-	case channel <= 128:
-		group = 2
-	default:
-		group = 3
-	}
-
-	if err := d.selectChanGroup(group); err != nil {
-		return err
-	}
-
-	time.Sleep(10 * time.Millisecond)
-	d.channel.Store(int32(channel))
+	time.Sleep(2 * time.Millisecond)
 	return nil
+}
+
+func ternaryByte(cond bool, a, b uint8) uint8 {
+	if cond {
+		return a
+	}
+	return b
 }
 
 // rfInit3070 ports run_rt3070_rf_init().
@@ -411,6 +663,32 @@ func (d *Driver) rfInit3070() error {
 		tmp = (tmp &^ 0x0f000000) | 0x0d000000
 		if err := d.write(RT3070_LDO_CFG0, tmp); err != nil {
 			return err
+		}
+	} else if d.macVer == 0x3572 {
+		if rf, err = d.rfRead(6); err != nil {
+			return err
+		}
+		if err := d.rfWrite(6, rf|0x40); err != nil {
+			return err
+		}
+
+		// Raise the LDO voltage to 1.35V, then drop it back to 1.2V on
+		// parts that do not need the DAC patch.
+		tmp, err := d.read(RT3070_LDO_CFG0)
+		if err != nil {
+			return err
+		}
+		tmp = (tmp &^ 0x1f000000) | 0x0d000000
+		if err := d.write(RT3070_LDO_CFG0, tmp); err != nil {
+			return err
+		}
+
+		if d.macRev < 0x0211 || !d.patchDAC {
+			time.Sleep(time.Millisecond)
+			tmp = (tmp &^ 0x1f000000) | 0x01000000
+			if err := d.write(RT3070_LDO_CFG0, tmp); err != nil {
+				return err
+			}
 		}
 	} else if d.macVer == 0x3071 {
 		if rf, err = d.rfRead(6); err != nil {
@@ -492,7 +770,16 @@ func (d *Driver) rfInit3070() error {
 		return err
 	}
 
-	if d.macRev < 0x0201 || d.macRev < 0x0211 {
+	if d.macVer == 0x3572 {
+		// Save the default BBP 25/26 values, restored when tuning a
+		// 2.4GHz channel.
+		if d.bbp25, err = d.bbpRead(25); err != nil {
+			return err
+		}
+		if d.bbp26, err = d.bbpRead(26); err != nil {
+			return err
+		}
+	} else if d.macRev < 0x0201 || d.macRev < 0x0211 {
 		if err := d.rfWrite(27, 0x03); err != nil {
 			return err
 		}
@@ -660,7 +947,84 @@ func (d *Driver) rfSetup3070() error {
 	var bbp uint8
 	var err error
 
-	if d.macVer == 0x3070 {
+	if d.macVer == 0x3572 {
+		if d.macRev >= 0x0201 {
+			// Enable the DC filter.
+			if err := d.bbpWrite(103, 0xc0); err != nil {
+				return err
+			}
+		}
+
+		if bbp, err = d.bbpRead(138); err != nil {
+			return err
+		}
+		if d.ntxchains == 1 {
+			bbp |= 0x20 // turn off DAC1
+		}
+		if d.nrxchains == 1 {
+			bbp &^= 0x02 // turn off ADC1
+		}
+		if err := d.bbpWrite(138, bbp); err != nil {
+			return err
+		}
+
+		if d.macRev >= 0x0211 {
+			if bbp, err = d.bbpRead(31); err != nil {
+				return err
+			}
+			if err := d.bbpWrite(31, bbp&^0x03); err != nil {
+				return err
+			}
+		}
+
+		rf, err := d.rfRead(16)
+		if err != nil {
+			return err
+		}
+		if err := d.rfWrite(16, (rf&^0x07)|d.txmixgain); err != nil {
+			return err
+		}
+	} else if d.macVer == 0x3071 {
+		if d.macRev >= 0x0211 {
+			if err := d.bbpWrite(103, 0xc0); err != nil {
+				return err
+			}
+			if bbp, err = d.bbpRead(31); err != nil {
+				return err
+			}
+			if err := d.bbpWrite(31, bbp&^0x03); err != nil {
+				return err
+			}
+		}
+
+		if bbp, err = d.bbpRead(138); err != nil {
+			return err
+		}
+		if d.ntxchains == 1 {
+			bbp |= 0x20
+		}
+		if d.nrxchains == 1 {
+			bbp &^= 0x02
+		}
+		if err := d.bbpWrite(138, bbp); err != nil {
+			return err
+		}
+
+		if err := d.write(RT2860_TX_SW_CFG1, 0); err != nil {
+			return err
+		}
+		if d.macRev < 0x0211 {
+			val := uint32(0x0f)
+			if d.patchDAC {
+				val = 0x2c
+			}
+			if err := d.write(RT2860_TX_SW_CFG2, val); err != nil {
+				return err
+			}
+		} else if err := d.write(RT2860_TX_SW_CFG2, 0); err != nil {
+			return err
+		}
+	} else if d.macVer == 0x3070 {
 		if d.macRev >= 0x0201 {
 			if err := d.bbpWrite(103, 0xc0); err != nil {
 				return err

@@ -56,7 +56,12 @@ bettercap -iface en0 -eval "set wifi.interface usb0; wifi.recon on; wifi.show"
 
 | Family | Chips | Firmware | Status |
 |---|---|---|---|
-| `run` (Ralink) | RT3070 / RT3071 / RT3072 | `rt2870.bin` | first port, RX/TX/hop, testing |
+| `run` (Ralink) | RT3070 / RT3071 / RT3072 | `rt2870.bin` (embedded) | RX/TX/hop, validated on RT3070 |
+| `run` (Ralink) | RT3572 / RT5572 | `rt2870.bin` (embedded, 2nd half) | dual-band, ported from upstream, unverified |
+
+The remaining families are ported one at a time; each needs its own bring-up
+session on real hardware. Firmware lookup for every driver goes through
+`network/usr/firmware` (embed, then env override, then the usual paths).
 
 The contract a driver implements is in `network/usr/driver.go`. It is
 deliberately small (prepare, open, channels, set channel, inject, frames,

@@ -3,80 +3,33 @@ package run
 import (
 	_ "embed"
 	"fmt"
-	"os"
-	"path/filepath"
 	"time"
+
+	"github.com/bettercap/bettercap/v2/network/usr/firmware"
 )
 
 // The Ralink firmware is an 8KB blob: the first half is for RT2860/RT2870/RT3070,
-// the second half for RT3071/RT3072.
+// the second half for RT3071/RT3072/RT3572/RT5572.
 //
-// It is embedded so that `wifi.interface usb0` works out of the box, but it can
-// be overridden: BETTERCAP_WIFI_FIRMWARE, then the usual locations, then this
-// copy. The blob is redistributed unmodified under Ralink's binary
-// redistribution terms; see firmware/LICENSE (shipped next to the blob and in
-// this package's PROVENANCE.md).
+// It is embedded so that `wifi.interface usb0` works out of the box, and can be
+// overridden through network/usr/firmware's search policy. The blob is
+// redistributed unmodified under Ralink's binary redistribution terms; see
+// firmware/LICENSE (shipped next to the blob) and PROVENANCE.md.
 const firmwareFile = "rt2870.bin"
 
 //go:embed firmware/rt2870.bin
 var embeddedFirmware []byte
 
-func firmwareCandidates() []string {
-	paths := []string{
-		"./" + firmwareFile,
-		"./ralink/" + firmwareFile,
-		"/lib/firmware/" + firmwareFile,
-		"/lib/firmware/ralink/" + firmwareFile,
-		"/usr/lib/firmware/" + firmwareFile,
-		"/usr/lib/firmware/ralink/" + firmwareFile,
-		"/usr/local/share/bettercap/" + firmwareFile,
-		"/usr/local/share/bettercap/ralink/" + firmwareFile,
-	}
-
-	if dir, err := os.UserConfigDir(); err == nil {
-		paths = append(paths,
-			filepath.Join(dir, "bettercap", firmwareFile),
-			filepath.Join(dir, "bettercap", "ralink", firmwareFile))
-	}
-	if dir, err := os.UserHomeDir(); err == nil {
-		paths = append(paths, filepath.Join(dir, ".bettercap", firmwareFile))
-	}
-
-	return paths
-}
-
-// findFirmware returns the firmware image and a description of where it came
-// from, for the bring-up log.
-func findFirmware() (data []byte, path string, err error) {
-	if env := os.Getenv("BETTERCAP_WIFI_FIRMWARE"); env != "" {
-		if data, err = os.ReadFile(env); err == nil {
-			return data, env, nil
-		}
-		return nil, env, fmt.Errorf("run: could not read BETTERCAP_WIFI_FIRMWARE=%s: %w", env, err)
-	}
-
-	for _, candidate := range firmwareCandidates() {
-		if data, err = os.ReadFile(candidate); err == nil {
-			return data, candidate, nil
-		}
-	}
-
-	if len(embeddedFirmware) > 0 {
-		return embeddedFirmware, "embedded", nil
-	}
-
-	return nil, "", fmt.Errorf("run: firmware %q is not embedded and was not found; set BETTERCAP_WIFI_FIRMWARE", firmwareFile)
-}
-
 // loadFirmware ports run_load_microcode().
 func (d *Driver) loadFirmware() error {
-	fw, path, err := findFirmware()
+	img, err := firmware.Load(firmwareFile, embeddedFirmware, "ralink")
 	if err != nil {
-		return err
+		return fmt.Errorf("run: %w", err)
 	}
 
+	fw := img.Data
 	if len(fw) != 8192 {
-		return fmt.Errorf("run: invalid firmware size %d in %s (expected 8192 bytes)", len(fw), path)
+		return fmt.Errorf("run: invalid firmware size %d in %s (expected 8192 bytes)", len(fw), img.Source)
 	}
 
 	base := fw
@@ -84,7 +37,7 @@ func (d *Driver) loadFirmware() error {
 		base = fw[4096:]
 	}
 
-	d.progress(0.2, fmt.Sprintf("uploading firmware %s (ver %d.%d)", path, base[4092], base[4093]))
+	d.progress(0.2, fmt.Sprintf("uploading firmware %s (ver %d.%d)", img.Source, base[4092], base[4093]))
 
 	// 4KB of microcode into the chip's RAM.
 	if err := d.writeRegion1(RT2870_FW_BASE, base[:4096]); err != nil {

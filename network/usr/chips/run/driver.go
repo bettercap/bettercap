@@ -28,7 +28,7 @@ const (
 )
 
 var deviceInfo = usr.Info{
-	Name:               "Ralink RT3070",
+	Name:               "Ralink RT3070/RT3572",
 	Bands:              []int{2},
 	ConflictingModules: []string{"rt2800usb", "rt2870sta", "rt3070sta"},
 	NeedsFirmware:      true,
@@ -40,7 +40,7 @@ func init() {
 	// Only the MAC revisions this port actually implements. A device that
 	// reports a different revision fails in Prepare with a clear message
 	// instead of half-working.
-	for _, pid := range []uint16{0x3070, 0x3071, 0x3072} {
+	for _, pid := range []uint16{0x3070, 0x3071, 0x3072, 0x3572, 0x5572} {
 		usr.Register(usr.Device{
 			VID:  vendorRalink,
 			PID:  pid,
@@ -67,6 +67,7 @@ type Driver struct {
 	ext2ghzLNA bool
 	patchDAC   bool
 	txmixgain  uint8
+	txmixgain5 uint8
 
 	lna      [4]uint8
 	txpow1   [54]int8
@@ -77,6 +78,11 @@ type Driver struct {
 
 	bbp [10]bbpEntry
 	rf  [10]rfEntry
+
+	// RT3572 saves BBP 25/26 during RF init and restores them when tuning
+	// a 2.4GHz channel.
+	bbp25 uint8
+	bbp26 uint8
 
 	srom sromReader
 
@@ -124,8 +130,10 @@ func (d *Driver) Prepare(ctx context.Context, usb *usr.USB, progress usr.Progres
 	d.macVer = uint16(ver >> 16)
 	d.macRev = uint16(ver & 0xffff)
 
-	if d.macVer < 0x3070 || d.macVer >= 0x3572 {
-		return fmt.Errorf("run: MAC/BBP RT%04X rev 0x%04X is not supported by this port yet (RT3070/3071/3072 only)",
+	switch d.macVer {
+	case 0x3070, 0x3071, 0x3072, 0x3572:
+	default:
+		return fmt.Errorf("run: MAC/BBP RT%04X rev 0x%04X is not supported by this port yet (RT3070/3071/3072/3572 only)",
 			d.macVer, d.macRev)
 	}
 
