@@ -144,6 +144,15 @@ func (r *registers) band8822B(b Board, five bool) {
 		r.bb(0x8d8, 1<<19, 0)
 	}
 	r.bb(0x8d8, 1<<27, enabled)
+	if b.RFE == 12 || b.RFE == 19 {
+		filter := uint32(0x3c360)
+		if five {
+			filter = 0xfc760
+		}
+		for path := range 2 {
+			r.rfWrite(path, 0xb3, filter)
+		}
+	}
 	for path := range 2 {
 		r.rfWrite(path, 0x18, rf)
 	}

@@ -204,8 +204,12 @@ func boot8822B(ctx context.Context, u *usr.USB, fw microcode, send sendFirmware,
 	if err != nil {
 		return Board{}, err
 	}
-	if checkPHY && !b.hasPHYProgram() {
-		return Board{}, fmt.Errorf("RTL8822BU has no verified radio tables for RFE %d", b.RFE)
+	var tables radioTables
+	if checkPHY {
+		tables, err = b.radioTables()
+		if err != nil {
+			return Board{}, err
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return Board{}, err
@@ -216,7 +220,7 @@ func boot8822B(ctx context.Context, u *usr.USB, fw microcode, send sendFirmware,
 	r.download(fw, send)
 	if checkPHY {
 		r.initMAC()
-		r.initPHY(b)
+		r.initPHY(b, tables)
 		r.usbRX()
 	}
 	// Leave the card in its disabled state, including after a failed transfer.

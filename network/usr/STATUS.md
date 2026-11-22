@@ -76,7 +76,7 @@ adding a chip does not touch discovery, handshakes, state, events or REST.
 | Realtek RTL8192FU | `chips/rtl8812au` | 6 USB IDs, embedded firmware, factory gain trim and dual-chain 20 MHz capture on channels 1–14 | emulated D-Link RFE 5 and external-PA RFE 7, cold and warm opens, channel hopping, receive gain and disconnect. Physical check pending |
 | Realtek RTL8812AU | `chips/rtl8812au` | 34 USB IDs, board-specific RF programs and receive-only 20 MHz capture on 39 channels | emulated cold boot, both RF paths, aggregate RX, hopping and warm reopen. Physical check pending |
 | Realtek RTL8821AU (RTL8811AU) | `chips/rtl8812au` | 26 USB IDs, vendor-class WLAN interface selection and receive-only 20 MHz capture on 39 channels | emulated power-on, one-chain tuning, capture, failed setup, unplug and warm reopen. Physical check pending |
-| Realtek RTL8822BU | `chips/rtw88` | 36 USB IDs, three-bulk-OUT boards, cold firmware boot, dual-chain calibration and 20 MHz monitor capture on 39 channels | emulated firmware startup, receiver calibration, hopping, unplug and reopen. Radio programs match 17 RF front ends across six cuts. Physical capture and RF front ends 12, 18 and 19 pending |
+| Realtek RTL8822BU | `chips/rtw88` | 36 USB IDs, three-bulk-OUT boards, cold firmware boot, dual-chain calibration and 20 MHz monitor capture on 39 channels | emulated firmware startup, receiver calibration, hopping, unplug and reopen. Radio programs match all 20 RF front ends across six cuts. Types 12, 18 and 19 use an external calibration asset. Physical capture pending |
 | Realtek RTL8814AU, RTL8821CU, RTL8822CU, RTL8922AU | — | pending | — |
 
 The parity baseline is the 25 chip packages with a `driver.py` in
@@ -181,7 +181,7 @@ Cross-cutting work after the cards exist:
 - **Windows/macOS CI matrix** for the driver packages once a second platform is
   exercised on hardware.
 
-For RTL8822BU, select the adapter listed by `wifi.radio.show` for `wifi.recon`, or use `wifiprobe -iface usb:2357:0138 -channel 36 -timeout 3s` for a TP-Link Archer T3U Plus. The board's RF front-end type is checked during preparation. `wifiprobe -list-rtl8822bu` lists USB addresses for the standalone diagnostics. Use `-inspect-rtl8822bu BUS:ADDRESS` to read the factory settings, or `-boot-rtl8822bu BUS:ADDRESS` to verify firmware startup and return the card to its powered-down state. `-phy-rtl8822bu BUS:ADDRESS` also programs the MAC, gain tables and both RF paths, checks both synthesizers and powers down. With a previously configured monitor, `-inspect-rtl8822bu BUS:ADDRESS -timeout 3s` samples the current channel.
+For RTL8822BU, select the adapter listed by `wifi.radio.show` for `wifi.recon`, or use `wifiprobe -iface usb:2357:0138 -channel 36 -timeout 3s` for a TP-Link Archer T3U Plus. Preparation reads the board's RF front-end type. Types 12, 18 and 19 require `rtl8822bu-calibration.bin` on the firmware search path. Generate it using the [RTL8822BU calibration instructions](chips/rtw88/PROVENANCE.md). `wifiprobe -list-rtl8822bu` lists USB addresses for the standalone diagnostics. Use `-inspect-rtl8822bu BUS:ADDRESS` to read the factory settings, or `-boot-rtl8822bu BUS:ADDRESS` to verify firmware startup and return the card to its powered-down state. `-phy-rtl8822bu BUS:ADDRESS` also programs the MAC, gain tables and both RF paths, checks both synthesizers and powers down. With a previously configured monitor, `-inspect-rtl8822bu BUS:ADDRESS -timeout 3s` samples the current channel.
 
 ## Porting checklist (one card, one commit)
 

@@ -56,6 +56,7 @@ type driver struct {
 	mu           sync.Mutex
 	usb          *usr.USB
 	board        Board
+	tables       radioTables
 	firmwarePipe func(*usr.USB) (sendFirmware, error)
 	receiver     func(*usr.USB) (readUSB, error)
 	ctx          context.Context
@@ -80,10 +81,11 @@ func (d *driver) Prepare(ctx context.Context, u *usr.USB, progress usr.ProgressF
 	if err != nil {
 		return err
 	}
-	if !b.hasPHYProgram() {
-		return fmt.Errorf("RTL8822BU has no verified radio tables for RFE %d", b.RFE)
+	tables, err := b.radioTables()
+	if err != nil {
+		return err
 	}
-	d.usb, d.board = u, b
+	d.usb, d.board, d.tables = u, b, tables
 	if progress != nil {
 		progress(1, fmt.Sprintf("RTL8822BU cut %d, RFE %d, MAC %s", b.Cut, b.RFE, b.MAC))
 	}
@@ -142,7 +144,7 @@ func (d *driver) Open(ctx context.Context) error {
 	r.download(fw, send)
 	r.initMAC()
 	r.configureFirmware(d.board, send)
-	r.initPHY(d.board)
+	r.initPHY(d.board, d.tables)
 	r.usbRX()
 	r.initReceiver(d.board)
 	d.antennaGrant(&r)

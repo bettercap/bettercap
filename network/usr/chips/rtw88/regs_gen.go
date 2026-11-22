@@ -11,6 +11,7 @@ const (
 	reg_efuse_ctrl           = 0x30
 	reg_ldo_efuse_ctrl       = 0x34
 	reg_sys_func_en          = 0x2
+	reg_afe_ctrl1            = 0x24
 	reg_rsv_ctrl             = 0x1c
 	reg_rf_ctrl              = 0x1f
 	reg_wlrf1                = 0xec

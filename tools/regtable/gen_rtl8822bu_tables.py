@@ -29,10 +29,10 @@ def read_profile(path):
                 if isinstance(s, ast.Assign) and isinstance(s.value, ast.List))
 
 
-def select(rows, cut, rfe):
+def selected_indices(rows, cut, rfe):
     """Resolve the PHYDM IF, ELSEIF, ELSE and ENDIF records for this USB board."""
     active, taken, cond = True, False, 0
-    for reg, value in rows:
+    for index, (reg, _) in enumerate(rows):
         if reg & (1 << 31):
             op = (reg >> 28) & 3
             if op == 3:
@@ -49,7 +49,11 @@ def select(rows, cut, rfe):
                     active = False
             taken |= active
         elif active:
-            yield reg, value
+            yield index
+
+
+def select(rows, cut, rfe):
+    return (rows[i] for i in selected_indices(rows, cut, rfe))
 
 
 def generate(linux, profile):

@@ -5,23 +5,34 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
 // Independent digest from wifit3's phy_cond.walk, in cut/RFE/table order.
 func TestPHYPrograms(t *testing.T) {
-	hash := sha256.New()
+	testPrograms(t, false, 102, "d63c4cc2773947800339d8213cbc56b79bd783ff1474712e503d7aece1f34930")
+}
+
+func testPrograms(t *testing.T, external bool, wantCount int, wantDigest string) {
+	t.Helper()
 	var buf []byte
-	tables := [][]phyWord{mac8822B[:], bb8822B[:], agc8822B[:], rfA8822B[:], rfB8822B[:]}
+	hash := sha256.New()
 	profiles := 0
 	for cut := range 6 {
-		for rfe := range 256 {
+		for rfe := range 20 {
 			b := Board{Cut: byte(cut), RFE: byte(rfe)}
-			if !b.hasPHYProgram() {
+			if b.hasEmbeddedPHY() == external {
 				continue
 			}
+			tables, err := b.radioTables()
+			if err != nil {
+				t.Fatal(err)
+			}
 			profiles++
-			for _, table := range tables {
+			for _, table := range [][]phyWord{mac8822B[:], bb8822B[:], tables[0], tables[1], tables[2]} {
 				buf = buf[:0]
 				for row := range b.program(table) {
 					buf = binary.LittleEndian.AppendUint32(buf, row.addr)
@@ -32,8 +43,55 @@ func TestPHYPrograms(t *testing.T) {
 			}
 		}
 	}
-	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != "d63c4cc2773947800339d8213cbc56b79bd783ff1474712e503d7aece1f34930" || profiles != 102 {
+	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != wantDigest || profiles != wantCount {
 		t.Fatalf("%d board/cut combinations, digest %s", profiles, got)
+	}
+}
+
+func TestExternalCalibration(t *testing.T) {
+	dir := os.Getenv("BETTERCAP_WIFI_FIRMWARE_DIR")
+	path := filepath.Join(dir, calibrationName)
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		t.Skip("generate the optional calibration asset into BETTERCAP_WIFI_FIRMWARE_DIR")
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BETTERCAP_WIFI_FIRMWARE", "")
+	testPrograms(t, true, 18, "e4f75e891373b9d92537b1ddd16e942060a1e157e85c2a99b53ac50d6819a6ae")
+	for _, rfe := range []byte{12, 18, 19} {
+		t.Run(fmt.Sprint(rfe), func(t *testing.T) {
+			f := newMonitorFixture(t)
+			f.otp[9] = rfe
+			f.open()
+			defer f.driver.Close()
+			f.waitRead()
+			if (f.regs[reg_afe_ctrl1+1]&2 != 0) != (rfe == 12) {
+				t.Fatal("incorrect board crystal trim")
+			}
+			if err := f.driver.SetChannel(36, false); err != nil {
+				t.Fatal(err)
+			}
+			if f.regs[reg_cr]&macGates != macRX {
+				t.Fatal("monitor receive gate closed after channel change")
+			}
+		})
+	}
+}
+
+func TestInvalidExternalCalibration(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("BETTERCAP_WIFI_FIRMWARE", "")
+	t.Setenv("BETTERCAP_WIFI_FIRMWARE_DIR", dir)
+	if err := os.WriteFile(filepath.Join(dir, calibrationName), []byte("truncated"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, rfe := range []byte{12, 18, 19} {
+		f := newMonitorFixture(t)
+		f.otp[9] = rfe
+		err := f.driver.Prepare(context.Background(), f.usb, nil)
+		if err == nil || !strings.Contains(err.Error(), "verified profile") || f.pages != 0 || f.driver.usb != nil {
+			t.Fatalf("RFE %d accepted invalid calibration: %v", rfe, err)
+		}
 	}
 }
 
@@ -74,7 +132,7 @@ func TestPHYFailuresPowerDown(t *testing.T) {
 		t.Fatal("missing RF path B passed", err)
 	}
 	d = testRadio(t)
-	d.otp[8] = 18
+	d.otp[9] = 20
 	if _, err := boot8822B(context.Background(), d.bus(), d.fw, d.send, true); err == nil || d.pages != 0 || d.powerDown != 0 {
 		t.Fatal("unverified board reached firmware download")
 	}

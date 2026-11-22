@@ -104,7 +104,7 @@ func (f *monitorFixture) firmware(ctx context.Context, p []byte) error {
 		}
 		copy(f.regs[0x8a00:], cmd[:4])
 	case 0x11:
-		if cmd[4] != 16 || cmd[8] != 3 || cmd[9] != 2 || cmd[10] != 3 || cmd[11] != 0x33 || cmd[13] != 7 {
+		if cmd[4] != 16 || cmd[8] != f.otp[9] || cmd[9] != 2 || cmd[10] != 3 || cmd[11] != 0x33 || cmd[13] != 7 {
 			f.t.Fatal("bad firmware board profile", cmd)
 		}
 	default:
