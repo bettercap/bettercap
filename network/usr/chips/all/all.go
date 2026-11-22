@@ -4,5 +4,6 @@ package all
 
 import (
 	_ "github.com/bettercap/bettercap/v2/network/usr/chips/mt76"
+	_ "github.com/bettercap/bettercap/v2/network/usr/chips/rt2500usb"
 	_ "github.com/bettercap/bettercap/v2/network/usr/chips/run"
 )

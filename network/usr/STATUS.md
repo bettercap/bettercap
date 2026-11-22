@@ -4,7 +4,7 @@ Hand-off document for `feature/radio`. It describes what exists, what was
 verified on hardware, what is still missing, and how to add the next card
 without re-deriving any of it.
 
-Last updated after the RT5572 dual-band receive port.
+Last updated after the RT2500USB receive port.
 
 ## Scope of the branch
 
@@ -40,6 +40,7 @@ modules/wifi            existing module, unchanged commands/events/REST/caplets
             └─ chips/
                  ├─ run/             Ralink RT2xxx/RT3xxx (ISC source)
                  ├─ mt76/            MediaTek MT76 (per-file sources in PROVENANCE.md)
+                 ├─ rt2500usb/       firmware-free Ralink RT2570
                  └─ all/             blank imports, compiled by default
 cmd/wifiprobe           bring-up/validation tool (prepare, RX, TX counter)
 tools/regtable/         C header -> Go register/table generators
@@ -60,7 +61,7 @@ adding a chip does not touch discovery, handshakes, state, events or REST.
 | Ralink RT5370 | `chips/run` | `148f:5370` with RT5390 silicon and RF5370, receive-only monitor, channels 1–14 | emulated firmware boot, RF tuning and RX. Physical check pending |
 | Ralink RT5372 | `chips/run` | `148f:5372` with RT5392 silicon and RF5372, receive-only monitor, channels 1–14 | emulated dual-chain eFUSE board, tuning and RX. Physical check pending |
 | Ralink RT5572 | `chips/run` | `148f:5572` with RT5592 silicon, 20 MHz receive on 38 primary channels across 2.4 and 5 GHz | emulated 20/40 MHz crystal boards, single/dual-chain gain, channel hopping and 24-byte RXWI. Physical check pending |
-| Ralink RT2500USB | — | pending | — |
+| Ralink RT2500USB (RT2570) | `chips/rt2500usb` | 29 USB IDs, six RF variants, firmware-free receive and hopping on channels 1–14 | emulated Buffalo/Nintendo board, cold open, hop, capture, disconnect and warm reopen. Physical check pending |
 | MediaTek MT7921AU, MT7925AU | — | pending | — |
 | Atheros AR9271 | — | pending | — |
 | Realtek RTL8187, RTL8188EUS, RTL8188FTV, RTL8192CU/EU/FU | — | pending | — |
@@ -68,7 +69,7 @@ adding a chip does not touch discovery, handshakes, state, events or REST.
 
 The parity baseline is the 25 chip packages with a `driver.py` in
 [wifit3 at 2a2d91e](https://github.com/derv82/wifit3/tree/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips).
-Eight have Go monitor implementations. Only the RT3070 has a local
+Nine have Go monitor implementations. Only the RT3070 has a local
 end-to-end hardware capture. USB IDs within a family are counted separately
 from chip packages.
 
@@ -142,7 +143,7 @@ Per card, in order. One card per commit.
    blobs, EFUSE, IQ calibration.
 4. **RTL8188EU/8192CU** (`rtwn`, ISC) — cheapest/most common dongles.
 5. **AR9271** (`if_uath`) — HTC protocol, `htc_9271.fw`.
-6. **RTL8187 / RT2500** — old but firmware-free.
+6. **RTL8187** — firmware-free. The RT2500USB port needs a physical capture on the reference Buffalo/Nintendo adapter (`0411:008b`).
 
 Cross-cutting work after the cards exist:
 
