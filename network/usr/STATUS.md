@@ -4,7 +4,7 @@ Hand-off document for `feature/radio`. It describes what exists, what was
 verified on hardware, what is still missing, and how to add the next card
 without re-deriving any of it.
 
-Last updated after MT7612U firmware boot support.
+Last updated after MT7612U monitor capture and channel tuning.
 
 ## Scope of the branch
 
@@ -56,7 +56,7 @@ adding a chip does not touch discovery, handshakes, state, events or REST.
 | Ralink RT3572/RT5572 | `chips/run` | ported (dual-band, PLL/LDO, 5GHz tuning) | no device |
 | MediaTek MT7601U | `chips/mt76` | **complete**: transport, firmware, init, calibration, RX, TX | no device |
 | MediaTek MT7610U | `chips/mt76` | 21 standalone USB IDs, 20 MHz RX and hopping on board-supported bands, factory-address diagnostic probe | pending — fake USB tests include Archer T1U 5 GHz startup |
-| MediaTek MT7612U | `chips/mt76` | Board inspection, power-on and two-stage firmware boot for reference ID `0e8d:7612` in `wifiprobe` | fake USB only |
+| MediaTek MT7612U | `chips/mt76` | 9 USB IDs, external two-stage firmware, receive-only monitor and 20 MHz tuning on board-supported bands | emulated cold start, dual-band capture path and single-band warm reopen. Physical check pending |
 | Realtek RTL8812AU/8822BU/CU/8821CU/8814AU/8723DU | — | not started (`rtw88`, GPL-2.0 **or** BSD-3) | — |
 | Realtek RTL8188EU/CU, 8192CU/EU | — | not started (FreeBSD `rtwn`, ISC) | — |
 | Atheros AR9271 | — | not started (FreeBSD `if_uath`, BSD) | — |
@@ -125,8 +125,9 @@ Per card, in order. One card per commit.
    `go run ./cmd/wifiprobe -boot-mt7612 BUS:ADDRESS`. Cold boot requires
    external `mt7662_rom_patch.bin` and `mt7662.bin` (for example in
    `BETTERCAP_WIFI_FIRMWARE_DIR`). A warm probe checks the running latch, DMA
-   idle and MAC readiness. Monitor initialization, tuning and capture remain
-   pending before this device can be listed by `wifi.radio.show`.
+   idle and MAC readiness. For capture, select the adapter listed by
+   `wifi.radio.show` and start `wifi.recon`. Hardware validation should cover a
+   known beacon on both bands, channel hopping, disconnect, and warm reopen.
 3. **RTL8812AU** (`rtw88`) — dual-licensed: take the BSD-3 side. Biggest win for
    real users (ALFA AWES036ACH). USB init, firmware `rtw88/rtw8822b_fw.bin` style
    blobs, EFUSE, IQ calibration.

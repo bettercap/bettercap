@@ -229,6 +229,9 @@ func (r *radio) SendDiagnosticProbe() error {
 	if !r.opened {
 		return errors.New("usb: radio is closed")
 	}
+	if r.info.ReceiveOnly {
+		return fmt.Errorf("usb: receive-only radio: %w", errors.ErrUnsupported)
+	}
 	if d, ok := r.drv.(interface{ SendDiagnosticProbe() error }); ok {
 		return d.SendDiagnosticProbe()
 	}
@@ -283,9 +286,9 @@ func (r *radio) Caps() network.Caps {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	caps := network.Caps{
-		Inject:        !r.info.ProbeRequestsOnly,
+		Inject:        !r.info.ProbeRequestsOnly && !r.info.ReceiveOnly,
 		Hop:           true,
-		SpoofMAC:      !r.info.ProbeRequestsOnly,
+		SpoofMAC:      !r.info.ProbeRequestsOnly && !r.info.ReceiveOnly,
 		ActiveMonitor: network.FakeMacUnimplemented,
 	}
 

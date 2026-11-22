@@ -79,6 +79,8 @@ type Info struct {
 	ActiveMonitor ActiveMonitor
 	// ProbeRequestsOnly limits transmission to a factory-address diagnostic probe.
 	ProbeRequestsOnly bool
+	// ReceiveOnly marks a driver with no transmit path.
+	ReceiveOnly bool
 }
 
 // USB is the slice of the USB device a driver is allowed to touch. It exists

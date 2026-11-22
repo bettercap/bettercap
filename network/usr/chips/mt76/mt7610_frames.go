@@ -29,12 +29,22 @@ func frame7610(data []byte, channel int) (usr.Frame, bool) {
 	if end < 4+rxwi || end+4 > len(data) || binary.LittleEndian.Uint32(data[end:])>>30 != 0 {
 		return f, false
 	}
-	flags := binary.LittleEndian.Uint32(data[4:])
+	return decodeMT76x02RXWI(data[4:end], channel)
+}
+
+// wi contains the 32-byte RXWI followed by the frame, optional L2 pad and
+// transfer alignment. Both chips report the de-padded MPDU size in RXWI.
+func decodeMT76x02RXWI(wi []byte, channel int) (usr.Frame, bool) {
+	var f usr.Frame
+	if len(wi) < 32 || channel == 0 {
+		return f, false
+	}
+	flags := binary.LittleEndian.Uint32(wi)
 	if flags&(MTW_RX_CRCERR|MTW_RX_ICVERR|MTW_RX_MICERR) != 0 {
 		return f, false
 	}
-	size := int(binary.LittleEndian.Uint16(data[10:]) & 0x3fff)
-	body := data[4+rxwi : end]
+	size := int(binary.LittleEndian.Uint16(wi[6:]) & 0x3fff)
+	body := wi[32:]
 	if size < 10 || size > len(body) {
 		return f, false
 	}
@@ -59,7 +69,7 @@ func frame7610(data []byte, channel int) (usr.Frame, bool) {
 	} else {
 		f.MPDU = bytes.Clone(body[:size])
 	}
-	phy := binary.LittleEndian.Uint16(data[14:])
+	phy := binary.LittleEndian.Uint16(wi[10:])
 	rate := int(phy & 0x3f)
 	switch phy >> MT7650_PHY_SHIFT {
 	case 0:
@@ -70,7 +80,7 @@ func frame7610(data []byte, channel int) (usr.Frame, bool) {
 			f.Rate = [8]uint8{12, 18, 24, 36, 48, 72, 96, 108}[rate]
 		}
 	}
-	f.RSSI = int8(data[16])
+	f.RSSI = int8(wi[12])
 	f.Freq = usr.ChannelFreq(channel)
 	return f, true
 }

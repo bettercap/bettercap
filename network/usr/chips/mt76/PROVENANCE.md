@@ -126,3 +126,19 @@ strips the patch and main image headers before transfer.
 ```sh
 python3 tools/regtable/gen_mt7612.py --src /path/to/wifit3/src/wifit3/chips/mt76x2u/constants.py --out network/usr/chips/mt76/mt7612_regs_gen.go
 ```
+
+The receive driver registers the reference ID and eight retail WLAN adapters.
+It reads the board EEPROM, applies crystal trim, selects RF/BBP tables and
+calibrates the receiver before enabling the MAC. It exposes the primary
+20 MHz channels in the Python port, filtered by the board's band mask. USB
+aggregation and MAC auto-response are disabled. The USB record decoder shares
+the MT76x02 RXWI layout with MT7610U. Per-channel EEPROM gain and RSSI
+corrections apply to the first receive chain. The Go tests exercise a simulated
+device. Physical MT7612U validation is pending.
+[wifit3 MAC initialization](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/mt76x2u/mac.py)
+[wifit3 channel sequence](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/mt76x2u/chan.py)
+[wifit3 PHY helpers](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/mt76x2u/phy.py)
+[Linux USB IDs](https://github.com/torvalds/linux/blob/f802b6558eb81bd5888d761a0cdc8afe5fd8c941/drivers/net/wireless/mediatek/mt76/mt76x2/usb.c)
+
+The generator above also reads `mac.py` beside `constants.py` to extract the
+MAC receive defaults. Both are from the same wifit3 revision.

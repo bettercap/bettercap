@@ -27,4 +27,47 @@ const (
 	MT76U_MCU_DLM_OFFSET_E3        = 0x110800
 	MCU_ROM_PATCH_MAX_PAYLOAD      = 0x800
 	MCU_FW_URB_MAX_PAYLOAD         = 0x3900
+	MT_BBP_AGC_BASE                = 0x2300
+	MT_BBP_CORE_BASE               = 0x2000
+	MT_BBP_RXO_BASE                = 0x2900
+	MT_EXT_CCA_CFG                 = 0x141c
+	MT_FCE_L2_STUFF                = 0x80c
+	MT_XO_CTRL5                    = 0x114
+	MT_XO_CTRL6                    = 0x118
+	MT_XO_CTRL7                    = 0x11c
+	MT_COEXCFG0                    = 0x40
+	MT_PBF_SYS_CTRL                = 0x400
+	MT_PBF_CFG                     = 0x404
+	MT_PBF_RX_MAX_PCNT             = 0x40c
+	MT_BBP_TXBE_BASE               = 0x2700
+	MT_EE_XTAL_TRIM_1              = 0x3a
+	MT_EE_XTAL_TRIM_2              = 0x9e
+	MT_EE_NIC_CONF_2               = 0x42
+	MT_EE_LNA_GAIN                 = 0x44
+	MT_EE_LNA_GAIN_5GHZ_1          = 0x49
+	MT_EE_LNA_GAIN_5GHZ_2          = 0x4d
 )
+
+var mac7612RXDefaults = [...]regValue{
+	{0x0400, 0x00080c00}, // MT_PBF_SYS_CTRL
+	{0x0404, 0x1efebcff}, // MT_PBF_CFG
+	{0x0800, 0x00000001}, // MT_FCE_PSE_CTRL
+	{0x1004, 0x00000000}, // MT_MAC_SYS_CTRL
+	{0x1018, 0x003e3f00}, // MT_MAX_LEN_CFG
+	{0x1030, 0xaaa99887}, // MT_AMPDU_MAX_LEN_20M1S
+	{0x1034, 0x000000aa}, // MT_AMPDU_MAX_LEN_20M2S
+	{0x1100, 0x33a40d0a}, // MT_XIFS_TIME_CFG
+	{0x1104, 0x00000209}, // MT_BKOFF_SLOT_CFG
+	{0x1118, 0x00422010}, // MT_TBTT_SYNC_CFG
+	{0x1204, 0x00000000}, // MT_PWR_PIN_CFG
+	{0x1400, 0x00015f97}, // MT_RX_FILTR_CFG
+	{0x150c, 0x00000003}, // MT_PN_PAD_MODE
+	{0x0260, 0x00000000}, // MT_HEADER_TRANS_CTRL_REG
+	{0x0250, 0x00000000}, // MT_TSO_CTRL
+	{0x120c, 0x00000000}, // MT_AUX_CLK_CFG
+	{0x1264, 0x00000000}, // MT_DACCLK_EN_DLY_CFG
+	{0x0024, 0x0000d000}, // MT_EFUSE_CTRL
+	{0x0a38, 0x0000000a}, // MT_PAUSE_ENABLE_CONTROL1
+	{0x0824, 0x60401c18}, // MT_FCE_WLAN_FLOW_CONTROL1
+	{0x0210, 0x94ff0000}, // MT_WPDMA_DELAY_INT_CFG
+}

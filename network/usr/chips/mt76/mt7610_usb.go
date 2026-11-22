@@ -148,10 +148,10 @@ func (b *mt76x02USB) mcu(ctx context.Context, cmd uint8, payload []byte, reply b
 	for {
 		n, err := b.response.ReadContext(wait, buf)
 		if err != nil {
-			return nil, fmt.Errorf("mt7610: MCU command %d response: %w", cmd, err)
+			return nil, fmt.Errorf("mt76: MCU command %d response: %w", cmd, err)
 		}
 		if n < 8 {
-			return nil, fmt.Errorf("mt7610: short MCU response (%d bytes)", n)
+			return nil, fmt.Errorf("mt76: short MCU response (%d bytes)", n)
 		}
 		info := binary.LittleEndian.Uint32(buf)
 		if uint8(info>>16)&15 == seq && (info>>20)&15 == 0 {
