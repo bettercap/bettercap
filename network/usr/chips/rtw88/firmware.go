@@ -199,15 +199,26 @@ func (r *registers) download(fw microcode, send sendFirmware) {
 	r.write(coex, 4, 0xc00f0038)
 }
 
-func boot8822B(ctx context.Context, u *usr.USB, fw microcode, send sendFirmware) (Board, error) {
+func boot8822B(ctx context.Context, u *usr.USB, fw microcode, send sendFirmware, checkPHY bool) (Board, error) {
 	b, err := Inspect8822BU(ctx, u)
 	if err != nil {
+		return Board{}, err
+	}
+	if checkPHY && !b.hasPHYProgram() {
+		return Board{}, fmt.Errorf("RTL8822BU has no verified radio tables for RFE %d", b.RFE)
+	}
+	if err := ctx.Err(); err != nil {
 		return Board{}, err
 	}
 	r := registers{ctx: ctx, usb: u}
 	r.powerOn(b.Cut)
 	r.write(reg_c2hevt_msg_normal, 1, 0xfd)
 	r.download(fw, send)
+	if checkPHY {
+		r.initMAC()
+		r.initPHY(b)
+		r.usbRX()
+	}
 	// Leave the card in its disabled state, including after a failed transfer.
 	cleanup := registers{ctx: context.Background(), usb: u}
 	cleanup.powerOff(b.Cut)
@@ -217,6 +228,28 @@ func boot8822B(ctx context.Context, u *usr.USB, fw microcode, send sendFirmware)
 // CheckFirmware8822BU powers the card, verifies both firmware segments and
 // waits for MCU ready. It powers down before releasing the claimed interface.
 func CheckFirmware8822BU(ctx context.Context, u *usr.USB) (Board, uint16, uint16, error) {
+	return check8822BU(ctx, u, false)
+}
+
+// CheckPHY8822BU also loads the MAC, baseband, gain and RF programs and reads
+// the synthesizer setting back from both RF paths before powering down.
+func CheckPHY8822BU(ctx context.Context, u *usr.USB) (Board, uint16, uint16, error) {
+	if u == nil || u.Intf == nil {
+		return Board{}, 0, 0, errors.New("RTL8822BU RF check requires a claimed WLAN interface")
+	}
+	outputs := 0
+	for addr, ep := range u.Intf.Setting.Endpoints {
+		if addr&0x80 == 0 && ep.TransferType == gousb.TransferTypeBulk {
+			outputs++
+		}
+	}
+	if outputs != 3 {
+		return Board{}, 0, 0, fmt.Errorf("RTL8822BU PHY requires the three-bulk-OUT queue layout, found %d", outputs)
+	}
+	return check8822BU(ctx, u, true)
+}
+
+func check8822BU(ctx context.Context, u *usr.USB, checkPHY bool) (Board, uint16, uint16, error) {
 	img, err := firmware.Load("rtl8822bu_fw.bin", nic8822B, "rtw88")
 	if err != nil {
 		return Board{}, 0, 0, err
@@ -229,6 +262,6 @@ func CheckFirmware8822BU(ctx context.Context, u *usr.USB) (Board, uint16, uint16
 	if err != nil {
 		return Board{}, 0, 0, err
 	}
-	b, err := boot8822B(ctx, u, fw, send)
+	b, err := boot8822B(ctx, u, fw, send, checkPHY)
 	return b, fw.major, fw.minor, err
 }

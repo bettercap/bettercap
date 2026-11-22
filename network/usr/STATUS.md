@@ -76,7 +76,7 @@ adding a chip does not touch discovery, handshakes, state, events or REST.
 | Realtek RTL8192FU | `chips/rtl8812au` | 6 USB IDs, embedded firmware, factory gain trim and dual-chain 20 MHz capture on channels 1–14 | emulated D-Link RFE 5 and external-PA RFE 7, cold and warm opens, channel hopping, receive gain and disconnect. Physical check pending |
 | Realtek RTL8812AU | `chips/rtl8812au` | 34 USB IDs, board-specific RF programs and receive-only 20 MHz capture on 39 channels | emulated cold boot, both RF paths, aggregate RX, hopping and warm reopen. Physical check pending |
 | Realtek RTL8821AU (RTL8811AU) | `chips/rtl8812au` | 26 USB IDs, vendor-class WLAN interface selection and receive-only 20 MHz capture on 39 channels | emulated power-on, one-chain tuning, capture, failed setup, unplug and warm reopen. Physical check pending |
-| Realtek RTL8822BU | `chips/rtw88` | 36 diagnostic USB IDs, factory eFuse, firmware boot and sampling an already running monitor. Cold monitor setup and channel tuning pending | emulated cold and warm boot, both firmware segments, failed transfers and aggregate decoding. Physical check pending |
+| Realtek RTL8822BU | `chips/rtw88` | 36 diagnostic USB IDs, factory eFuse, firmware boot, MAC and dual-chain PHY initialization, and sampling an already running monitor. Channel tuning and cold monitor startup pending | both firmware segments, power recovery and RX decoding tested on emulated USB. Selected radio programs match upstream for 17 RF front ends across six silicon cuts. Physical check pending |
 | Realtek RTL8814AU, RTL8821CU, RTL8822CU, RTL8922AU | — | pending | — |
 
 The parity baseline is the 25 chip packages with a `driver.py` in
@@ -181,7 +181,7 @@ Cross-cutting work after the cards exist:
 - **Windows/macOS CI matrix** for the driver packages once a second platform is
   exercised on hardware.
 
-For RTL8822BU, `wifiprobe -list-rtl8822bu` lists attached addresses. Use `-inspect-rtl8822bu BUS:ADDRESS` to read the factory settings, or `-boot-rtl8822bu BUS:ADDRESS` to verify firmware startup and return the card to its powered-down state. With a previously configured monitor, `-inspect-rtl8822bu BUS:ADDRESS -timeout 3s` samples the current channel.
+For RTL8822BU, `wifiprobe -list-rtl8822bu` lists attached addresses. Use `-inspect-rtl8822bu BUS:ADDRESS` to read the factory settings, or `-boot-rtl8822bu BUS:ADDRESS` to verify firmware startup and return the card to its powered-down state. `-phy-rtl8822bu BUS:ADDRESS` also programs the MAC, gain tables and both RF paths, checks both synthesizers and powers down. With a previously configured monitor, `-inspect-rtl8822bu BUS:ADDRESS -timeout 3s` samples the current channel.
 
 ## Porting checklist (one card, one commit)
 

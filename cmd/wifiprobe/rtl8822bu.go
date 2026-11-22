@@ -14,8 +14,8 @@ import (
 )
 
 type options8822BU struct {
-	list          bool
-	inspect, boot string
+	list               bool
+	inspect, boot, phy string
 }
 
 func add8822BUFlags(fs *flag.FlagSet) *options8822BU {
@@ -23,22 +23,25 @@ func add8822BUFlags(fs *flag.FlagSet) *options8822BU {
 	fs.BoolVar(&o.list, "list-rtl8822bu", false, "list attached RTL8822BU USB addresses")
 	fs.StringVar(&o.inspect, "inspect-rtl8822bu", "", "read RTL8822BU factory settings at decimal BUS:ADDRESS (add -timeout to sample an active monitor)")
 	fs.StringVar(&o.boot, "boot-rtl8822bu", "", "verify RTL8822BU firmware boot at decimal BUS:ADDRESS and power down")
+	fs.StringVar(&o.phy, "phy-rtl8822bu", "", "boot firmware, initialize and verify both RTL8822BU radio paths at decimal BUS:ADDRESS, then power down")
 	return o
 }
 
 func (o *options8822BU) run(fs *flag.FlagSet, duration time.Duration) (bool, error) {
-	var inspect, boot, sample bool
+	var inspect, boot, phy, sample bool
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "inspect-rtl8822bu":
 			inspect = true
 		case "boot-rtl8822bu":
 			boot = true
+		case "phy-rtl8822bu":
+			phy = true
 		case "timeout":
 			sample = true
 		}
 	})
-	if !o.list && !inspect && !boot {
+	if !o.list && !inspect && !boot && !phy {
 		return false, nil
 	}
 	n := 1
@@ -59,15 +62,24 @@ func (o *options8822BU) run(fs *flag.FlagSet, duration time.Duration) (bool, err
 	address := o.inspect
 	if boot {
 		address = o.boot
+	} else if phy {
+		address = o.phy
 	}
 	return true, withAdapter(address, "RTL8822BU", rtw88.Matches8822BU, func(u *usr.USB) error {
 		var board rtw88.Board
 		var err error
-		if boot {
+		if boot || phy {
 			var major, minor uint16
-			board, major, minor, err = rtw88.CheckFirmware8822BU(ctx, u)
+			check := rtw88.CheckFirmware8822BU
+			if phy {
+				check = rtw88.CheckPHY8822BU
+			}
+			board, major, minor, err = check(ctx, u)
 			if err == nil {
 				fmt.Printf("Firmware %d.%d reached MCU ready, card powered down\n", major, minor)
+				if phy {
+					fmt.Println("Loaded MAC and baseband tables, verified RF paths A and B")
+				}
 			}
 		} else {
 			board, err = rtw88.Inspect8822BU(ctx, u)

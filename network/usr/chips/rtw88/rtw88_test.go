@@ -83,6 +83,12 @@ func (d *radio8822B) control(write bool, req byte, reg, idx uint16, p []byte) er
 				}
 				d.regs[5] &^= 3
 			}
+		case 0x208:
+			d.regs[reg] &^= 1 // auto LLT completes
+		case 0xc90, 0xe90:
+			word := binary.LittleEndian.Uint32(p)
+			off := 0x2800 + 2*(int(reg)-0xc90) + 4*int(word>>20)
+			binary.LittleEndian.PutUint32(d.regs[off:], word&0xfffff)
 		case 0x1700:
 			d.regs[0x1703] |= 0x20
 		case 0x204:
@@ -162,7 +168,7 @@ func Test8822BUBoot(t *testing.T) {
 		if warm {
 			d.regs[0x100], d.regs[0x80], d.regs[0x81] = 0, 0x78, 0xc0
 		}
-		board, err := boot8822B(context.Background(), d.bus(), d.fw, d.send)
+		board, err := boot8822B(context.Background(), d.bus(), d.fw, d.send, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -183,13 +189,13 @@ func TestFirmwareFailures(t *testing.T) {
 	for _, fault := range []string{"checksum", "bulk"} {
 		d := testRadio(t)
 		d.checksumFault, d.usbFault = fault == "checksum", fault == "bulk"
-		if _, err := boot8822B(context.Background(), d.bus(), d.fw, d.send); err == nil || d.ready != 0 || d.powerDown != 1 {
+		if _, err := boot8822B(context.Background(), d.bus(), d.fw, d.send, false); err == nil || d.ready != 0 || d.powerDown != 1 {
 			t.Fatalf("fault %s: err=%v ready=%d off=%d", fault, err, d.ready, d.powerDown)
 		}
 	}
 	d := testRadio(t)
 	d.regs[0xfc] = 9
-	if _, err := boot8822B(context.Background(), d.bus(), d.fw, d.send); err == nil || d.readFuse != 0 || d.pages != 0 || d.powerDown != 0 {
+	if _, err := boot8822B(context.Background(), d.bus(), d.fw, d.send, false); err == nil || d.readFuse != 0 || d.pages != 0 || d.powerDown != 0 {
 		t.Fatal("wrong silicon reached power or eFuse")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
