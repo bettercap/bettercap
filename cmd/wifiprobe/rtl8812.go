@@ -2,32 +2,14 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/bettercap/bettercap/v2/network/usr"
 	"github.com/bettercap/bettercap/v2/network/usr/chips/rtl8812au"
-	"github.com/google/gousb"
 )
 
-func listRTL8812() (err error) {
-	usb, err := usr.NewUSBContext()
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, usb.Close()) }()
-	found := false
-	_, err = usb.OpenDevices(func(d *gousb.DeviceDesc) bool {
-		if rtl8812au.Matches(uint16(d.Vendor), uint16(d.Product)) {
-			fmt.Printf("USB %d:%d  %04x:%04x  RTL8812AU\n", d.Bus, d.Address, uint16(d.Vendor), uint16(d.Product))
-			found = true
-		}
-		return false // descriptor enumeration only
-	})
-	if !found && err == nil {
-		return errors.New("no matching RTL8812AU USB adapter connected")
-	}
-	return err
+func listRTL8812() error {
+	return listAdapters("RTL8812AU", rtl8812au.Matches)
 }
 
 func bootRTL8812(ctx context.Context, address string) error {

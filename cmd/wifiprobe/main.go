@@ -35,6 +35,7 @@ func run() error {
 	list := flag.Bool("list", false, "list supported devices and exit")
 	inspect := flag.Bool("inspect-mt7612", false, "inspect attached MT7612U reference adapters (0e8d:7612) using read-only USB requests")
 	boot := flag.String("boot-mt7612", "", "start firmware on one MT7612U reference adapter at USB BUS:ADDRESS")
+	ar9271Options := addAR9271Flags(flag.CommandLine)
 	list8812 := flag.Bool("list-rtl8812", false, "list connected RTL8812AU USB addresses for firmware bring-up")
 	var boot8812 *string
 	flag.Func("boot-rtl8812", "boot firmware on one RTL8812AU at decimal USB BUS:ADDRESS", func(address string) error {
@@ -46,6 +47,9 @@ func run() error {
 	txCount := flag.Int("tx", 0, "inject N probe requests and report the hardware TX counter delta, then exit")
 	flag.Parse()
 
+	if handled, err := ar9271Options.run(flag.CommandLine, *timeout); handled {
+		return err
+	}
 	if *list8812 {
 		if flag.NFlag() != 1 || flag.NArg() != 0 {
 			return errors.New("-list-rtl8812 is a standalone USB listing")
