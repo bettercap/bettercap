@@ -83,3 +83,21 @@ the last resort.
 
 Upstream source of the blob: `linux-firmware` (`rt2870.bin`), sha256
 `251b8918391eac6415d60dca239e415aad0177e885376f2a17782e64fcbbe317`.
+
+## RT5370
+
+The reference `148f:5370` profile verifies the RT5390 MAC, the RF5370 ID
+in EEPROM word zero and the 1T1R antenna configuration. The Go receiver
+uses the RT5390 BBP and RF initialization, factory trim and 2.4 GHz channel
+sequence from FreeBSD. Its receive format uses a 16-byte RXWI and the
+hardware strips the FCS. The radio reports receive-only capabilities.
+[FreeBSD run(4) at 9dbdb1f](https://github.com/freebsd/freebsd-src/blob/9dbdb1fb4f5a5f83e2163327280c0a6b76cb01fd/sys/dev/usb/wlan/if_run.c)
+[wifit3 RT5370 reference board](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rt5370/RT5370.md)
+
+Regenerate the tables using the command above with `if_runreg.h` from that
+FreeBSD revision, then run `gofmt` on the generated files. The upper 4096
+bytes of the embedded `rt2870.bin` match the upstream RT5370 firmware image
+(SHA-256 `b94fcb60065735d18709096cbe0e5345833fc15832e950669e2c9a2d838ae1b9`).
+The USB emulator checks the uploaded bytes, revision-specific channel
+settings, receive framing and shutdown after a failed endpoint open.
+[FreeBSD register tables](https://github.com/freebsd/freebsd-src/blob/9dbdb1fb4f5a5f83e2163327280c0a6b76cb01fd/sys/dev/usb/wlan/if_runreg.h)

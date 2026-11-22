@@ -61,6 +61,9 @@ func (d *Driver) txEndpoint() (*gousb.OutEndpoint, error) {
 
 // InjectFrame implements usr.Driver: transmit one MPDU without FCS.
 func (d *Driver) InjectFrame(mpdu []byte) error {
+	if d.monitorMAC != 0 {
+		return errors.ErrUnsupported
+	}
 	d.txMu.Lock()
 	defer d.txMu.Unlock()
 

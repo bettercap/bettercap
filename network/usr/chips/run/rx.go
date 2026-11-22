@@ -1,6 +1,7 @@
 package run
 
 import (
+	"bytes"
 	"encoding/binary"
 	"hash/crc32"
 
@@ -25,18 +26,19 @@ func (d *Driver) rxLoop() {
 
 	buf := make([]byte, 8192)
 	for {
+		ch := d.channel.Load()
 		n, err := d.in.ReadContext(d.ctx, buf)
 		if err != nil {
 			return
 		}
-		if n <= 0 {
+		if n <= 0 || ch == 0 || ch != d.channel.Load() {
 			continue
 		}
-		d.handleRX(buf[:n])
+		d.handleRX(buf[:n], int(ch))
 	}
 }
 
-func (d *Driver) handleRX(buf []byte) {
+func (d *Driver) handleRX(buf []byte, channel int) {
 	for len(buf) >= 8 {
 		dmaLen := int(binary.LittleEndian.Uint32(buf) & 0xffff)
 		if dmaLen == 0 || dmaLen&3 != 0 || dmaLen+8 > len(buf) {
@@ -46,13 +48,13 @@ func (d *Driver) handleRX(buf []byte) {
 		record := buf[4 : 4+dmaLen]
 		rxd := binary.LittleEndian.Uint32(buf[4+dmaLen : 8+dmaLen])
 
-		d.deliver(record, rxd)
+		d.deliver(record, rxd, channel)
 
 		buf = buf[8+dmaLen:]
 	}
 }
 
-func (d *Driver) deliver(record []byte, rxd uint32) {
+func (d *Driver) deliver(record []byte, rxd uint32, channel int) {
 	if len(record) < rxwiSize+10 {
 		return
 	}
@@ -76,26 +78,27 @@ func (d *Driver) deliver(record []byte, rxd uint32) {
 	if l2pad {
 		// The MAC pads the 802.11 header to a 32-bit boundary; radiotap
 		// tells gopacket to remove the two bytes again.
-		if len(mpdu)+2 <= len(record)-rxwiSize {
-			mpdu = record[rxwiSize : rxwiSize+frameLen+2]
+		if len(mpdu)+2 > len(record)-rxwiSize {
+			return
 		}
+		mpdu = record[rxwiSize : rxwiSize+frameLen+2]
 	}
 
-	// The RXWI length includes the FCS. Strip it when it validates, so the
-	// synthesized radiotap can keep the FCS flag clear and let gopacket
-	// recompute the checksum (thereby keeping Dot11.ChecksumValid happy).
-	if body, fcs, ok := splitFCS(mpdu); ok {
-		mpdu = body
-		_ = fcs
+	// RT5370 has already stripped the FCS. The older parts sometimes
+	// include it in the reported length.
+	if d.monitorMAC == 0 {
+		if body, _, ok := splitFCS(mpdu); ok {
+			mpdu = body
+		}
 	}
 
 	ant := d.maxRSSIChain(rxwi)
 	rssi := int8(rxwi[8+ant])
 
 	frame := usr.Frame{
-		MPDU:  mpdu,
-		Freq:  usr.ChannelFreq(int(d.channel.Load())),
-		RSSI:  d.rssiToDBM(rssi, ant),
+		MPDU:  bytes.Clone(mpdu),
+		Freq:  usr.ChannelFreq(channel),
+		RSSI:  d.rssiToDBM(rssi, ant, channel),
 		Rate:  phyToRate(rxwi),
 		L2Pad: l2pad,
 	}
@@ -135,9 +138,14 @@ func (d *Driver) maxRSSIChain(rxwi []byte) int {
 }
 
 // rssiToDBM ports run_rssi2dbm().
-func (d *Driver) rssiToDBM(rssi int8, chain int) int8 {
+func (d *Driver) rssiToDBM(rssi int8, chain, channel int) int8 {
 	delta := int8(0)
-	channel := int(d.channel.Load())
+	if d.monitorMAC == 0x5390 {
+		if rssi == 0 {
+			return -128
+		}
+		return int8(max(-128, min(127, -12-int(d.rssi2ghz[chain])-int(d.lna[0])-int(rssi))))
+	}
 
 	if channel > 14 {
 		delta = d.rssi5ghz[chain]

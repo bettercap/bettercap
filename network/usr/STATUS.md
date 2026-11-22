@@ -4,7 +4,7 @@ Hand-off document for `feature/radio`. It describes what exists, what was
 verified on hardware, what is still missing, and how to add the next card
 without re-deriving any of it.
 
-Last updated after MT7612U monitor capture and channel tuning.
+Last updated after RT5370 monitor capture and channel tuning.
 
 ## Scope of the branch
 
@@ -57,7 +57,8 @@ adding a chip does not touch discovery, handshakes, state, events or REST.
 | MediaTek MT7601U | `chips/mt76` | **complete**: transport, firmware, init, calibration, RX, TX | no device |
 | MediaTek MT7610U | `chips/mt76` | 21 standalone USB IDs, 20 MHz RX and hopping on board-supported bands, factory-address diagnostic probe | pending — fake USB tests include Archer T1U 5 GHz startup |
 | MediaTek MT7612U | `chips/mt76` | 9 USB IDs, external two-stage firmware, receive-only monitor and 20 MHz tuning on board-supported bands | emulated cold start, dual-band capture path and single-band warm reopen. Physical check pending |
-| Ralink RT5370, RT5372, RT5572, RT2500USB | — | pending. RT5572 needs the RT5592 silicon path | — |
+| Ralink RT5370 | `chips/run` | `148f:5370` with RT5390 silicon and RF5370, receive-only monitor, channels 1–14 | emulated firmware boot, RF tuning and RX. Physical check pending |
+| Ralink RT5372, RT5572, RT2500USB | — | pending. RT5572 needs the RT5592 silicon path | — |
 | MediaTek MT7921AU, MT7925AU | — | pending | — |
 | Atheros AR9271 | — | pending | — |
 | Realtek RTL8187, RTL8188EUS, RTL8188FTV, RTL8192CU/EU/FU | — | pending | — |
@@ -65,7 +66,7 @@ adding a chip does not touch discovery, handshakes, state, events or REST.
 
 The parity baseline is the 25 chip packages with a `driver.py` in
 [wifit3 at 2a2d91e](https://github.com/derv82/wifit3/tree/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips).
-Five have Go monitor implementations. Only the RT3070 has a local
+Six have Go monitor implementations. Only the RT3070 has a local
 end-to-end hardware capture. USB IDs within a family are counted separately
 from chip packages.
 

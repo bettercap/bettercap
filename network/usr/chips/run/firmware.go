@@ -9,7 +9,7 @@ import (
 )
 
 // The Ralink firmware is an 8KB blob: the first half is for RT2860/RT2870/RT3070,
-// the second half for RT3071/RT3072/RT3572/RT5572.
+// the second half for RT3071/RT3072/RT3572/RT5370.
 //
 // It is embedded so that `wifi.interface usb0` works out of the box, and can be
 // overridden through network/usr/firmware's search policy. The blob is

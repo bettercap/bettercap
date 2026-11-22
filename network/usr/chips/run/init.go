@@ -142,11 +142,15 @@ func (d *Driver) initChip() error {
 
 	// 1T1R parts use the main antenna. Upstream ignores errors here (the
 	// MCU may be busy); it is a sensitivity nicety, not a requirement.
-	if d.rfRev == rt3070RF3020 || d.rfRev == RT5390_RF_5370 {
+	if d.rfRev == rt3070RF3020 {
 		_ = d.setRxAntenna(false)
 	}
 
-	if err := d.rfInit3070(); err != nil {
+	rfInit := d.rfInit3070
+	if d.monitorMAC == 0x5390 {
+		rfInit = d.rfInit5370
+	}
+	if err := rfInit(); err != nil {
 		return fmt.Errorf("run: RF init: %w", err)
 	}
 
@@ -178,6 +182,15 @@ func (d *Driver) initChip() error {
 		return err
 	}
 
+	if d.monitorMAC == 0x5390 {
+		if err := d.rfSetup5370(); err != nil {
+			return err
+		}
+		if err := d.tune5370(1); err != nil {
+			return err
+		}
+		return d.enableMonitor5370()
+	}
 	if err := d.rfSetup3070(); err != nil {
 		return fmt.Errorf("run: RF setup: %w", err)
 	}
@@ -229,9 +242,15 @@ func (d *Driver) bbpInit() error {
 		return fmt.Errorf("run: BBP did not wake up")
 	}
 
-	for _, e := range defBBP {
-		if err := d.bbpWrite(e.reg, e.val); err != nil {
+	if d.monitorMAC == 0x5390 {
+		if err := d.bbp5370(); err != nil {
 			return err
+		}
+	} else {
+		for _, e := range defBBP {
+			if err := d.bbpWrite(e.reg, e.val); err != nil {
+				return err
+			}
 		}
 	}
 

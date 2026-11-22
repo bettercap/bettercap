@@ -81,6 +81,9 @@ func (d *Driver) efuseRead(addr uint16, count int) (uint16, error) {
 
 // readEEPROM ports run_read_eeprom().
 func (d *Driver) readEEPROM() error {
+	if d.monitorMAC == 0x5390 {
+		return d.readBoard5370()
+	}
 	read := d.eepromRead2
 
 	// eFUSE vs EEPROM is decided by a bit the boot ROM sets, and by the

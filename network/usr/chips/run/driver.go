@@ -54,10 +54,11 @@ func init() {
 type Driver struct {
 	usb *usr.USB
 
-	macVer uint16
-	macRev uint16
-	rfRev  uint16
-	mac    net.HardwareAddr
+	monitorMAC uint16 // expected MAC silicon for receive-only profiles
+	macVer     uint16
+	macRev     uint16
+	rfRev      uint16
+	mac        net.HardwareAddr
 
 	freq      uint8
 	ntxchains uint8
@@ -112,6 +113,9 @@ type Driver struct {
 func (d *Driver) Prepare(ctx context.Context, usb *usr.USB, progress usr.ProgressFunc) error {
 	d.usb = usb
 	d.progress = progress
+	if d.progress == nil {
+		d.progress = func(float64, string) {}
+	}
 
 	var ver uint32
 	var err error
@@ -131,11 +135,17 @@ func (d *Driver) Prepare(ctx context.Context, usb *usr.USB, progress usr.Progres
 	d.macVer = uint16(ver >> 16)
 	d.macRev = uint16(ver & 0xffff)
 
-	switch d.macVer {
-	case 0x3070, 0x3071, 0x3072, 0x3572:
-	default:
-		return fmt.Errorf("run: MAC/BBP RT%04X rev 0x%04X is not supported by this port yet (RT3070/3071/3072/3572 only)",
-			d.macVer, d.macRev)
+	if d.monitorMAC != 0 {
+		if d.macVer != d.monitorMAC {
+			return fmt.Errorf("run: expected RT%04X silicon, found RT%04X", d.monitorMAC, d.macVer)
+		}
+	} else {
+		switch d.macVer {
+		case 0x3070, 0x3071, 0x3072, 0x3572:
+		default:
+			return fmt.Errorf("run: MAC/BBP RT%04X rev 0x%04X is not supported by this port yet (RT3070/3071/3072/3572 only)",
+				d.macVer, d.macRev)
+		}
 	}
 
 	if err := d.readEEPROM(); err != nil {
@@ -144,7 +154,7 @@ func (d *Driver) Prepare(ctx context.Context, usb *usr.USB, progress usr.Progres
 
 	d.channels = d.supportedChannels()
 
-	progress(1, fmt.Sprintf("RT%04X rev 0x%04X, %s, %dT%dR, %s",
+	d.progress(1, fmt.Sprintf("RT%04X rev 0x%04X, %s, %dT%dR, %s",
 		d.macVer, d.macRev, rfName(d.rfRev), d.ntxchains, d.nrxchains, d.mac))
 
 	return nil
@@ -173,7 +183,7 @@ func (d *Driver) supportedChannels() []int {
 }
 
 // Open loads the firmware, runs the init path and starts the RX reader.
-func (d *Driver) Open(ctx context.Context) error {
+func (d *Driver) Open(ctx context.Context) (err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
@@ -181,6 +191,13 @@ func (d *Driver) Open(ctx context.Context) error {
 		return errors.New("run: already open")
 	}
 
+	if d.monitorMAC != 0 {
+		defer func() {
+			if err != nil {
+				err = errors.Join(err, d.stopMonitor5370())
+			}
+		}()
+	}
 	// Quiesce the MAC before touching firmware: the boot ROM (or a kernel
 	// driver that ran before us) may have left DMA running.
 	d.progress(0.1, "resetting MAC")
@@ -233,6 +250,26 @@ func (d *Driver) Frames() <-chan usr.Frame { return d.frames }
 func (d *Driver) SetChannel(channel int, scan bool) error {
 	d.txMu.Lock()
 	defer d.txMu.Unlock()
+	if d.monitorMAC != 0 {
+		if !d.open.Load() || d.closed.Load() {
+			return errors.New("run: receiver is closed")
+		}
+		if channel < 1 || channel > 14 {
+			return fmt.Errorf("rt5370: unsupported channel %d", channel)
+		}
+		d.channel.Store(0)
+		if err := d.write(RT2860_MAC_SYS_CTRL, 0); err != nil {
+			return err
+		}
+		if err := d.tune5370(channel); err != nil {
+			return err
+		}
+		if err := d.write(RT2860_MAC_SYS_CTRL, RT2860_MAC_RX_EN); err != nil {
+			d.channel.Store(0)
+			return err
+		}
+		return nil
+	}
 	return d.setChannel(channel)
 }
 
@@ -253,12 +290,20 @@ func (d *Driver) Close() error {
 	if d.done != nil {
 		<-d.done
 	}
+	if d.monitorMAC != 0 && d.open.Load() {
+		d.txMu.Lock()
+		defer d.txMu.Unlock()
+		return d.stopMonitor5370()
+	}
 
 	return nil
 }
 
 // TXCount accumulates the clear-on-read success field of TX_STA_CNT1.
 func (d *Driver) TXCount() (uint64, error) {
+	if d.monitorMAC != 0 {
+		return 0, errors.ErrUnsupported
+	}
 	d.txMu.Lock()
 	defer d.txMu.Unlock()
 	val, err := d.read(RT2860_TX_STA_CNT1)
