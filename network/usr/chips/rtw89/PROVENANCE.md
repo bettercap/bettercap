@@ -6,6 +6,8 @@ The unmodified format-4 WLAN/baseband firmware is from [linux-firmware](https://
 
 The firmware parser selects a WLAN image by silicon cut, walks the separately aligned baseband and PHY elements, and validates all section and signature-pool boundaries before constructing USB records. The tests compare the complete WLAN and baseband packet streams to the reference. [Linux rtw89 firmware loader](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/realtek/rtw89/fw.c)
 
+The USB power sequence, eFuse read controller, DMA queue quotas and processor boot logic use the [Realtek rtw89 sources at f2ce66e](https://github.com/morrownr/rtw89/tree/f2ce66eda6277e5505d5914a8a08454440518702) under their BSD-3-Clause option. See [LICENSE.rtw89](LICENSE.rtw89) for the notice. The USB reader recovers endpoint order from the active configuration descriptor. The ROM gets the WLAN image first for factory configuration access. The second power cycle loads WLAN and baseband. The boot probe checks the signing selector before submitting firmware and reports ROM checksum, signature and cut errors.
+
 Regenerate the constants with:
 
 ```sh

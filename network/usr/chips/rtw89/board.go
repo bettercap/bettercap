@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/bettercap/bettercap/v2/network/usr"
-	"github.com/google/gousb"
 )
 
 func Matches8922AU(vid, pid uint16) bool { return slices.Contains(wlanIDs[:], [2]uint16{vid, pid}) }
@@ -131,26 +130,4 @@ func Inspect(ctx context.Context, u *usr.USB) (Board, error) {
 		return Board{}, r.err
 	}
 	return b, nil
-}
-
-func endpoints(u *usr.USB) (in, out []int, err error) {
-	if u == nil || u.Intf == nil {
-		return nil, nil, errors.New("RTL8922AU needs a claimed WLAN interface")
-	}
-	for addr, ep := range u.Intf.Setting.Endpoints {
-		if ep.TransferType != gousb.TransferTypeBulk {
-			continue
-		}
-		if addr&0x80 != 0 {
-			in = append(in, int(addr&15))
-		} else {
-			out = append(out, int(addr))
-		}
-	}
-	slices.Sort(in)
-	slices.Sort(out)
-	if len(in) == 0 || len(out) < 3 {
-		return nil, nil, fmt.Errorf("RTL8922AU WLAN interface has %d bulk IN and %d bulk OUT endpoints", len(in), len(out))
-	}
-	return
 }

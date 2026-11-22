@@ -15,14 +15,15 @@ import (
 )
 
 type options8922AU struct {
-	list    bool
-	address *string
+	list, boot bool
+	address    *string
 }
 
 func add8922AUFlags(fs *flag.FlagSet) *options8922AU {
 	o := new(options8922AU)
 	fs.BoolVar(&o.list, "list-rtl8922au", false, "list attached RTL8922AU WLAN USB addresses")
 	fs.Func("inspect-rtl8922au", "read silicon and firmware details at decimal BUS:ADDRESS (add -timeout to sample a running monitor)", func(s string) error { o.address = &s; return nil })
+	fs.Func("boot-rtl8922au", "boot WLAN and baseband at decimal BUS:ADDRESS, read factory settings and power down", func(s string) error { o.address = &s; o.boot = true; return nil })
 	return o
 }
 
@@ -37,7 +38,7 @@ func (o *options8922AU) run(fs *flag.FlagSet, duration time.Duration) (bool, err
 		}
 	})
 	flags := 1
-	if sample && o.address != nil && duration > 0 {
+	if sample && o.address != nil && !o.boot && duration > 0 {
 		flags++
 	}
 	if fs.NFlag() != flags || fs.NArg() != 0 {
@@ -49,6 +50,14 @@ func (o *options8922AU) run(fs *flag.FlagSet, duration time.Duration) (bool, err
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 	return true, withAdapterClass(*o.address, "RTL8922AU", gousb.ClassVendorSpec, rtw89.Matches8922AU, func(u *usr.USB) error {
+		if o.boot {
+			f, err := rtw89.Boot(ctx, u)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("USB %s  WLAN and baseband booted  factory MAC %s  RFE %d  crystal cap %#02x  WLAN powered down\n", *o.address, f.Address, f.RFE, f.CrystalCap)
+			return nil
+		}
 		b, err := rtw89.Inspect(ctx, u)
 		if err != nil {
 			return err
