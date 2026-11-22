@@ -86,22 +86,26 @@ func Sample8822BU(ctx context.Context, u *usr.USB, onFrame func(usr.Frame)) erro
 // Sample8821CU reads a monitor previously configured on the WLAN interface.
 // Board wiring and the live AGC latch select the appropriate CCK gain table.
 func Sample8821CU(ctx context.Context, u *usr.USB, b Board8821CU, onFrame func(usr.Frame)) error {
-	if u == nil || u.Intf == nil || u.Intf.Setting.Class != gousb.ClassVendorSpec {
-		return errors.New("RTL8821CU requires its WLAN interface")
-	}
 	return sampleMonitor(ctx, u, 9, b.frontEnd().btg, onFrame)
+}
+
+// Sample8822CU samples the current channel of an already running monitor.
+func Sample8822CU(ctx context.Context, u *usr.USB, onFrame func(usr.Frame)) error {
+	return sampleMonitor(ctx, u, 0x13, false, onFrame)
 }
 
 func sampleMonitor(ctx context.Context, u *usr.USB, chip byte, btg bool, onFrame func(usr.Frame)) error {
 	if u == nil || u.ControlIn == nil || u.ControlOut == nil || u.In == nil || u.Intf == nil || onFrame == nil {
 		return errors.New("rtw88 monitor requires a claimed WLAN interface and a frame consumer")
 	}
+	if (chip == 9 || chip == 0x13) && u.Intf.Setting.Class != gousb.ClassVendorSpec {
+		return errors.New("rtw88 requires its vendor-class WLAN interface")
+	}
 	r := registers{ctx: ctx, usb: u}
 	id := r.read(reg_sys_cfg2, 1)
 	ready := r.read(reg_mcufw_ctrl, 2)
 	control := r.read(reg_cr, 2)
 	rcr := r.read(reg_rcr, 4)
-	rf := r.read(0x2800+0x18*4, 4)
 	if r.err != nil {
 		return r.err
 	}
@@ -109,19 +113,25 @@ func sampleMonitor(ctx context.Context, u *usr.USB, chip byte, btg bool, onFrame
 		return errors.New("rtw88 requires running firmware with monitor reception enabled")
 	}
 	signal := signal8822B
-	if chip == 9 {
+	rfWindow := uint16(0x2800)
+	switch chip {
+	case 9:
 		newAGC := r.read(0xa9c, 4)&(1<<17) != 0
-		if r.err != nil {
-			return r.err
-		}
 		signal = cck8821C{newAGC: newAGC, btg: btg}.signal
+	case 0x13:
+		rfWindow = 0x3c00
+		signal = r.cckBounds8822C().signal
+	}
+	rf := r.read(rfWindow+0x18*4, 4)
+	if r.err != nil {
+		return r.err
 	}
 	channel := int(rf & 0xff)
 	if channel == 0 || channel > 177 || (channel > 14 && channel < 36) {
 		return fmt.Errorf("unexpected rtw88 RF channel %d", channel)
 	}
-	if chip == 9 && (rf&(1<<16) != 0) != (channel > 14) {
-		return fmt.Errorf("RTL8821CU synthesizer band disagrees with channel %d", channel)
+	if (chip == 9 || chip == 0x13) && (rf&(1<<16) != 0) != (channel > 14) {
+		return fmt.Errorf("rtw88 synthesizer band disagrees with channel %d", channel)
 	}
 	ep, ok := u.Intf.Setting.Endpoints[0x84]
 	if !ok || ep.TransferType != gousb.TransferTypeBulk {

@@ -60,3 +60,5 @@ The firmware probe transfers the three memory segments of Realtek NIC firmware 9
 ```sh
 python3 tools/regtable/gen_rtl8822cu.py /path/to/wifit3/src/wifit3/chips/rtl8822cu network/usr/chips/rtw88/regs_8822c_gen.go
 ```
+
+On an active RTL8822CU monitor the sampler reads RF18 through path A at 0x3c60. The Jaguar3 decoder reads both paths for OFDM status types 1 through 5 and applies the live CCK gain limits to each reported CCK path. Tests compare the result with wifit3 on 71,680 combinations of report length, type, gain limits and signal bytes. [Receive status](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8822cu/rx.py)
