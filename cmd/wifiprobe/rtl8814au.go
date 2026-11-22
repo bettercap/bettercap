@@ -14,8 +14,8 @@ import (
 )
 
 type options8814AU struct {
-	list    bool
-	address *string
+	list, boot bool
+	address    *string
 }
 
 func add8814AUFlags(fs *flag.FlagSet) *options8814AU {
@@ -23,6 +23,10 @@ func add8814AUFlags(fs *flag.FlagSet) *options8814AU {
 	fs.BoolVar(&o.list, "list-rtl8814au", false, "list attached RTL8814AU USB addresses")
 	fs.Func("inspect-rtl8814au", "read RTL8814AU factory settings at decimal BUS:ADDRESS (add -timeout to sample a configured monitor)", func(addr string) error {
 		o.address = &addr
+		return nil
+	})
+	fs.Func("boot-rtl8814au", "verify cold RTL8814AU firmware startup at decimal BUS:ADDRESS and power down", func(addr string) error {
+		o.address, o.boot = &addr, true
 		return nil
 	})
 	return o
@@ -39,7 +43,7 @@ func (o *options8814AU) run(fs *flag.FlagSet, duration time.Duration) (bool, err
 		}
 	})
 	n := 1
-	if o.address != nil && sample {
+	if o.address != nil && !o.boot && sample {
 		n++
 	}
 	if fs.NFlag() != n || fs.NArg() != 0 {
@@ -54,7 +58,17 @@ func (o *options8814AU) run(fs *flag.FlagSet, duration time.Duration) (bool, err
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	return true, withAdapter(*o.address, "RTL8814AU", rtl8812au.Matches8814AU, func(u *usr.USB) error {
-		b, err := rtl8812au.Inspect8814AU(ctx, u)
+		var b rtl8812au.Board8814AU
+		var err error
+		if o.boot {
+			var major, minor uint16
+			b, major, minor, err = rtl8812au.CheckFirmware8814AU(ctx, u)
+			if err == nil {
+				fmt.Printf("Firmware %d.%d reached MCU ready, card powered down\n", major, minor)
+			}
+		} else {
+			b, err = rtl8812au.Inspect8814AU(ctx, u)
+		}
 		if err != nil {
 			return err
 		}

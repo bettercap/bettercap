@@ -118,6 +118,12 @@ The USB ID list, physical eFuse protocol, 512-byte logical map, antenna-option d
 python3 tools/regtable/gen_rtl8814au.py /path/to/wifit3/src/wifit3/chips/rtl8814au_dkms network/usr/chips/rtl8812au/regs_8814_gen.go
 ```
 
+The RTL8814AU firmware is the unmodified 68,320-byte Realtek NIC image version 33.6, SHA-256 `aa6bf9d62b2d2d8a37254fd6d917ba2839888cdedc21850d4481874cb1d3d7cb`. Its redistribution notice is in `firmware/LICENSE`. Endpoint 2 carries 46 reserved pages to internal memory. Tests compare all 46 page envelopes, payloads and destination addresses with the Python reference, exercise both firmware checksums, and verify power-down on failed transfer, timeout or cancellation. USB power transitions are generated from Linux v6.18 under the BSD-3-Clause option in `tables.LICENSE`. [Firmware and notice](https://github.com/derv82/wifit3/tree/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8814au_dkms/assets) · [Firmware protocol](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8814au_dkms/firmware.py) · [Realtek power tables](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/realtek/rtw88/rtw8814a_table.c)
+
+```sh
+python3 tools/regtable/gen_rtl8814au_power.py /path/to/linux/drivers/net/wireless/realtek/rtw88/rtw8814a_table.c network/usr/chips/rtl8812au/power_8814_gen.go
+```
+
 ## BSD notices
 
 The shared register and firmware definitions and the eFuse and firmware protocols appear in `rtl8192c/r92c_reg.h`, `if_rtwn_fw.h`, `if_rtwn_fw.c` and `if_rtwn_efuse.c`. The common RX fields appear in `rtl8192c/r92c_rx_desc.h`.
