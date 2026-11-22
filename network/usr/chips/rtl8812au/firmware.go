@@ -69,6 +69,8 @@ func (r *registerIO) powerOn8812() {
 
 func (r *registerIO) powerOn() {
 	switch r.chip {
+	case rtl8192eu:
+		r.powerOn92E()
 	case rtl8188ftv:
 		r.powerOn88F()
 	case rtl8192cu:
@@ -120,6 +122,15 @@ func (r *registerIO) writeFirmwarePages(body []byte, blockSize int) {
 		page := body[base:min(base+R92C_FW_PAGE_SIZE, len(body))]
 		r.update8(R92C_MCUFWDL+2, 7, byte(base/R92C_FW_PAGE_SIZE))
 		addr := uint16(R92C_FW_START_ADDR)
+		if r.chip == rtl8192eu {
+			for len(page) > 0 && r.err == nil {
+				n := min(blockSize, len(page))
+				r.transfer(true, addr, page[:n])
+				addr += uint16(n)
+				page = page[n:]
+			}
+			continue
+		}
 		for _, width := range []int{blockSize, 8, 1} {
 			for len(page) >= width && r.err == nil {
 				r.transfer(true, addr, page[:width])
@@ -219,6 +230,11 @@ func (b Board) loadFirmware() (microcode, error) {
 
 func (r *registerIO) start(fw microcode) {
 	r.powerOn()
+	if r.chip == rtl8192eu {
+		r.setupQueues92E()
+		r.download92E(fw)
+		return
+	}
 	if r.chip == rtl8188ftv {
 		r.update32(0x224, 1<<16, 1<<16) // hardware initializes its own linked-list table
 		r.poll(0x224, 4, 1<<16, 0, time.Second)

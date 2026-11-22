@@ -11,6 +11,7 @@ const (
 	rtl8188
 	rtl8192cu
 	rtl8188ftv
+	rtl8192eu
 )
 
 type chipConfig struct {
@@ -50,6 +51,10 @@ var chips = [...]chipConfig{
 	rtl8188ftv: {
 		bands: []int{2}, name: "RTL8188FTV", firmwareName: "rtl8188fufw.bin", image: nicImage88F, signature: 0x88f,
 		pageBoundary: 0xf8, mcuReset: 1, ids: usbIDs88F[:], modules: []string{"rtl8xxxu", "rtl8188fu"},
+	},
+	rtl8192eu: {
+		bands: []int{2}, name: "RTL8192EU/RTL8191EU", firmwareName: "rtl8192eu_nic.bin", image: nicImage92E, signature: 0x92e,
+		pageBoundary: 0xf4, mcuReset: 1, ids: usbIDs92E[:], modules: []string{"rtl8xxxu", "8192eu"},
 	},
 	rtl8192cu: {
 		bands: []int{2}, name: "RTL8192CU/RTL8188CU", firmwareName: "rtl8192cufw_TMSC.bin, rtl8192cufw_A.bin or rtl8192cufw_B.bin", signature: 0x88c,

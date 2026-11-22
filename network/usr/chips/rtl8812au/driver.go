@@ -94,6 +94,9 @@ func (d *driver) Prepare(ctx context.Context, u *usr.USB, progress usr.ProgressF
 	d.board, d.usb = b, u
 	if progress != nil {
 		details := fmt.Sprintf("%s cut %d, factory MAC %s", d.chip, b.Cut, b.MAC)
+		if d.chip == rtl8192eu && b.eu.bonded1T {
+			details += ", RTL8191EU 1T2R"
+		}
 		if d.chip == rtl8192cu {
 			image, _ := b.firmware92C()
 			details += fmt.Sprintf(", %d RX chain(s), %s", b.chains92C(), image)
@@ -181,6 +184,10 @@ func (d *driver) SetChannel(ch int, _ bool) error {
 func (d *driver) stop() error {
 	d.tuned.Store(nil)
 	r := registerIO{ctx: context.Background(), usb: d.usb, chip: d.chip}
+	if d.chip == rtl8192eu {
+		r.powerOff92E()
+		return r.err
+	}
 	if d.chip == rtl8188ftv {
 		r.powerOff88F()
 		return r.err

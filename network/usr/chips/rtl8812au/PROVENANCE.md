@@ -80,6 +80,21 @@ python3 tools/regtable/gen_rtl8188eu.py --model 8188FTV \
     network/usr/chips/rtl8812au/tables_88f_gen.go
 ```
 
+## RTL8192EU and RTL8191EU
+
+The seven USB profiles follow wifit3's RTL8192EU package at `2a2d91e`. Both silicon variants have two receive chains. The Go receiver reads the factory MAC and crystal trim from eFuse, starts the NIC firmware, programs both RF paths, calibrates the oscillator and receive I/Q balance, and tunes 20 MHz channels 1–14. USB tests cover both bonding configurations. Over-the-air reception and sensitivity still need a physical adapter. [Upstream profile](https://github.com/derv82/wifit3/tree/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8192eu)
+
+The MAC, baseband, AGC and two radio programs come from FreeBSD's `r92e_priv.h` under Kevin Lo's BSD-2-Clause notice below. The generator checks each RF register and value against the upstream standard-board program before inserting the oscillator delays. Tests compare all five generated programs with independent upstream digests. [FreeBSD register tables](https://github.com/freebsd/freebsd-src/blob/9dbdb1fb4f5a5f83e2163327280c0a6b76cb01fd/sys/dev/rtwn/rtl8192e/r92e_priv.h)
+
+The embedded `rtl8192eu_nic.bin` is Realtek NIC firmware 35.7, 32,286 bytes, SHA-256 `b15bc955fba2fc3abc093affe62c9f7284a0b84d4f13f8ce55366488dc9aad8b`. The unmodified wifit3 and linux-firmware copies are byte-identical. [linux-firmware image](https://kernel.googlesource.com/pub/scm/linux/kernel/git/firmware/linux-firmware/+/refs/heads/main/rtlwifi/rtl8192eu_nic.bin) · [Realtek redistribution notice](firmware/LICENSE)
+
+```sh
+python3 tools/regtable/gen_rtl8188eu.py --model 8192EU \
+    /path/to/freebsd/sys/dev/rtwn/rtl8192e/r92e_priv.h \
+    /path/to/wifit3/src/wifit3/chips/rtl8192eu/__init__.py \
+    network/usr/chips/rtl8812au/tables_92e_gen.go
+```
+
 ## BSD notices
 
 The shared register and firmware definitions and the eFuse and firmware protocols appear in `rtl8192c/r92c_reg.h`, `if_rtwn_fw.h`, `if_rtwn_fw.c` and `if_rtwn_efuse.c`. The common RX fields appear in `rtl8192c/r92c_rx_desc.h`.
@@ -105,9 +120,10 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-The RTL8812A register definitions, ROM layout, power and MCU setup appear in `rtl8812a/r12a.h`, `r12a_reg.h`, `r12a_rom_defs.h`, `r12a_rom_image.h`, `r12a_init.c` and `r12a_fw.c`. RF access, tuning, USB receive setup and descriptor fields also use `r12a_rf.c`, `r12a_chan.c`, `usb/r12au_init.c` and `r12a_rx_desc.h`. RTL8821A uses `rtl8821a/r21a_reg.h`, `r21a_init.c`, `r21a_rom.c`, `r21a_fw.c` and `r21a_chan.c` under the same notice.
+The RTL8812A register definitions, ROM layout, power and MCU setup appear in `rtl8812a/r12a.h`, `r12a_reg.h`, `r12a_rom_defs.h`, `r12a_rom_image.h`, `r12a_init.c` and `r12a_fw.c`. RF access, tuning, USB receive setup and descriptor fields also use `r12a_rf.c`, `r12a_chan.c`, `usb/r12au_init.c` and `r12a_rx_desc.h`. RTL8821A uses `rtl8821a/r21a_reg.h`, `r21a_init.c`, `r21a_rom.c`, `r21a_fw.c` and `r21a_chan.c` under the same notice. The RTL8192EU register programs in `rtl8192e/r92e_priv.h` carry Kevin Lo's copyright under these terms.
 
 ```text
+Copyright (c) 2017 Kevin Lo <kevlo@FreeBSD.org>
 Copyright (c) 2016 Andriy Voskoboinyk <avos@FreeBSD.org>
 All rights reserved.
 

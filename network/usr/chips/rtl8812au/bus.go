@@ -1,4 +1,4 @@
-// Package rtl8812au drives Realtek RTL8812AU, RTL8821AU, RTL8188EUS, RTL8188FTV and RTL8192CU USB monitor receivers.
+// Package rtl8812au drives Realtek RTL8812AU, RTL8821AU, RTL8188EUS, RTL8188FTV, RTL8192CU and RTL8192EU USB monitor receivers.
 package rtl8812au
 
 import (

@@ -119,7 +119,19 @@ func (r *registerIO) measureIQ92C(chains int) (samples [2]iq92C) {
 
 func stableIQ92C(a, b iq92C) bool {
 	const tolerance = 5
-	return a.valid && b.valid && a.x-b.x >= -tolerance && a.x-b.x <= tolerance && a.y-b.y >= -tolerance && a.y-b.y <= tolerance
+	// Y is a signed ten-bit correction; 0x3ff and zero are adjacent.
+	signed := func(y int) int { return (y ^ 0x200) - 0x200 }
+	dx, dy := a.x-b.x, signed(a.y)-signed(b.y)
+	return a.valid && b.valid && dx >= -tolerance && dx <= tolerance && dy >= -tolerance && dy <= tolerance
+}
+
+func (r *registerIO) applyRXIQ(path int, q iq92C) {
+	r.update32(uint16(0xc14+8*path), 0xffff, uint32(q.x|(q.y&63)<<10))
+	if path == 0 {
+		r.update32(0xca0, 0xf0000000, uint32(q.y>>6)<<28)
+	} else {
+		r.update32(0xc78, 0xf000, uint32(q.y>>6)<<12)
+	}
 }
 
 func (b Board) calibrate92C(r *registerIO) {
@@ -145,12 +157,7 @@ func (b Board) calibrate92C(r *registerIO) {
 			if applied[path] || !stableIQ92C(previous[path], q) {
 				continue
 			}
-			r.update32(uint16(0xc14+8*path), 0xffff, uint32(q.x|(q.y&63)<<10))
-			if path == 0 {
-				r.update32(0xca0, 0xf0000000, uint32(q.y>>6)<<28)
-			} else {
-				r.update32(0xc78, 0xf000, uint32(q.y>>6)<<12)
-			}
+			r.applyRXIQ(path, q)
 			applied[path] = true
 		}
 		if applied[0] && (chains == 1 || applied[1]) {

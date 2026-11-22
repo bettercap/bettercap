@@ -93,6 +93,10 @@ func (b Board) fixSpur(r *registerIO, ch int) {
 }
 
 func (b Board) tune(r *registerIO, ch int, changeBand bool) {
+	if b.chip == rtl8192eu {
+		b.tune92E(r, ch)
+		return
+	}
 	if b.chip == rtl8188ftv {
 		b.tune88F(r, ch)
 		return

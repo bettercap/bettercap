@@ -35,6 +35,9 @@ func (b Board) decode(buf []byte, ch int) iter.Seq[usr.Frame] {
 			}
 			phyOffset := descriptor
 			errorMask := uint32(0xc000)
+			if b.chip == rtl8192eu {
+				errorMask = 1 << 14 // ICV errors belong to the encrypted payload
+			}
 			if b.chip == rtl8192cu {
 				report = false
 				rate, short = buf[12]&0x3f, buf[13]&1 != 0
@@ -80,7 +83,12 @@ func (b Board) cckRSSI(agc byte) int8 {
 	}
 	lna, vga := agc>>5, agc&31
 	base := [...]int{20, 14, 10, -4, -16, -22, -38, -40}
-	if b.chip == rtl8188ftv {
+	if b.chip == rtl8192eu {
+		base = [...]int{15, 9, -10, -21, -23, -27, -43, -44}
+		if b.eu.cckHigh {
+			base = [...]int{24, 18, 13, -4, -11, -18, -31, -36}
+		}
+	} else if b.chip == rtl8188ftv {
 		if lna&1 == 0 {
 			return 0
 		}

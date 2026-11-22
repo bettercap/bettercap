@@ -120,17 +120,22 @@ func (r *registerIO) powerOff92C() {
 	r.cleanup(func(c *registerIO) { c.write8(R92C_RSV_CTRL, 0x0e) })
 }
 
-func (r *registerIO) setupQueues92C() {
-	// USB SIE encodes the endpoints serving the high, normal and low queues.
+// The USB serial interface engine reports one endpoint nibble per DMA queue.
+func (r *registerIO) dmaQueues() []uint16 {
 	sie := r.read16(0xfe66)
-	if r.err != nil {
-		return
-	}
 	var queues []uint16
 	for i := range 3 {
 		if (sie>>(4*i))&15 != 0 {
 			queues = append(queues, uint16(3-i))
 		}
+	}
+	return queues
+}
+
+func (r *registerIO) setupQueues92C() {
+	queues := r.dmaQueues()
+	if r.err != nil {
+		return
 	}
 	if len(queues) == 0 {
 		r.err = errors.New("RTL8192CU: USB SIE has no configured DMA queues")
@@ -145,12 +150,7 @@ func (r *registerIO) setupQueues92C() {
 	pages[queues[0]] += byte(reserved % len(queues))
 	r.write8(R92C_RQPN_NPQ, pages[2])
 	r.write32(R92C_RQPN, 1<<31|public<<16|uint32(pages[1])<<8|uint32(pages[3]))
-	high, low := queues[0], queues[len(queues)-1]
-	video := high
-	if len(queues) == 3 {
-		video = queues[1]
-	}
-	r.write16(R92C_TRXDMA_CTRL, r.read16(R92C_TRXDMA_CTRL)&3|high<<14|high<<12|low<<10|low<<8|video<<6|high<<4)
+	r.write16(R92C_TRXDMA_CTRL, r.read16(R92C_TRXDMA_CTRL)&3|queuePriority(queues))
 	for _, reg := range []uint16{R92C_TXPKTBUF_BCNQ_BDNY, R92C_TXPKTBUF_MGQ_BDNY, R92C_TXPKTBUF_WMAC_LBK_BF_HD, R92C_TRXFF_BNDY, R92C_TDECTRL + 1} {
 		r.write8(reg, chips[rtl8192cu].pageBoundary)
 	}
@@ -162,11 +162,24 @@ func (r *registerIO) setupQueues92C() {
 	r.write32(0x120, 0xffffffff)
 }
 
+func queuePriority(queues []uint16) uint16 {
+	high, low := queues[0], queues[len(queues)-1]
+	video := high
+	if len(queues) == 3 {
+		video = queues[1]
+	}
+	return high<<14 | high<<12 | low<<10 | low<<8 | video<<6 | high<<4
+}
+
 func (r *registerIO) rf92C(path int, addr byte, v uint32) {
 	r.write32(0x840+uint16(4*path), uint32(addr&63)<<20|v&0xfffff)
 }
 
 func (r *registerIO) readRF92C(path int, addr byte) uint32 {
+	return r.readRFSerial(path, addr&63)
+}
+
+func (r *registerIO) readRFSerial(path int, addr byte) uint32 {
 	a := r.read32(0x824)
 	reg := uint16(0x824 + 8*path)
 	latch := a
@@ -175,7 +188,7 @@ func (r *registerIO) readRF92C(path int, addr byte) uint32 {
 	}
 	r.write32(0x824, a&^uint32(1<<31))
 	time.Sleep(10 * time.Microsecond)
-	r.write32(reg, latch&^(0xff<<23)|uint32(addr&63)<<23|1<<31)
+	r.write32(reg, latch&^(0xff<<23)|uint32(addr)<<23|1<<31)
 	time.Sleep(100 * time.Microsecond)
 	r.write32(0x824, a|1<<31)
 	time.Sleep(10 * time.Microsecond)
