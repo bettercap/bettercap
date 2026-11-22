@@ -40,6 +40,7 @@ func run() error {
 	rtl8822buOptions := add8822BUFlags(flag.CommandLine)
 	rtl8814auOptions := add8814AUFlags(flag.CommandLine)
 	rtl8821cuOptions := add8821CUFlags(flag.CommandLine)
+	rtl8922auOptions := add8922AUFlags(flag.CommandLine)
 	rtl8822cuOptions := add8822CUFlags(flag.CommandLine)
 	list8812 := flag.Bool("list-rtl8812", false, "list connected RTL8812AU USB addresses for firmware bring-up")
 	var boot8812 *string
@@ -62,6 +63,9 @@ func run() error {
 		return err
 	}
 	if handled, err := ar9271Options.run(flag.CommandLine, *timeout, *channel); handled {
+		return err
+	}
+	if handled, err := rtl8922auOptions.run(flag.CommandLine, *timeout); handled {
 		return err
 	}
 	if handled, err := rtl8822cuOptions.run(flag.CommandLine, *timeout); handled {

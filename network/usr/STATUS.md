@@ -82,7 +82,7 @@ adding a chip does not touch discovery, handshakes, state, events or REST.
 | Realtek RTL8814AU | `chips/rtl8812au` | 14 USB IDs, cold firmware boot, four-path RF calibration and 20 MHz monitor capture on 39 channels | emulated eFuse, USB 2 and SuperSpeed antenna configurations, firmware DMA, PHY program selection, dual-band capture, hopping, disconnect and warm reopen. Physical verification pending |
 | Realtek RTL8821CU | `chips/rtw88` | 14 USB IDs, vendor-class WLAN selection, firmware 24.8 and single-chain 20 MHz monitor capture on 39 channels | emulated cold boot, antenna switching, hopping, capture, unplug and reopen. PHY programs match 4,096 cut and factory RFE combinations. Physical capture pending |
 | Realtek RTL8822CU | `chips/rtw88` | 7 USB IDs, firmware 9.17, dual-chain 20 MHz monitor capture on 39 channels, board-selected antennas and adaptive gain | emulated cold capture, failed startup and retune, unplug and reopen. All five program tables match the reference. Physical verification pending |
-| Realtek RTL8922AU | — | pending | — |
+| Realtek RTL8922AU | `chips/rtw89` | 19 USB IDs, silicon identification, BE aggregate reception, WLAN/baseband image selection and download framing. Monitor startup pending | emulated identification, 512 descriptor layouts and both complete reference firmware packet streams. Physical verification pending |
 
 The parity baseline is the 25 chip packages with a `driver.py` in
 [wifit3 at 2a2d91e](https://github.com/derv82/wifit3/tree/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips).
@@ -185,6 +185,8 @@ Cross-cutting work after the cards exist:
   5 GHz; the module-side channel list comes from the RF table).
 - **Windows/macOS CI matrix** for the driver packages once a second platform is
   exercised on hardware.
+
+For RTL8922AU, `wifiprobe -list-rtl8922au` lists attached WLAN adapters. `-inspect-rtl8922au BUS:ADDRESS` reads the chip identity and reports the matching WLAN/baseband image. Add `-timeout 5s` to sample a monitor configured by another session.
 
 For MT7921AU and MT7925AU, select the adapter listed by `wifi.radio.show` to start `wifi.recon`. For standalone tests, `wifiprobe -list-mt792x` lists connected candidate USB addresses. Use `-inspect-mt792x BUS:ADDRESS` to read the silicon revision and power state. Running firmware also reports its factory MAC, receive antennas and bands. Add `-timeout 5s` to sample an already configured monitor. `-boot-mt792x BUS:ADDRESS` checks a cold firmware download, queries the factory capabilities and resets WLAN. On a warm card it queries the resident firmware. The external firmware files are listed in [the MT792x driver notes](chips/mt792x/PROVENANCE.md).
 

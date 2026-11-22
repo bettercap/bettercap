@@ -103,7 +103,11 @@ func sampleRTWMonitor(ctx context.Context, duration time.Duration, sample func(c
 	count := 0
 	err := sample(window, func(f usr.Frame) {
 		if count == 0 {
-			fmt.Printf("First monitor frame  %d MHz  %d dBm  %d bytes\n", f.Freq, f.RSSI, len(f.MPDU))
+			freq := ""
+			if f.Freq > 0 {
+				freq = fmt.Sprintf("  %d MHz", f.Freq)
+			}
+			fmt.Printf("First monitor frame%s  %d dBm  %d bytes\n", freq, f.RSSI, len(f.MPDU))
 		}
 		count++
 	})
