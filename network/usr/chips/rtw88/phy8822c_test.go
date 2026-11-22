@@ -38,6 +38,17 @@ func TestOperationalPHY8822CU(t *testing.T) {
 				t.Fatal(err)
 			}
 			u := d.bus()
+			emulateConverters8822C(d, u)
+			out := u.ControlOut
+			u.ControlOut = func(req byte, addr, idx uint16, p []byte) error {
+				if addr == 0x1d4 || addr == 0x1d8 {
+					if p[0] != 0x6d {
+						t.Fatal("unexpected calibration command")
+					}
+					d.regs[0x49c] = p[1] & 1
+				}
+				return out(req, addr, idx, p)
+			}
 			b := Board8822CU{Board: Board{Cut: 3, RFE: 6, CrystalCap: 53}, TwoChains: true, PathBitmap: 0x33, AntennaCount: 2, PackageType: 7}
 			firmwareHash, phyHash := sha256.New(), sha256.New()
 			ctx, cancel := context.WithCancel(context.Background())

@@ -73,3 +73,5 @@ python3 tools/regtable/gen_rtl8822cu_tables.py /path/to/linux/drivers/net/wirele
 ```
 
 The 20 MHz tuner reads the live path A synthesizer before selecting the band, clock-offset correction, CCK filter and gain banks. It programs both paths and checks each RF18 readback. The PHY probe checks a 5 GHz to 2.4 GHz transition. Tests compare the full emulated register file to wifit3 after 156 retunes on all 39 channels. [Runtime tuning](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8822cu/phy.py)
+
+The diagnostic selects the CCK and OFDM receive paths from the firmware report and factory wiring. It keeps path A clocked when the only connected antenna is on B. It calibrates ADC and DAC offsets from trimmed means of 100 live I/Q samples, verifies the programmed DAC trim on each path and restores the baseband routing, including on a failed calibration. It releases the firmware's Bluetooth calibration grant after cancellation. [Converter calibration and grant handshake](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8822cu/cal.py)

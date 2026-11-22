@@ -150,9 +150,14 @@ func checkReceiver8822C(ctx context.Context, u *usr.USB, b Board8822CU, fw micro
 	r.cycle8822C(b.Board, fw, send, fifo8822C.boundary(), b.radioInfo())
 	r.initPHY8822C(b, programs, send, read)
 	if r.err == nil {
+		r.paths8822C(b)
+		r.calibrateConverters8822C()
+		r.receiverCalibration8822C()
 		floors := agcBoundsFor8822C(programs[1])
+		r.frontEnd8822C(b, 36)
 		r.tune8822C(floors, 36)
 		if r.err == nil {
+			r.frontEnd8822C(b, 1)
 			r.tune8822C(floors, 1)
 		}
 	}
