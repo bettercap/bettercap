@@ -53,5 +53,11 @@ func download(ctx context.Context, u *usr.USB, data []byte) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return u.ControlOut(firmware_download_comp, ar9271_firmware_text>>8, 0, nil)
+	err := u.ControlOut(firmware_download_comp, ar9271_firmware_text>>8, 0, nil)
+	// Some hosts lose the ROM handle during the jump. The caller must reacquire
+	// the exact adapter and complete HTC READY before it can report a successful boot.
+	if disconnectedUSB(err) {
+		return nil
+	}
+	return err
 }

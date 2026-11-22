@@ -28,8 +28,8 @@ func addAR9271Flags(fs *flag.FlagSet) *ar9271Options {
 	return &opt
 }
 
-func (opt *ar9271Options) run(fs *flag.FlagSet, timeout time.Duration) (bool, error) {
-	var boot, inspect, sample bool
+func (opt *ar9271Options) run(fs *flag.FlagSet, timeout time.Duration, channel int) (bool, error) {
+	var boot, inspect, sample, tune bool
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "boot-ar9271":
@@ -38,55 +38,66 @@ func (opt *ar9271Options) run(fs *flag.FlagSet, timeout time.Duration) (bool, er
 			inspect = true
 		case "timeout":
 			sample = true
+		case "channel":
+			tune = true
 		}
 	})
 	if !opt.list && !boot && !inspect {
 		return false, nil
 	}
 	n := 1
-	if sample && inspect {
+	if sample && (inspect || boot) {
+		n++
+	}
+	if tune && boot {
 		n++
 	}
 	if fs.NArg() != 0 || fs.NFlag() != n {
-		return true, errors.New("select one AR9271 diagnostic; only -inspect-ar9271 accepts -timeout")
+		return true, errors.New("use one AR9271 diagnostic; -channel requires -boot-ar9271")
 	}
 	if opt.list {
 		return true, listAdapters("AR9271", ar9271.Matches)
 	}
-	if sample && timeout <= 0 {
+	if tune && (channel < 1 || channel > 14) {
+		return true, errors.New("AR9271 requires channel 1 through 14")
+	}
+	if !tune {
+		channel = 1
+	}
+	if (sample || tune) && timeout <= 0 {
 		return true, errors.New("AR9271 receive sample requires a positive timeout")
 	}
-	if !sample {
+	if !sample && !tune {
 		timeout = 0
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 	if boot {
-		return true, probeAR9271(ctx, opt.boot, true, 0)
+		return true, probeAR9271(ctx, opt.boot, true, timeout, channel)
 	}
-	return true, probeAR9271(ctx, opt.inspect, false, timeout)
+	return true, probeAR9271(ctx, opt.inspect, false, timeout, 0)
 }
 
-func sameAR9271Port(original, next *gousb.DeviceDesc) bool {
-	if next.Bus != original.Bus || next.Vendor != original.Vendor || next.Product != original.Product {
-		return false
-	}
-	if len(original.Path) == 0 {
-		return next.Address == original.Address
-	}
-	return slices.Equal(original.Path, next.Path)
-}
-
-func probeAR9271(ctx context.Context, address string, cold bool, sample time.Duration) error {
+func probeAR9271(ctx context.Context, address string, cold bool, sample time.Duration, channel int) error {
 	inspect := func(u *usr.USB) error {
-		board, err := ar9271.Inspect(ctx, u, cold)
+		adapter, err := ar9271.Attach(ctx, u, cold)
 		if err != nil {
 			return err
 		}
+		board := adapter.Board
 		d := u.Dev.Desc
 		fmt.Printf("USB %d:%d  AR9271 revision %d  firmware %d.%d  EEPROM %#04x  MAC %s  RX mask %#x  TX mask %#x\n", d.Bus, d.Address, board.Revision, board.FirmwareMajor, board.FirmwareMinor, board.EEPROMVersion, board.MAC, board.RXMask, board.TXMask)
 		if sample > 0 {
-			return sampleAR9271(ctx, u, sample)
+			var receiver *ar9271.Receiver
+			if cold {
+				receiver, err = adapter.StartMonitor(ctx, channel)
+			} else {
+				receiver, err = ar9271.OpenReceiver(ctx, u)
+			}
+			if err != nil {
+				return err
+			}
+			return errors.Join(sampleAR9271(ctx, receiver, sample), receiver.Close())
 		}
 		return nil
 	}
@@ -113,11 +124,11 @@ func probeAR9271(ctx context.Context, address string, cold bool, sample time.Dur
 			return fmt.Errorf("waiting for AR9271 at the original USB port: %w", lookup.Err())
 		case <-tick.C:
 			claimed := false
-			err := withMatchingAdapter("AR9271", func(d *gousb.DeviceDesc) bool { return sameAR9271Port(&original, d) }, func(u *usr.USB) error {
+			err := withMatchingAdapter("AR9271", func(d *gousb.DeviceDesc) bool { return usr.SameUSBPort(&original, d) }, func(u *usr.USB) error {
 				claimed = true
 				return inspect(u)
 			})
-			if !claimed && (errors.Is(err, errAdapterAbsent) || errors.Is(err, gousb.ErrorNoDevice)) {
+			if errors.Is(err, usr.ErrUSBRestart) || (!claimed && (errors.Is(err, errAdapterAbsent) || errors.Is(err, gousb.ErrorNoDevice))) {
 				continue
 			}
 			return err
@@ -125,15 +136,11 @@ func probeAR9271(ctx context.Context, address string, cold bool, sample time.Dur
 	}
 }
 
-func sampleAR9271(ctx context.Context, u *usr.USB, duration time.Duration) error {
-	receiver, err := ar9271.OpenReceiver(ctx, u)
-	if err != nil {
-		return err
-	}
+func sampleAR9271(ctx context.Context, receiver *ar9271.Receiver, duration time.Duration) error {
 	sample, cancel := context.WithTimeout(ctx, duration)
 	defer cancel()
 	var count int
-	err = receiver.Run(sample, func(frame usr.Frame) {
+	err := receiver.Run(sample, func(frame usr.Frame) {
 		if count == 0 {
 			fmt.Printf("First monitor frame  %d MHz  %d dBm  %d bytes\n", frame.Freq, frame.RSSI, len(frame.MPDU))
 		}

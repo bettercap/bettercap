@@ -4,7 +4,7 @@ Hand-off document for `feature/radio`. It describes what exists, what was
 verified on hardware, what is still missing, and how to add the next card
 without re-deriving any of it.
 
-Last updated after the AR9271 firmware, board inspection and warm receiver diagnostics.
+Last updated after the AR9271 monitor driver.
 
 ## Scope of the branch
 
@@ -38,7 +38,7 @@ modules/wifi            existing module, unchanged commands/events/REST/caplets
             ├─ radiotap.go            synthesizes the radiotap bettercap reads
             ├─ firmware/              embedded-vs-external asset policy
             └─ chips/
-                 ├─ ar9271/          Atheros HTC/WMI board and receive diagnostics
+                 ├─ ar9271/          Atheros HTC/WMI monitor receiver
                  ├─ run/             Ralink RT2xxx/RT3xxx (ISC source)
                  ├─ mt76/            MediaTek MT76 (per-file sources in PROVENANCE.md)
                  ├─ rt2500usb/       firmware-free Ralink RT2570
@@ -66,7 +66,7 @@ adding a chip does not touch discovery, handshakes, state, events or REST.
 | Ralink RT5572 | `chips/run` | `148f:5572` with RT5592 silicon, 20 MHz receive on 38 primary channels across 2.4 and 5 GHz | emulated 20/40 MHz crystal boards, single/dual-chain gain, channel hopping and 24-byte RXWI. Physical check pending |
 | Ralink RT2500USB (RT2570) | `chips/rt2500usb` | 29 USB IDs, six RF variants, firmware-free receive and hopping on channels 1–14 | emulated Buffalo/Nintendo board, cold open, hop, capture, disconnect and warm reopen. Physical check pending |
 | MediaTek MT7921AU, MT7925AU | — | pending | — |
-| Atheros AR9271 | `chips/ar9271` | 18 diagnostic USB IDs, firmware download, HTC/WMI, factory EEPROM and sampling of a running monitor. Independent monitor startup and channel tuning pending | cold handshake trace, emulated register I/O and split RX records. Physical check pending |
+| Atheros AR9271 | `chips/ar9271` | 18 USB IDs, HTC firmware boot, factory gain selection, 20 MHz monitor capture and channel tuning on channels 1–14 | emulated cold boot, calibration, warm reopen, channel changes and disconnect. Physical capture pending |
 | Realtek RTL8187L/B | `chips/rtl8187` | 21 USB IDs, RTL8225 and RTL8225z2 RF, monitor reception and hopping on channels 1–14 | emulated L, native B and early B with an L USB ID. Physical capture pending |
 | Realtek RTL8188EUS | `chips/rtl8812au` | 13 USB IDs, embedded firmware, receive-only capture and 20 MHz tuning on channels 1–14 | emulated factory eFuse, cold start, aggregate RX, hopping and warm reopen. Physical check pending |
 | Realtek RTL8192CU / RTL8188CU / RTL8188RU | `chips/rtl8812au` | 72 USB IDs, board-selected TSMC and UMC firmware, one or two receive chains and 20 MHz capture on channels 1–14 | emulated single- and dual-chain capture, calibration, hopping, cold start and warm reopen. Physical check pending |
@@ -79,7 +79,7 @@ adding a chip does not touch discovery, handshakes, state, events or REST.
 
 The parity baseline is the 25 chip packages with a `driver.py` in
 [wifit3 at 2a2d91e](https://github.com/derv82/wifit3/tree/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips).
-Seventeen have Go monitor implementations. Only the RT3070 has a local
+Eighteen have Go monitor implementations. Only the RT3070 has a local
 end-to-end hardware capture. USB IDs within a family are counted separately
 from chip packages.
 
@@ -158,7 +158,7 @@ Per card, in order. One card per commit.
    is the ALFA AWUS036ACS (`0bda:0811`). A composite RTL8821AU (`0bda:0820`
    or `0bda:0823`) also needs an on-host check that Bluetooth remains available.
 4. **RTL8188EUS** — verify a known beacon on two channels and a warm reopen with the TP-Link TL-WN722N v2/v3 (`2357:010c`). Compare receive sensitivity on TSMC and I-cut boards. For **RTL8192CU**, check a known beacon and warm reopen on the reference RTL8188CUS (`0bda:8176`), a dual-chain adapter (`0bda:8178`) and a high-PA RTL8188RU (`0bda:817f`). For **RTL8188FTV** (`0bda:f179`), compare a known beacon on channels 1 and 6 before and after a warm reopen, recording the reported silicon cut and RSSI. For **RTL8192EU**, check beacon reception and RSSI on two channels with the TP-Link TL-WN823N v2/v3 (`2357:0109`) or D-Link DWA-131 E1 (`2001:3319`). Repeat after a warm reopen and on a bonded RTL8191EU board. For **RTL8192FU**, compare known beacons on channels 1, 6 and 11 using the D-Link AN3U A1 (`2001:3328`, upstream RFE 5) and repeat after a warm reopen. Verify legacy CCK signal reporting and external-front-end switching on boards with those options.
-5. **AR9271** — `wifiprobe -list-ar9271` lists diagnostic candidates. Use `-boot-ar9271 BUS:ADDRESS` on a freshly powered adapter with `htc_9271-1.4.0.fw` installed in `ath9k_htc/` on the firmware search path, or supply `BETTERCAP_WIFI_FIRMWARE`. After boot the probe identifies the same USB port and prints the silicon revision, firmware version, factory MAC and chain masks. `-inspect-ar9271 BUS:ADDRESS` reads a running firmware session. Adding `-timeout 3s` samples frames if a previous host session already enabled monitor mode. Cold MAC/PHY monitor initialization, calibration, channel tuning and recon registration remain open.
+5. **AR9271** — choose the attached adapter from `wifi.radio.show` and start `wifi.recon`. Cold firmware boot requires `htc_9271-1.4.0.fw` in `ath9k_htc/` on the firmware search path, or `BETTERCAP_WIFI_FIRMWARE` pointing at the image. To test a freshly powered board by USB address, use `wifiprobe -list-ar9271` followed by `-boot-ar9271 BUS:ADDRESS -channel 6 -timeout 3s`. The standalone `-inspect-ar9271 BUS:ADDRESS` reads the running firmware and factory EEPROM. Adding `-timeout 3s` samples a previously enabled monitor. Verify physical capture of known beacons on two channels, both gain variants, a warm reopen, and a cold boot alongside a second identical adapter.
 6. **RTL8187 and RT2500USB hardware verification** — capture a known beacon on
    an RTL8187L (ALFA AWUS036H), an RTL8187B and the Buffalo/Nintendo RT2570
    (`0411:008b`). Check a second channel and repeat after closing and reopening.

@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/bettercap/bettercap/v2/network/usr"
 )
@@ -17,8 +18,11 @@ const (
 	rxStatusSize = 40
 )
 
-// Receiver samples a previously initialized monitor on its current channel.
+// Receiver reads complete MPDUs on one tuned channel.
 type Receiver struct {
+	closeOnce sync.Once
+	closeErr  error
+	stop      func() error
 	read      func(context.Context, []byte) (int, error)
 	frequency int
 	stream    rxStream
@@ -50,11 +54,21 @@ func OpenReceiver(ctx context.Context, u *usr.USB) (*Receiver, error) {
 	return &Receiver{read: in.ReadContext, frequency: freq}, nil
 }
 
+// Close releases the receive stream after Run finishes. A sampled pre-existing monitor stays active.
+func (r *Receiver) Close() error {
+	r.closeOnce.Do(func() {
+		if r.stop != nil {
+			r.closeErr = r.stop()
+		}
+	})
+	return r.closeErr
+}
+
 func synthFrequency(value uint32) (int, error) {
 	// AR9271 uses the fractional 2 GHz synthesizer for all fourteen primary channels.
 	for ch := 1; ch <= 14; ch++ {
 		freq := usr.ChannelFreq(ch)
-		if value&0x3fffffff == 0x30000000|uint32(freq*0x10000/chansel_div) {
+		if value&0x3fffffff == synthControl(freq) {
 			return freq, nil
 		}
 	}

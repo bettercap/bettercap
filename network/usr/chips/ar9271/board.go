@@ -27,11 +27,11 @@ type Board struct {
 // requires the one-shot service handshake and power-on reset. An established
 // firmware session can be inspected again using only WMI reads.
 func Inspect(ctx context.Context, u *usr.USB, afterDownload bool) (*Board, error) {
-	c, err := openControl(u)
+	a, err := Attach(ctx, u, afterDownload)
 	if err != nil {
 		return nil, err
 	}
-	return c.inspect(ctx, afterDownload)
+	return a.Board, nil
 }
 
 func (c *control) inspect(ctx context.Context, afterDownload bool) (*Board, error) {
@@ -43,6 +43,10 @@ func (c *control) inspect(ctx context.Context, afterDownload bool) (*Board, erro
 		// WMI control is the first service allocated by an ath9k_htc host.
 		c.endpoint = 1
 	}
+	return c.identify(ctx, afterDownload)
+}
+
+func (c *control) identify(ctx context.Context, afterDownload bool) (*Board, error) {
 	var srev uint32
 	var err error
 	for attempt := 0; attempt < 3; attempt++ {
@@ -111,6 +115,18 @@ func (c *control) powerOn(ctx context.Context) error {
 	if _, err := c.waitReg(ctx, ar_rtc_status, ar_rtc_status_m, ar_rtc_status_on); err != nil {
 		return err
 	}
+	if err := c.macReset(ctx, ar_rtc_rc_mac_warm); err != nil {
+		return err
+	}
+	sta, err := c.reg(ctx, ar_sta_id1)
+	if err != nil {
+		return err
+	}
+	return c.set(ctx, setting{ar_sta_id1, sta &^ ar_sta_id1_pwr_sav})
+}
+
+func (c *control) macReset(ctx context.Context, kind uint32) error {
+	wake := setting{ar_rtc_force_wake, ar_rtc_force_wake_en | ar_rtc_force_wake_on_int}
 	cause, err := c.reg(ctx, ar_intr_sync_cause)
 	if err != nil {
 		return err
@@ -121,7 +137,7 @@ func (c *control) powerOn(ctx context.Context) error {
 		reset = append(reset, setting{ar_intr_sync_enable, 0})
 		flags |= ar_rc_hostif
 	}
-	reset = append(reset, setting{ar_rc, flags}, setting{ar_rtc_rc, ar_rtc_rc_mac_warm})
+	reset = append(reset, setting{ar_rc, flags}, setting{ar_rtc_rc, kind})
 	if err := c.set(ctx, reset...); err != nil {
 		return err
 	}
@@ -132,14 +148,7 @@ func (c *control) powerOn(ctx context.Context) error {
 	if _, err := c.waitReg(ctx, ar_rtc_rc, ar_rtc_rc_m, 0); err != nil {
 		return err
 	}
-	if err := c.set(ctx, setting{ar_rc, 0}); err != nil {
-		return err
-	}
-	sta, err := c.reg(ctx, ar_sta_id1)
-	if err != nil {
-		return err
-	}
-	return c.set(ctx, setting{ar_sta_id1, sta &^ ar_sta_id1_pwr_sav})
+	return c.set(ctx, setting{ar_rc, 0})
 }
 
 func (c *control) readEEPROM(ctx context.Context, b *Board) error {

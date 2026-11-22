@@ -34,11 +34,17 @@ func openControl(u *usr.USB) (*control, error) {
 }
 
 func (c *control) send(ctx context.Context, ep byte, body []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	wire := make([]byte, 8+len(body))
 	wire[0] = ep
 	be.PutUint16(wire[2:], uint16(len(body)))
 	copy(wire[8:], body)
 	n, err := c.write(ctx, wire)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if err == nil && n != len(wire) {
 		err = io.ErrShortWrite
 	}
@@ -99,8 +105,20 @@ func (c *control) handshake(ctx context.Context) error {
 	defer cancel()
 	ready, err := c.message(ctx, htc_msg_ready_id, 8)
 	if err != nil {
+		if disconnectedUSB(err) {
+			return errors.Join(usr.ErrUSBRestart, err)
+		}
 		return fmt.Errorf("HTC ready: %w", err)
 	}
+	return c.connectServices(ctx, ready)
+}
+
+func (c *control) connectServices(ctx context.Context, ready []byte) error {
+	if len(ready) < 8 || be.Uint16(ready) != htc_msg_ready_id {
+		return fmt.Errorf("invalid AR9271 HTC ready %x", ready)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	maxEndpoints := min(int(ready[6]), endpoint_max)
 	if credits := be.Uint16(ready[2:]); credits < htc_credits_ar9271 || be.Uint16(ready[4:]) == 0 || maxEndpoints <= len(serviceOrder) {
 		return fmt.Errorf("invalid AR9271 HTC capabilities %x", ready)
@@ -198,11 +216,17 @@ func (c *control) reg(ctx context.Context, addr uint32) (uint32, error) {
 type setting struct{ addr, value uint32 }
 
 func (c *control) set(ctx context.Context, regs ...setting) error {
-	data := make([]byte, 0, len(regs)*8)
-	for _, r := range regs {
-		data = be.AppendUint32(data, r.addr)
-		data = be.AppendUint32(data, r.value)
+	for len(regs) > 0 {
+		n := min(len(regs), max_cmd_number)
+		data := make([]byte, 0, n*8)
+		for _, r := range regs[:n] {
+			data = be.AppendUint32(data, r.addr)
+			data = be.AppendUint32(data, r.value)
+		}
+		if _, err := c.command(ctx, wmi_reg_write_cmdid, data); err != nil {
+			return fmt.Errorf("AR9271 register write starting at %#x: %w", regs[0].addr, err)
+		}
+		regs = regs[n:]
 	}
-	_, err := c.command(ctx, wmi_reg_write_cmdid, data)
-	return err
+	return nil
 }

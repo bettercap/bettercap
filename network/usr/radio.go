@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"runtime"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/google/gousb"
 
@@ -110,54 +110,42 @@ func (r *radio) Prepare() error {
 		}
 		return fmt.Errorf("usb%d (%04x:%04x) disconnected before it could be opened", selected.Index, selected.VID, selected.PID)
 	}
-	dev := devices[0]
 	r.index = selected.Index
-
-	// Only Linux has kernel drivers to detach from the interface. Asking
-	// libusb for auto-detach on macOS makes it attempt an exclusive claim
-	// that fails with LIBUSB_ERROR_ACCESS (-3), so do not ask there.
-	if runtime.GOOS == "linux" {
-		_ = dev.SetAutoDetach(true)
-	}
-
 	profile, _ := Lookup(selected.VID, selected.PID)
-	cfg, err := dev.Config(1)
+	claim, err := claimUSB(devices[0], profile)
 	if err != nil {
-		firstErr := err
-		// A few sticks expose the wireless interface as config 0.
-		if cfg, err = dev.Config(0); err != nil {
-			dev.Close()
-			ctx.Close()
-			return fmt.Errorf("usb: could not select configuration (config 1: %v): %w", firstErr, err)
-		}
-	}
-
-	intf, err := profile.claimInterface(cfg)
-	if err != nil {
-		cfg.Close()
-		dev.Close()
-		ctx.Close()
-		return fmt.Errorf("usb: could not claim wireless interface: %w", err)
-	}
-
-	drv := profile.New()
-	usb := NewUSB(dev, intf)
-
-	if err := drv.Prepare(context.Background(), usb, func(f float64, msg string) {
-		network.Debug("usb: %s (%.0f%%)", msg, f*100)
-	}); err != nil {
-		intf.Close()
-		cfg.Close()
-		dev.Close()
 		ctx.Close()
 		return err
 	}
-
+	drv := profile.New()
+	prepare := func() error {
+		return drv.Prepare(context.Background(), claim.USB, func(f float64, msg string) {
+			network.Debug("usb: %s (%.0f%%)", msg, f*100)
+		})
+	}
+	err = prepare()
+	if profile.Info.Reenumerates && errors.Is(err, ErrUSBRestart) {
+		original := claim.Dev.Desc
+		restart, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		defer cancel()
+		for errors.Is(err, ErrUSBRestart) {
+			claim.close()
+			claim, err = reclaimUSB(restart, ctx, profile, original)
+			if err != nil {
+				break
+			}
+			err = prepare()
+		}
+	}
+	if err != nil {
+		if claim != nil {
+			claim.close()
+		}
+		ctx.Close()
+		return err
+	}
 	r.ctx = ctx
-	r.dev = dev
-	r.cfg = cfg
-	r.intf = intf
-	r.usb = usb
+	r.dev, r.cfg, r.intf, r.usb = claim.Dev, claim.cfg, claim.Intf, claim.USB
 	r.drv = drv
 	r.info = profile.Info
 

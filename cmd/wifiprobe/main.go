@@ -47,7 +47,7 @@ func run() error {
 	txCount := flag.Int("tx", 0, "inject N probe requests and report the hardware TX counter delta, then exit")
 	flag.Parse()
 
-	if handled, err := ar9271Options.run(flag.CommandLine, *timeout); handled {
+	if handled, err := ar9271Options.run(flag.CommandLine, *timeout, *channel); handled {
 		return err
 	}
 	if *list8812 {
