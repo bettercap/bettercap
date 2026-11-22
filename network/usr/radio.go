@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,6 +25,7 @@ func init() {
 type radio struct {
 	spec     string
 	index    int
+	byID     bool
 	filtVID  uint16
 	filtPID  uint16
 	ctx      *gousb.Context
@@ -55,6 +57,7 @@ func newRadio(spec string) (network.Radio, bool, error) {
 	return &radio{
 		spec:    spec,
 		index:   index,
+		byID:    strings.HasPrefix(spec, "usb:"),
 		filtVID: vid,
 		filtPID: pid,
 	}, true, nil
@@ -87,20 +90,9 @@ func (r *radio) Prepare() error {
 	if err != nil {
 		return err
 	}
-	found, scanErr := attachedRadios(ctx)
-	if len(found) == 0 {
-		ctx.Close()
-		if errors.Is(scanErr, errNoAttachedRadios) {
-			return fmt.Errorf("%w (%s)", ErrNotSupported, scanErr)
-		}
-		return scanErr
-	}
-	selected, err := r.selectAttached(found)
+	selected, err := r.selectAttached(attachedRadios(ctx))
 	if err != nil {
 		ctx.Close()
-		if scanErr != nil {
-			return scanErr
-		}
 		return err
 	}
 	// Open only the advertised device. An inaccessible device earlier in the
@@ -287,9 +279,9 @@ func (r *radio) SetTxPowerAuto() error {
 	return fmt.Errorf("usb: TX power control: %w", errors.ErrUnsupported)
 }
 
-// SetRegion is a no-op: userland drivers here do not implement regulatory
-// domain programming yet.
-func (r *radio) SetRegion(region string) error { return nil }
+func (r *radio) SetRegion(region string) error {
+	return fmt.Errorf("usb: programming regulatory region %q: %w", region, errors.ErrUnsupported)
+}
 
 func (r *radio) Open() (network.Handle, error) {
 	r.mu.Lock()

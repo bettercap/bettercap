@@ -106,11 +106,10 @@ used the failure counter.
 
 1. `BETTERCAP_WIFI_FIRMWARE` (single file, or a directory)
 2. `BETTERCAP_WIFI_FIRMWARE_DIR`
-3. `./`, `./<vendor>/`
-4. `/lib/firmware[/<vendor>]/`, `/usr/lib/firmware[/<vendor>]/`
-5. `/usr/local/share/bettercap[/<vendor>]/`
-6. user config dir, `~/.bettercap[/<vendor>]/`
-7. the `go:embed` copy, when the license allows shipping it
+3. `/lib/firmware[/<vendor>]/`, `/usr/lib/firmware[/<vendor>]/`
+4. `/usr/local/share/bettercap[/<vendor>]/`
+5. user config dir, `~/.bettercap[/<vendor>]/`
+6. the `go:embed` copy, when the license allows shipping it
 
 Per-family decision:
 

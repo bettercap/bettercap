@@ -30,13 +30,10 @@ func (mod *WiFiModule) sendFakeAuthPacket(bssid, client net.HardwareAddr) {
 }
 
 func (mod *WiFiModule) startFakeAuth(bssid, client net.HardwareAddr) error {
-	// if not already running, temporarily enable the pcap handle
-	// for packet injection
+	mod.lifecycle.Lock()
+	defer mod.lifecycle.Unlock()
 	if !mod.Running() {
-		if err := mod.Configure(); err != nil {
-			return err
-		}
-		defer mod.handle.Close()
+		return errNoRecon
 	}
 
 	if err := mod.requiresInjection("wifi.fake-auth"); err != nil {

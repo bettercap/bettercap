@@ -283,9 +283,13 @@ func (d *Driver) setRxAntenna(aux bool) error {
 
 // setChannel ports run_set_chan(): tune the RF for the channel, then select
 // the channel group (band dependent PA/LNA/AGC setup).
+func (d *Driver) tuningTableSize() int {
+	return min(len(rf2850), len(rf3052), len(d.txpow1), len(d.txpow2))
+}
+
 func (d *Driver) setChannel(channel int) error {
 	idx := -1
-	for i := range rf2850 {
+	for i := range d.tuningTableSize() {
 		if int(rf2850[i].channel) == channel {
 			idx = i
 			break

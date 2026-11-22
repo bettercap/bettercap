@@ -2,7 +2,7 @@ package network
 
 import (
 	"fmt"
-
+	"strconv"
 	"strings"
 )
 
@@ -78,6 +78,7 @@ type Radio interface {
 	SetChannel(channel int) error
 	// SetTxPower sets the TX power in dBm, best effort.
 	SetTxPower(txpower int) error
+	SetTxPowerAuto() error
 	// SetRegion applies a regulatory region, best effort.
 	SetRegion(region string) error
 	// Open brings the radio in monitor mode and returns its packet handle.
@@ -172,18 +173,18 @@ func ParseUserlandSpec(spec string) (index int, vid, pid uint16, err error) {
 	}
 
 	if strings.HasPrefix(rest, ":") {
-		vp := strings.TrimPrefix(rest, ":")
-		if _, scanErr := fmt.Sscanf(vp, "%04x:%04x", &vid, &pid); scanErr != nil {
+		v, p, ok := strings.Cut(rest[1:], ":")
+		vid, ve := strconv.ParseUint(v, 16, 16)
+		pid, pe := strconv.ParseUint(p, 16, 16)
+		if !ok || len(v) != 4 || len(p) != 4 || ve != nil || pe != nil || vid == 0 {
 			return 0, 0, 0, fmt.Errorf("invalid usb spec %q, expected usb:VID:PID", spec)
 		}
-		return 0, vid, pid, nil
+		return 0, uint16(vid), uint16(pid), nil
 	}
 
-	n, scanErr := fmt.Sscanf(rest, "%d", &index)
-	if scanErr != nil {
+	n, err := strconv.ParseUint(rest, 10, strconv.IntSize-1)
+	if err != nil {
 		return 0, 0, 0, fmt.Errorf("invalid usb spec %q, expected usb[<index>] or usb:VID:PID", spec)
 	}
-	_ = n
-
-	return index, 0, 0, nil
+	return int(n), 0, 0, nil
 }

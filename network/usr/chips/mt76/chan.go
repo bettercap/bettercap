@@ -64,18 +64,11 @@ func (d *Driver) setAGC(agc uint8) error {
 // setChannel ports mtw_set_chan(): pick the group, recalibrate when it changes
 // and tune the RF for the channel.
 func (d *Driver) setChannel(channel int) error {
-	group := 0
-	switch {
-	case channel <= 14:
-		group = 0
-	case channel <= 64:
-		group = 1
-	case channel <= 128:
-		group = 2
-	default:
-		group = 3
+	if channel < 1 || channel > len(d.txpow1) {
+		return fmt.Errorf("mt7601: unsupported channel %d", channel)
 	}
-
+	d.channel.Store(nil)
+	const group = 0 // MT7601U supports only 2.4 GHz.
 	if group != d.chanGroup || !d.bwCalibrated {
 		if err := d.selectChanGroup(group); err != nil {
 			return err
@@ -89,6 +82,7 @@ func (d *Driver) setChannel(channel int) error {
 	}
 
 	time.Sleep(time.Millisecond)
+	d.channel.Store(&channel)
 	return nil
 }
 

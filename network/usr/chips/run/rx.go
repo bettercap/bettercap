@@ -97,18 +97,10 @@ func (d *Driver) deliver(record []byte, rxd uint32, channel int) {
 		}
 	}
 
-	ant := d.maxRSSIChain(rxwi)
-	rssi := int8(rxwi[8+ant])
-
-	signal := d.rssiToDBM(rssi, ant, channel)
-	if d.monitorMAC != 0 && d.nrxchains == 2 {
-		// The stronger calibrated signal can have the smaller raw AGC byte.
-		signal = max(d.rssiToDBM(int8(rxwi[8]), 0, channel), d.rssiToDBM(int8(rxwi[9]), 1, channel))
-	}
 	frame := usr.Frame{
 		MPDU:  bytes.Clone(mpdu),
 		Freq:  usr.ChannelFreq(channel),
-		RSSI:  signal,
+		RSSI:  d.strongestSignal(rxwi, channel),
 		Rate:  phyToRate(rxwi),
 		L2Pad: l2pad,
 	}
@@ -135,20 +127,18 @@ func splitFCS(mpdu []byte) (body []byte, fcs uint32, ok bool) {
 	return mpdu, fcs, false
 }
 
-// maxRSSIChain ports run_maxrssi_chain().
-func (d *Driver) maxRSSIChain(rxwi []byte) int {
-	chain := 0
-	if d.nrxchains > 1 && rxwi[8+1] > rxwi[8+chain] {
-		chain = 1
+func (d *Driver) strongestSignal(rxwi []byte, channel int) int8 {
+	signal := int8(-128)
+	for chain := range min(max(int(d.nrxchains), 1), 3) {
+		if raw := rxwi[8+chain]; raw != 0 {
+			signal = max(signal, d.rssiToDBM(raw, chain, channel))
+		}
 	}
-	if d.nrxchains > 2 && rxwi[8+2] > rxwi[8+chain] {
-		chain = 2
-	}
-	return chain
+	return signal
 }
 
 // rssiToDBM ports run_rssi2dbm().
-func (d *Driver) rssiToDBM(rssi int8, chain, channel int) int8 {
+func (d *Driver) rssiToDBM(rssi uint8, chain, channel int) int8 {
 	delta := int8(0)
 	if d.monitorMAC != 0 {
 		if rssi == 0 {
@@ -175,7 +165,7 @@ func (d *Driver) rssiToDBM(rssi int8, chain, channel int) int8 {
 		delta = d.rssi2ghz[chain] - int8(d.lna[0])
 	}
 
-	return int8(-12 - int(delta) - int(rssi))
+	return int8(max(-128, min(127, -12-int(delta)-int(rssi))))
 }
 
 // phyToRate converts the RXWI PHY field to a radiotap rate (500 Kbit/s units).

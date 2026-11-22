@@ -392,8 +392,11 @@ func TestWiFiModuleShow(t *testing.T) {
 		t.Fatal("Show handler not found")
 	}
 
-	// Skip actual execution as it requires UI components
-	t.Log("Show handler found, skipping execution due to UI dependencies")
+	mod.iface = nil
+	sess.Env.Set("wifi.interface", "usb:0000:1234")
+	if err := mod.Show(); err != nil || mod.handle != nil || mod.radio != nil {
+		t.Fatalf("display opened hardware: %v", err)
+	}
 }
 
 func TestWiFiModuleShowWPS(t *testing.T) {

@@ -3,10 +3,8 @@ package main
 import (
 	"errors"
 	"fmt"
-	"runtime"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/bettercap/bettercap/v2/network/usr"
 	"github.com/google/gousb"
@@ -59,13 +57,7 @@ func withMatchingAdapter(label string, class gousb.Class, match func(*gousb.Devi
 		return fmt.Errorf("multiple matching %s devices", label)
 	}
 	dev := devices[0]
-	dev.ControlTimeout = time.Second
-	if runtime.GOOS == "linux" {
-		if err := dev.SetAutoDetach(true); err != nil {
-			return err
-		}
-	}
-	cfg, err := dev.Config(1)
+	cfg, err := usr.OpenWLANConfig(dev)
 	if err != nil {
 		return fmt.Errorf("%s USB configuration: %w", label, err)
 	}

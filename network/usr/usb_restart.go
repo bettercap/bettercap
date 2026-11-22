@@ -32,18 +32,41 @@ type claimedUSB struct {
 	cfg *gousb.Config
 }
 
-// claimUSB takes ownership of dev, including cleanup on a failed claim.
-func claimUSB(dev *gousb.Device, profile Device) (*claimedUSB, error) {
-	if runtime.GOOS == "linux" {
-		_ = dev.SetAutoDetach(true)
-	}
+// OpenWLANConfig selects the configuration on a freshly opened device. Enabling
+// auto-detach before Config would detach every kernel driver on composite devices.
+func OpenWLANConfig(dev *gousb.Device) (*gousb.Config, error) {
+	dev.ControlTimeout = time.Second
+	return selectWLANConfig(dev, runtime.GOOS == "linux")
+}
+
+type configDevice interface {
+	Config(int) (*gousb.Config, error)
+	SetAutoDetach(bool) error
+}
+
+func selectWLANConfig(dev configDevice, autoDetach bool) (*gousb.Config, error) {
 	cfg, err := dev.Config(1)
 	if err != nil {
 		first := err
 		if cfg, err = dev.Config(0); err != nil {
-			dev.Close()
 			return nil, fmt.Errorf("usb: could not select configuration (config 1: %v): %w", first, err)
 		}
+	}
+	if autoDetach {
+		if err := dev.SetAutoDetach(true); err != nil {
+			cfg.Close()
+			return nil, err
+		}
+	}
+	return cfg, nil
+}
+
+// claimUSB takes ownership of dev, including cleanup on a failed claim.
+func claimUSB(dev *gousb.Device, profile Device) (*claimedUSB, error) {
+	cfg, err := OpenWLANConfig(dev)
+	if err != nil {
+		dev.Close()
+		return nil, err
 	}
 	intf, err := profile.ClaimWLANInterface(cfg)
 	if err != nil {

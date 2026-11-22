@@ -1,8 +1,14 @@
 package mt76
 
 import (
+	"context"
 	"encoding/binary"
+	"io"
+	"slices"
 	"testing"
+
+	"github.com/bettercap/bettercap/v2/network/usr"
+	"github.com/google/gousb"
 )
 
 // fakeBus emulates the register protocol: kick bits clear themselves, eFUSE
@@ -280,13 +286,63 @@ func TestParseUcode(t *testing.T) {
 	}
 }
 
-func TestChunkPayload(t *testing.T) {
-	payload := make([]byte, firmwareChunk+10)
-	chunks := chunkPayload(payload)
-	if len(chunks) != 2 {
-		t.Fatalf("got %d chunks, want 2", len(chunks))
+func Test7601DescriptorOrderedEndpoints(t *testing.T) {
+	for _, passive := range []bool{false, true} {
+		var ins, outs []int
+		u := &usr.USB{
+			In:  func(n int) (*gousb.InEndpoint, error) { ins = append(ins, n); return &gousb.InEndpoint{}, nil },
+			Out: func(n int) (*gousb.OutEndpoint, error) { outs = append(outs, n); return &gousb.OutEndpoint{}, nil },
+		}
+		_, err := open7601Endpoints(u, []int{7, 2}, []int{9, 3, 4, 2, 6, 1}, passive)
+		wantOut := []int{9}
+		if !passive {
+			wantOut = append(wantOut, 4)
+		}
+		if err != nil || !slices.Equal(ins, []int{7, 2}) || !slices.Equal(outs, wantOut) {
+			t.Fatalf("receive-only %t: endpoints %v/%v, err %v", passive, ins, outs, err)
+		}
+		if _, err := open7601Endpoints(u, []int{7}, []int{9, 3}, passive); err == nil {
+			t.Fatal("accepted incomplete endpoint descriptors")
+		}
 	}
-	if len(chunks[0]) != firmwareChunk || len(chunks[1]) != 10 {
-		t.Errorf("chunk sizes = %d/%d", len(chunks[0]), len(chunks[1]))
+}
+
+func Test7601ReceiveRetune(t *testing.T) {
+	d := newDriver(newFakeBus())
+	d.ctx = t.Context()
+	d.frames, d.done = make(chan usr.Frame, 3), make(chan struct{})
+	if err := d.setChannel(1); err != nil {
+		t.Fatal(err)
+	}
+	i := 0
+	d.rxLoop(read7610Func(func(_ context.Context, b []byte) (int, error) {
+		i++
+		switch i {
+		case 1:
+			if err := d.SetChannel(6, false); err != nil {
+				t.Fatal(err)
+			}
+		case 2:
+			// Even a read that starts and ends on 6 spans two different tunes.
+			for _, ch := range []int{11, 6} {
+				if err := d.SetChannel(ch, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+		case 4:
+			return 0, io.EOF
+		}
+		const size = rxwiSize + 24
+		binary.LittleEndian.PutUint32(b, size)
+		binary.LittleEndian.PutUint16(b[4+6:], 24)
+		b[4+rxwiSize] = byte(i)
+		return 4 + size + rxdSize, nil
+	}))
+	f, ok := <-d.frames
+	if !ok || f.Freq != 2437 || f.MPDU[0] != 3 {
+		t.Fatalf("frame %+v", f)
+	}
+	if _, ok := <-d.frames; ok {
+		t.Fatal("delivered a read across a retune")
 	}
 }

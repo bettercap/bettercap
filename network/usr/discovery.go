@@ -78,12 +78,21 @@ func attachedRadios(ctx usbEnumerator) ([]AttachedRadio, error) {
 	return found, nil
 }
 
-func (r *radio) selectAttached(devices []AttachedRadio) (AttachedRadio, error) {
-	if r.filtVID != 0 {
+func (r *radio) selectAttached(devices []AttachedRadio, scanErr error) (AttachedRadio, error) {
+	if errors.Is(scanErr, errNoAttachedRadios) {
+		return AttachedRadio{}, fmt.Errorf("%w (%s)", ErrNotSupported, scanErr)
+	}
+	if scanErr != nil && !r.byID {
+		return AttachedRadio{}, scanErr
+	}
+	if r.byID {
 		for _, d := range devices {
 			if d.VID == r.filtVID && d.PID == r.filtPID {
 				return d, nil
 			}
+		}
+		if scanErr != nil {
+			return AttachedRadio{}, scanErr
 		}
 		return AttachedRadio{}, fmt.Errorf("%w: no connected match for %s", ErrNotSupported, r.spec)
 	}

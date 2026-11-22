@@ -70,7 +70,7 @@ func (mod *WiFiModule) getRow(station *network.Station) ([]string, bool) {
 	recvd := ops.Ternary(snapshot.Received > 0, humanize.Bytes(snapshot.Received), "").(string)
 
 	mod.chanLock.Lock()
-	include := mod.source != "" || slices.Contains(mod.frequencies, snapshot.Frequency)
+	include := mod.source != "" || len(mod.frequencies) == 0 || slices.Contains(mod.frequencies, snapshot.Frequency)
 	apSelected := mod.ap != nil
 	mod.chanLock.Unlock()
 
@@ -329,8 +329,16 @@ func (mod *WiFiModule) colNames(nrows int) []string {
 }
 
 func (mod *WiFiModule) showStatusBar() {
+	name := ""
+	if mod.iface != nil {
+		name = mod.iface.Name()
+	} else if _, configured := mod.StringParam("wifi.interface"); configured != "" {
+		name = configured
+	} else if mod.Session.Interface != nil {
+		name = mod.Session.Interface.Name()
+	}
 	parts := []string{
-		fmt.Sprintf("%s (ch. %d)", mod.iface.Name(), network.GetInterfaceChannel(mod.iface.Name())),
+		fmt.Sprintf("%s (ch. %d)", name, network.GetInterfaceChannel(name)),
 		fmt.Sprintf("%s %s", tui.Red("↑"), humanize.Bytes(mod.Session.Queue.Stats.Sent)),
 		fmt.Sprintf("%s %s", tui.Green("↓"), humanize.Bytes(mod.Session.Queue.Stats.Received)),
 		fmt.Sprintf("%d pkts", mod.Session.Queue.Stats.PktReceived),
@@ -348,13 +356,6 @@ func (mod *WiFiModule) showStatusBar() {
 }
 
 func (mod *WiFiModule) Show() (err error) {
-	// module has not been started yet
-	if mod.iface == nil {
-		if err := mod.Configure(); err != nil {
-			return err
-		}
-	}
-
 	var stations []*network.Station
 	if err, stations = mod.doSelection(); err != nil {
 		return
@@ -377,7 +378,9 @@ func (mod *WiFiModule) Show() (err error) {
 
 	mod.showStatusBar()
 
-	mod.Session.Refresh()
+	if mod.Session.Input != nil {
+		mod.Session.Refresh()
+	}
 
 	return nil
 }
@@ -443,8 +446,12 @@ func (mod *WiFiModule) showRadios() error {
 	if len(radios) != 0 {
 		rows := make([][]string, 0, len(radios))
 		for _, radio := range radios {
+			selector := fmt.Sprintf("usb%d", radio.Index)
+			if scanErr != nil {
+				selector = fmt.Sprintf("usb:%04x:%04x", radio.VID, radio.PID)
+			}
 			rows = append(rows, []string{
-				fmt.Sprintf("usb%d", radio.Index),
+				selector,
 				fmt.Sprintf("%04x:%04x", radio.VID, radio.PID),
 				radio.Name,
 				fmt.Sprintf("%d:%d", radio.Bus, radio.Address),

@@ -3,6 +3,7 @@ package run
 import (
 	"encoding/binary"
 	"hash/crc32"
+	"slices"
 	"testing"
 )
 
@@ -56,13 +57,27 @@ func TestPHYToRate(t *testing.T) {
 	}
 }
 
-func TestMaxRSSIChain(t *testing.T) {
-	d := &Driver{nrxchains: 2}
+func TestStrongestCalibratedSignal(t *testing.T) {
+	d := &Driver{nrxchains: 3, rssi5ghz: [3]int8{8, -5, 0}}
 	rxwi := make([]byte, rxwiSize)
-	rxwi[8] = 10
-	rxwi[9] = 30
+	rxwi[8], rxwi[9] = 10, 20
+	if got := d.strongestSignal(rxwi, 1); got != -22 {
+		t.Errorf("2.4 GHz: %d dBm, want -22", got)
+	}
+	if got := d.strongestSignal(rxwi, 36); got != -27 {
+		t.Errorf("5 GHz: %d dBm, want -27", got)
+	}
+	clear(rxwi)
+	if got := d.strongestSignal(rxwi, 36); got != -128 {
+		t.Errorf("missing samples reported as %d dBm", got)
+	}
+}
 
-	if got := d.maxRSSIChain(rxwi); got != 1 {
-		t.Errorf("chain = %d, want 1", got)
+func TestTuningTableBounds(t *testing.T) {
+	d := &Driver{macVer: 0x3572, rfRev: rt3070RF3052}
+	for _, ch := range []int{184, 188, 216} {
+		if slices.Contains(d.supportedChannels(), ch) || d.SetChannel(ch, false) == nil {
+			t.Errorf("accepted unsupported channel %d", ch)
+		}
 	}
 }

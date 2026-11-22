@@ -187,3 +187,9 @@ func TestHandleWritePacketDataPreservesMPDU(t *testing.T) {
 		t.Fatalf("injected %x, writes %d, errors %d", driver.mpdu, h.writes.Load(), h.errors.Load())
 	}
 }
+
+func TestUSBRegulatoryRegionUnsupported(t *testing.T) {
+	if err := (&radio{}).SetRegion("US"); !errors.Is(err, errors.ErrUnsupported) {
+		t.Fatalf("explicit region: %v", err)
+	}
+}

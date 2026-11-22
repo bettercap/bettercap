@@ -97,14 +97,19 @@ func check7601Boot(t *testing.T, image []byte) {
 		return len(p), nil
 	})
 	b := &usbBus{usb: u}
-	if err := b.boot7601(t.Context(), image, pipe); err != nil {
+	path := filepath.Join(t.TempDir(), firmwareFileName)
+	if err := os.WriteFile(path, image, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BETTERCAP_WIFI_FIRMWARE", path)
+	if err := b.startFirmware(t.Context(), pipe); err != nil {
 		t.Fatal(err)
 	}
 	if len(want) != 0 || int(binary.LittleEndian.Uint32(regs[MTW_MCU_FW_IDX:])) != chunks || reset != 1 || vector != 1 {
 		t.Fatal("incomplete boot")
 	}
 	t.Setenv("BETTERCAP_WIFI_FIRMWARE", filepath.Join(t.TempDir(), "absent"))
-	if err := b.startMonitorFirmware(t.Context()); err != nil || reset != 1 || vector != 1 {
+	if err := b.startFirmware(t.Context(), pipe); err != nil || reset != 1 || vector != 1 {
 		t.Fatal("warm reload", err)
 	}
 	if err := b.boot7601(t.Context(), image[:len(image)-1], pipe); err == nil || reset != 1 {

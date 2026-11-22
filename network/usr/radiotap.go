@@ -30,8 +30,8 @@ const (
 //
 // This is the whole trick that makes a userland driver a drop-in replacement:
 // gopacket's radiotap decoder sees the FCS flag clear and appends a computed
-// CRC32, so Dot11.ChecksumValid() passes and wifi.skip-broken keeps working,
-// exactly as with a libpcap capture from a kernel driver.
+// CRC32. Preserve hardware BadFCS independently so recon can filter corrupt
+// captures even when the recomputed checksum is valid.
 func buildRadiotap(mpdu []byte, frame Frame) []byte {
 	out := make([]byte, rtHdrLen+len(mpdu))
 

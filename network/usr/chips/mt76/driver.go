@@ -55,7 +55,7 @@ type Driver struct {
 	frames    chan usr.Frame
 	done      chan struct{}
 	mu        sync.Mutex
-	channel   atomic.Int32
+	channel   atomic.Pointer[int] // a distinct token for each completed tune
 	txSuccess uint64
 	progress  usr.ProgressFunc
 }

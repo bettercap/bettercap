@@ -21,56 +21,32 @@ type usbBus struct {
 }
 
 func newUSBBus(u *usr.USB, receiveOnly bool) (*usbBus, error) {
+	in, out, err := u.BulkEndpoints()
+	if err != nil {
+		return nil, err
+	}
+	return open7601Endpoints(u, in, out, receiveOnly)
+}
+
+func open7601Endpoints(u *usr.USB, in, out []int, receiveOnly bool) (*usbBus, error) {
+	if len(in) != 2 || len(out) != 6 {
+		return nil, fmt.Errorf("mt7601: expected 2 bulk IN and 6 bulk OUT endpoints, got %d/%d", len(in), len(out))
+	}
 	b := &usbBus{usb: u}
-
-	if receiveOnly {
-		in, out, err := u.BulkEndpoints()
-		if err != nil {
-			return nil, err
-		}
-		if len(in) != 2 || len(out) != 6 {
-			return nil, fmt.Errorf("mt7601: expected 2 bulk IN and 6 bulk OUT endpoints, got %d/%d", len(in), len(out))
-		}
-		if b.rx, err = u.In(in[0]); err != nil {
-			return nil, err
-		}
-		if b.response, err = u.In(in[1]); err != nil {
-			return nil, err
-		}
-		b.fw, err = u.Out(out[0]) // MT_EP_OUT_INBAND_CMD
-		return b, err
-	}
-
-	var outs []int
-	var ins []int
-	for _, ep := range u.Intf.Setting.Endpoints {
-		if ep.TransferType != gousb.TransferTypeBulk {
-			continue
-		}
-		if ep.Direction == gousb.EndpointDirectionIn {
-			ins = append(ins, ep.Number)
-		} else {
-			outs = append(outs, ep.Number)
-		}
-	}
-
-	if len(ins) == 0 || len(outs) < 2 {
-		return nil, fmt.Errorf("mt76: expected at least 1 bulk IN and 2 bulk OUT endpoints, got %d/%d", len(ins), len(outs))
-	}
-
 	var err error
-	if b.rx, err = u.In(ins[0]); err != nil {
+	if b.rx, err = u.In(in[0]); err != nil {
 		return nil, err
 	}
-	if b.tx, err = u.Out(outs[0]); err != nil {
+	if b.response, err = u.In(in[1]); err != nil {
 		return nil, err
 	}
-	// The command/firmware endpoint is the last bulk OUT on these parts.
-	if b.fw, err = u.Out(outs[len(outs)-1]); err != nil {
+	if b.fw, err = u.Out(out[0]); err != nil { // MT_EP_OUT_INBAND_CMD
 		return nil, err
 	}
-
-	return b, nil
+	if !receiveOnly {
+		b.tx, err = u.Out(out[2]) // MT_EP_OUT_AC_BE
+	}
+	return b, err
 }
 
 func (b *usbBus) read(reg uint16) (uint32, error) {

@@ -248,6 +248,7 @@ func (mod *WiFiModule) setRadioChannel(channel int) (map[string]any, error) {
 		return nil, fmt.Errorf("selected AP is on channel %d: clear the AP selection before pinning channel %d", mod.stickChan, channel)
 	}
 	if err := monitor.radio.SetChannel(channel); err != nil {
+		mod.State.Store("channel", network.NO_CHANNEL)
 		return nil, fmt.Errorf("%s: tuning to channel %d: %w", monitor.radio.Name(), channel, err)
 	}
 	mod.State.Store("channel", channel)

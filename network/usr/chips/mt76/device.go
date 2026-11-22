@@ -62,16 +62,11 @@ func (d *Driver) Prepare(ctx context.Context, usb *usr.USB, progress usr.Progres
 	}
 
 	progress(0.3, "uploading firmware")
-	if d.receiveOnly {
-		err = b.startMonitorFirmware(ctx)
-		if err == nil {
-			d.monitorMCU = &mt76x02USB{USB: usb, response: b.response, command: b.fw}
-			_, err = d.monitorMCU.mcu(ctx, 1, mcuPair(1, 1), false)
-		}
-	} else {
-		err = d.loadFirmware()
+	if err := b.startFirmware(ctx, b.fw); err != nil {
+		return err
 	}
-	if err != nil {
+	d.monitorMCU = &mt76x02USB{USB: usb, response: b.response, command: b.fw}
+	if _, err := d.monitorMCU.mcu(ctx, 1, mcuPair(1, 1), false); err != nil {
 		return err
 	}
 
@@ -95,7 +90,7 @@ func (d *Driver) Open(ctx context.Context) error {
 	}
 	d.frames = make(chan usr.Frame, 64)
 	d.done = make(chan struct{})
-	go d.rxLoop()
+	go d.rxLoop(d.bus.(*usbBus).rx)
 
 	return nil
 }
@@ -153,19 +148,19 @@ func (d *Driver) stopMonitor() error {
 }
 
 // rxLoop reads bulk transfers and decodes them into frames.
-func (d *Driver) rxLoop() {
+func (d *Driver) rxLoop(rx bulkReader) {
 	defer close(d.done)
 	defer close(d.frames)
 
-	b := d.bus.(*usbBus)
 	buf := make([]byte, 8192)
 
 	for {
-		n, err := b.rx.ReadContext(d.ctx, buf)
+		tune := d.channel.Load()
+		n, err := rx.ReadContext(d.ctx, buf)
 		if err != nil {
 			return
 		}
-		if n < 4+rxwiSize+rxdSize {
+		if tune == nil || tune != d.channel.Load() || n < 4+rxwiSize+rxdSize {
 			continue
 		}
 
@@ -176,7 +171,7 @@ func (d *Driver) rxLoop() {
 
 			frame := usr.Frame{
 				MPDU:  bytes.Clone(f.MPDU),
-				Freq:  usr.ChannelFreq(int(d.channel.Load())),
+				Freq:  usr.ChannelFreq(*tune),
 				RSSI:  d.signal7601(f),
 				Rate:  phyRate(f.Phy),
 				L2Pad: f.L2Pad,

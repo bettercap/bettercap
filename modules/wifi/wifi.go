@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bettercap/bettercap/v2/modules/utils"
@@ -66,7 +67,7 @@ type WiFiModule struct {
 	fakeAuthSilent  bool
 	filterProbeSTA  *regexp.Regexp
 	filterProbeAP   *regexp.Regexp
-	apRunning       bool
+	apRunning       atomic.Bool
 	showManuf       bool
 	apConfig        packets.Dot11ApConfig
 	probeMac        net.HardwareAddr
@@ -90,7 +91,6 @@ func NewWiFiModule(s *session.Session) *WiFiModule {
 		hopChanges:      make(chan bool, 1),
 		ap:              nil,
 		skipBroken:      true,
-		apRunning:       false,
 		deauthSkip:      []net.HardwareAddr{},
 		deauthSilent:    false,
 		deauthOpen:      false,
@@ -562,8 +562,11 @@ func (mod *WiFiModule) supportedFrequencies() ([]int, error) {
 // requiresInjection fails when the configured radio cannot transmit, instead
 // of accepting the command and then logging an error for every frame.
 func (mod *WiFiModule) requiresInjection(what string) error {
-	if mod.radio != nil && !mod.radio.Caps().Inject {
-		return fmt.Errorf("%s: "+errNoRadioInjection, what, mod.radio.Caps())
+	if mod.source != "" || mod.radio == nil {
+		return fmt.Errorf("%s requires a live Wi-Fi radio: %w", what, errors.ErrUnsupported)
+	}
+	if caps := mod.radio.Caps(); !caps.Inject {
+		return fmt.Errorf("%s: "+errNoRadioInjection+": %w", what, caps, errors.ErrUnsupported)
 	}
 
 	return nil
@@ -601,25 +604,40 @@ func (mod *WiFiModule) setFrequenciesLocked(freqs []int) {
 	mod.Info("channels: %v", channels)
 }
 
-// Keep the numeric 0=auto convention for existing configurations. An explicit
-// unit distinguishes fixed zero when a runtime power request is saved.
-func startupTxPower(value string, usb bool) (dbm int, apply bool, err error) {
-	switch value {
-	case "default":
-		return 30, !usb, nil
-	case "auto":
-		return 0, false, nil
+type powerMode uint8
+
+const (
+	leavePower powerMode = iota
+	autoPower
+	fixedPower
+)
+
+func startupTxPower(value string, usb bool) (int, powerMode, error) {
+	if value == "default" {
+		if usb {
+			return 0, leavePower, nil
+		}
+		return 30, fixedPower, nil
 	}
-	dbm, err = strconv.Atoi(strings.TrimSuffix(value, "dBm"))
+	if value == "auto" {
+		return 0, autoPower, nil
+	}
+	dbm, err := strconv.Atoi(strings.TrimSuffix(value, "dBm"))
 	if err != nil {
-		return 0, false, err
+		return 0, leavePower, err
 	}
-	return dbm, dbm > 0 || (usb && dbm < 0) || strings.HasSuffix(value, "dBm"), nil
+	if dbm == 0 && !strings.HasSuffix(value, "dBm") {
+		return 0, autoPower, nil
+	}
+	return dbm, fixedPower, nil
 }
 
 func (mod *WiFiModule) Configure() error {
 	mod.lifecycle.Lock()
 	defer mod.lifecycle.Unlock()
+	if mod.Running() {
+		return session.ErrAlreadyStarted(mod.Name())
+	}
 	return mod.configureLocked()
 }
 
@@ -661,40 +679,29 @@ func (mod *WiFiModule) configureLocked() (err error) {
 	if err != nil {
 		return err
 	}
-	dbm, applyTxPower, err := startupTxPower(setting, network.IsUserlandSpec(ifName))
+	dbm, mode, err := startupTxPower(setting, network.IsUserlandSpec(ifName))
 	if err != nil {
 		return err
 	}
 
-	if mod.source == "" {
-		// A previous Configure (recon off then an attack, or a failed
-		// start) may have left a radio claimed; release it before
-		// creating a new one or a userland device cannot be claimed twice.
-		if mod.radio != nil {
-			_ = mod.radio.Close()
-			mod.radio = nil
+	mod.closeCaptureLocked()
+	defer func() {
+		if err != nil {
+			mod.closeCaptureLocked()
 		}
+	}()
 
+	if mod.source == "" {
 		if mod.radio, err = network.NewRadio(ifName); err != nil {
 			return err
 		} else if err = mod.radio.Prepare(); err != nil {
-			mod.radio = nil
 			return err
 		}
 
-		mod.handle = nil
-		defer func() {
-			if err != nil {
-				if mod.handle != nil {
-					mod.handle.Close()
-					mod.handle = nil
-				}
-				_ = mod.radio.Close()
-				mod.radio = nil
-			}
-		}()
 		mod.iface = mod.radio.Endpoint()
 		ifName = mod.radio.Name()
+	} else if ifName == mod.Session.Interface.Name() {
+		mod.iface = mod.Session.Interface
 	} else if mod.iface, err = network.FindInterface(ifName); err != nil {
 		return fmt.Errorf("could not find interface %s: %v", ifName, err)
 	} else if mod.iface == nil {
@@ -708,9 +715,11 @@ func (mod *WiFiModule) configureLocked() (err error) {
 	}
 
 	if mod.source != "" {
-		if mod.handle, err = pcap.OpenOffline(mod.source); err != nil {
-			return fmt.Errorf("error while opening file %s: %s", mod.source, err)
+		handle, err := pcap.OpenOffline(mod.source)
+		if err != nil {
+			return fmt.Errorf("error while opening file %s: %w", mod.source, err)
 		}
+		mod.handle = handle
 	} else {
 		if mod.region != "" {
 			if err := mod.radio.SetRegion(mod.region); err != nil {
@@ -720,15 +729,22 @@ func (mod *WiFiModule) configureLocked() (err error) {
 			}
 		}
 
-		if applyTxPower {
-			if err := mod.radio.SetTxPower(dbm); err != nil {
-				if network.IsUserlandSpec(ifName) {
-					return fmt.Errorf("%s: setting startup TX power to %d dBm: %w", ifName, dbm, err)
-				}
-				mod.Warning("could not set interface %s txpower to %d, 'Set Tx Power' requests not supported: %v", ifName, dbm, err)
-			} else {
-				mod.Debug("interface %s txpower set to %d", ifName, dbm)
+		var powerErr error
+		switch mode {
+		case autoPower:
+			// A newly prepared USB driver starts with factory power, including
+			// drivers that have no programmable TX power control.
+			if !network.IsUserlandSpec(ifName) {
+				powerErr = mod.radio.SetTxPowerAuto()
 			}
+		case fixedPower:
+			powerErr = mod.radio.SetTxPower(dbm)
+		}
+		if powerErr != nil {
+			if network.IsUserlandSpec(ifName) || mode == autoPower {
+				return fmt.Errorf("%s: applying startup TX power %s: %w", ifName, setting, powerErr)
+			}
+			mod.Warning("could not set interface %s txpower to %d dBm: %v", ifName, dbm, powerErr)
 		}
 
 		if mod.handle, err = mod.radio.Open(); err != nil {
@@ -844,12 +860,17 @@ func (mod *WiFiModule) Start() error {
 		return err
 	}
 
+	return mod.startCaptureLocked()
+}
+
+func (mod *WiFiModule) startCaptureLocked() error {
 	mod.SetPrompt(wifiPrompt)
 	ctx, cancel := context.WithCancel(context.Background())
 	mod.stopCapture = cancel
 	if mod.source == "" {
 		mod.usbMonitor = newUSBMonitor(ctx, mod.radio, mod.handle)
 	}
+	liveUSB := mod.usbMonitor != nil
 	src := gopacket.NewPacketSource(mod.handle, mod.handle.LinkType())
 
 	mod.reads.Add(1)
@@ -871,6 +892,9 @@ func (mod *WiFiModule) Start() error {
 				return
 			case p, ok := <-capture:
 				if !ok {
+					if liveUSB {
+						go mod.stopCaptureSession(ctx)
+					}
 					return
 				}
 				packet = p
@@ -883,7 +907,7 @@ func (mod *WiFiModule) Start() error {
 			// perform initial dot11 parsing and layers validation
 			if ok, radiotap, dot11 := packets.Dot11Parse(packet); ok {
 				// check FCS checksum
-				if mod.skipBroken && !dot11.ChecksumValid() {
+				if mod.skipBroken && (radioTapValues(radiotap).Flags.BadFCS() || !dot11.ChecksumValid()) {
 					mod.Debug("skipping dot11 packet with invalid checksum.")
 					continue
 				}
@@ -902,11 +926,7 @@ func (mod *WiFiModule) Start() error {
 		mod.reads.Done()
 		cancel()
 		mod.usbMonitor = nil
-		mod.handle.Close()
-		if mod.radio != nil {
-			_ = mod.radio.Close()
-			mod.radio = nil
-		}
+		mod.closeCaptureLocked()
 	}
 	return err
 }
@@ -921,6 +941,7 @@ func (mod *WiFiModule) stopLocked() error {
 	mod.SetPrompt(session.DefaultPromptMonitor)
 	mod.usbMonitor = nil
 	if err := mod.SetRunning(false, nil); err != nil {
+		mod.closeCaptureLocked()
 		return err
 	}
 	mod.stopCapture()
@@ -928,10 +949,17 @@ func (mod *WiFiModule) stopLocked() error {
 	// longer than the generic SetRunning callback timeout.
 	mod.writes.Wait()
 	mod.reads.Wait()
-	mod.handle.Close()
+	mod.closeCaptureLocked()
+	return nil
+}
+
+func (mod *WiFiModule) closeCaptureLocked() {
+	if mod.handle != nil {
+		mod.handle.Close()
+		mod.handle = nil
+	}
 	if mod.radio != nil {
 		_ = mod.radio.Close()
 		mod.radio = nil
 	}
-	return nil
 }

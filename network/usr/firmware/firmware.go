@@ -7,7 +7,6 @@
 //
 //	BETTERCAP_WIFI_FIRMWARE=/path/to/file.bin   (single file override)
 //	BETTERCAP_WIFI_FIRMWARE_DIR=/some/dir        (directory searched first)
-//	./<name>, ./<vendor>/<name>
 //	/lib/firmware[/<vendor>]/<name>
 //	/usr/lib/firmware[/<vendor>]/<name>
 //	/usr/local/share/bettercap[/<vendor>]/<name>
@@ -39,9 +38,7 @@ func Load(name string, embedded []byte, vendor string) (*Image, error) {
 	var dirs []string
 	if override := os.Getenv("BETTERCAP_WIFI_FIRMWARE"); override != "" {
 		if filepath.Base(override) == name {
-			if img, err := readImage(override); err == nil {
-				return img, nil
-			}
+			return readImage(override)
 		} else {
 			dirs = append(dirs, override)
 		}
@@ -100,7 +97,7 @@ func searchPaths(dirs []string, vendor string, names []string) []string {
 	if dir := os.Getenv("BETTERCAP_WIFI_FIRMWARE_DIR"); dir != "" {
 		dirs = append(dirs, dir)
 	}
-	dirs = append(dirs, ".", "/lib/firmware", "/usr/lib/firmware", "/usr/local/share/bettercap")
+	dirs = append(dirs, "/lib/firmware", "/usr/lib/firmware", "/usr/local/share/bettercap")
 	if dir, err := os.UserConfigDir(); err == nil {
 		dirs = append(dirs, filepath.Join(dir, "bettercap"))
 	}

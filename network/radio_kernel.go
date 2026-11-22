@@ -60,6 +60,10 @@ func (r *kernelRadio) SetTxPower(txpower int) error {
 	return SetInterfaceTxPower(r.name, txpower)
 }
 
+func (r *kernelRadio) SetTxPowerAuto() error {
+	return setInterfaceTxPower(r.name, nil)
+}
+
 func (r *kernelRadio) SetRegion(region string) error {
 	return SetWiFiRegion(region)
 }

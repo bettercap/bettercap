@@ -187,7 +187,7 @@ func (d *Driver) supportedChannels() []int {
 
 	dualBand := d.rfRev == rt2860RF2850 || d.rfRev == rt2860RF2750 || d.rfRev == rt3070RF3052
 
-	for i := range rf2850 {
+	for i := range d.tuningTableSize() {
 		ch := int(rf2850[i].channel)
 		if ch <= 14 || dualBand {
 			chans = append(chans, ch)

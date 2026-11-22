@@ -12,7 +12,7 @@ import (
 	"github.com/evilsocket/islazy/tui"
 )
 
-var errNoRecon = errors.New("Module wifi.ap requires module wifi.recon to be activated.")
+var errNoRecon = errors.New("this command requires wifi.recon on")
 
 func (mod *WiFiModule) parseApConfig() (err error) {
 	var bssid string
@@ -31,6 +31,8 @@ func (mod *WiFiModule) parseApConfig() (err error) {
 }
 
 func (mod *WiFiModule) startAp() error {
+	mod.lifecycle.Lock()
+	defer mod.lifecycle.Unlock()
 	if err := mod.requiresInjection("wifi.ap"); err != nil {
 		return err
 	}
@@ -38,15 +40,12 @@ func (mod *WiFiModule) startAp() error {
 	// we need channel hopping and packet injection for this
 	if !mod.Running() {
 		return errNoRecon
-	} else if mod.apRunning {
+	} else if mod.apRunning.Swap(true) {
 		return session.ErrAlreadyStarted(mod.Name())
 	}
 
-	go func() {
-		mod.apRunning = true
-		defer func() {
-			mod.apRunning = false
-		}()
+	mod.writes.Go(func() {
+		defer mod.apRunning.Store(false)
 
 		enc := tui.Yellow("WPA2")
 		if !mod.apConfig.Encryption {
@@ -59,9 +58,6 @@ func (mod *WiFiModule) startAp() error {
 			enc)
 
 		for seqn := uint16(0); mod.Running(); seqn++ {
-			mod.writes.Add(1)
-			defer mod.writes.Done()
-
 			if err, pkt := packets.NewDot11Beacon(mod.apConfig, seqn); err != nil {
 				mod.Error("could not create beacon packet: %s", err)
 			} else {
@@ -70,7 +66,7 @@ func (mod *WiFiModule) startAp() error {
 
 			time.Sleep(100 * time.Millisecond)
 		}
-	}()
+	})
 
 	return nil
 }

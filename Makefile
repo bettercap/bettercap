@@ -17,9 +17,20 @@ resources: network/manuf.go
 network/manuf.go:
 	@python3 ./network/make_manuf.py
 
-install:
-	@mkdir -p $(DESTDIR)$(PREFIX)/share/bettercap/caplets
-	@cp bettercap $(DESTDIR)$(PREFIX)/bin/
+FIRMWARE_NOTICES ?= build/firmware-notices
+FIRMWARE_LICENSES := $(wildcard network/usr/chips/*/firmware/LICENSE)
+
+firmware-notices:
+	@mkdir -p "$(FIRMWARE_NOTICES)"
+	@for license in $(FIRMWARE_LICENSES); do \
+		family=$${license#network/usr/chips/}; family=$${family%%/*}; \
+		cp "$$license" "$(FIRMWARE_NOTICES)/$$family-LICENSE" || exit 1; \
+	done
+
+install: firmware-notices
+	@mkdir -p "$(DESTDIR)$(PREFIX)/bin" "$(DESTDIR)$(PREFIX)/share/bettercap/firmware-notices" "$(DESTDIR)$(PREFIX)/share/bettercap/caplets"
+	@cp "$(FIRMWARE_NOTICES)"/* "$(DESTDIR)$(PREFIX)/share/bettercap/firmware-notices/"
+	@cp bettercap "$(DESTDIR)$(PREFIX)/bin/"
 
 docker:
 	@docker build -t bettercap:latest .
@@ -47,6 +58,6 @@ build-arm64: clean
 		.
 
 sync-arm64:
-	rsync -rvzc ./bettercap pi@10.0.0.2:/home/pi/
+	rsync -rvzc ./bettercap ./firmware-notices pi@10.0.0.2:/home/pi/
 
-.PHONY: all build build_with_race_detector resources install docker test html_coverage benchmark fmt clean
+.PHONY: firmware-notices all build build_with_race_detector resources install docker test html_coverage benchmark fmt clean

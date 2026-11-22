@@ -151,3 +151,27 @@ func TestExternalPairDistinctOverrides(t *testing.T) {
 		t.Fatal("accepted ambiguous file override")
 	}
 }
+
+func TestWorkingDirectoryNeedsExplicitOptIn(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const name = "bettercap-test-shadow.bin"
+	if err := os.WriteFile(name, []byte("cwd"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BETTERCAP_WIFI_FIRMWARE", "")
+	t.Setenv("BETTERCAP_WIFI_FIRMWARE_DIR", "")
+	if img, err := Load(name, []byte("builtin"), ""); err != nil || img.Source != "embedded" {
+		t.Fatalf("implicit local firmware: %+v, %v", img, err)
+	}
+	if _, err := LoadExternal("", name); err == nil {
+		t.Fatal("external loader used the working directory")
+	}
+	t.Setenv("BETTERCAP_WIFI_FIRMWARE_DIR", ".")
+	if img, err := Load(name, nil, ""); err != nil || string(img.Data) != "cwd" {
+		t.Fatalf("explicit local firmware: %+v, %v", img, err)
+	}
+	t.Setenv("BETTERCAP_WIFI_FIRMWARE", filepath.Join(t.TempDir(), name))
+	if _, err := Load(name, []byte("builtin"), ""); !os.IsNotExist(err) {
+		t.Fatalf("missing explicit override: %v", err)
+	}
+}

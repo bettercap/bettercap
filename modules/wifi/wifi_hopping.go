@@ -32,6 +32,7 @@ func (mod *WiFiModule) hopUnlocked(channel int) (mustStop bool) {
 	// mod.Debug("hopping on channel %d", channel)
 
 	if err := mod.radio.SetChannel(channel); err != nil {
+		mod.State.Store("channel", network.NO_CHANNEL)
 		// check if the device has been disconnected
 		if !mod.radio.Healthy() {
 			mod.Error("interface %s disconnected, stopping module", mod.iface.Name())
@@ -88,7 +89,26 @@ func (mod *WiFiModule) hopNext(index int) (next int, delay time.Duration, stop b
 	if channel == 0 {
 		channel = network.Dot11Freq2Chan(mod.frequencies[index])
 	}
-	return (index + 1) % n, delay, mod.hopUnlocked(channel)
+	next = (index + 1) % n
+	if _, usb := mod.radio.(diagnosticRadio); usb {
+		if !mod.radio.Healthy() {
+			return next, delay, true
+		}
+		if current, _ := mod.State.Load("channel"); current == channel {
+			return next, delay, false
+		}
+	}
+	return next, delay, mod.hopUnlocked(channel)
+}
+
+// Readers schedule this after returning from their loop. Stop joins those
+// readers, and a canceled context identifies an old session after a reopen.
+func (mod *WiFiModule) stopCaptureSession(ctx context.Context) {
+	mod.lifecycle.Lock()
+	defer mod.lifecycle.Unlock()
+	if ctx.Err() == nil {
+		_ = mod.stopLocked()
+	}
 }
 
 func (mod *WiFiModule) channelHopper(ctx context.Context) {
@@ -97,15 +117,7 @@ func (mod *WiFiModule) channelHopper(ctx context.Context) {
 	for ctx.Err() == nil && mod.Running() {
 		next, delay, stop := mod.hopNext(index)
 		if stop {
-			// Stop waits for the hopper too. A late disconnect must not
-			// stop a monitor the operator has since reopened.
-			go func() {
-				mod.lifecycle.Lock()
-				defer mod.lifecycle.Unlock()
-				if ctx.Err() == nil {
-					_ = mod.stopLocked()
-				}
-			}()
+			go mod.stopCaptureSession(ctx)
 			return
 		}
 		select {

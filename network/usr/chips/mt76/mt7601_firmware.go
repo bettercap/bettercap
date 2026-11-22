@@ -10,7 +10,7 @@ import (
 
 // The MT7601 boot ROM accepts DMA data records on its in-band command pipe.
 // ILM and DLM have different destinations. The reset vector goes over endpoint zero.
-func (b *usbBus) startMonitorFirmware(ctx context.Context) error {
+func (b *usbBus) startFirmware(ctx context.Context, pipe bulkWriter) error {
 	if err := b.write(MTW_USB_DMA_CFG, MTW_USB_TX_EN|MTW_USB_RX_EN); err != nil {
 		return err
 	}
@@ -22,7 +22,7 @@ func (b *usbBus) startMonitorFirmware(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return b.boot7601(ctx, img.Data, b.fw)
+	return b.boot7601(ctx, img.Data, pipe)
 }
 
 func (b *usbBus) boot7601(ctx context.Context, image []byte, pipe bulkWriter) error {

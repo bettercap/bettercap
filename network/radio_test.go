@@ -31,7 +31,7 @@ func TestParseUserlandSpec(t *testing.T) {
 		t.Errorf("usb:148f:3070: got %04x:%04x %v", vid, pid, err)
 	}
 
-	for _, spec := range []string{"wlan0", "usb:", "usb:zzzz", "usbx"} {
+	for _, spec := range []string{"wlan0", "usb:", "usb:zzzz", "usbx", "usb:148f:30700", "usb:0000:1234", "usb:148:3070", "usb:+148:3070", "usb:148f:3070:x", "usb-1", "usb1x"} {
 		if _, _, _, err := ParseUserlandSpec(spec); err == nil {
 			t.Errorf("%q should not parse", spec)
 		}

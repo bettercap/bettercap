@@ -62,23 +62,29 @@ func TestAttachedRadiosAndSelectors(t *testing.T) {
 		t.Fatalf("found %v, attempted %d opens, err %v", found, scan.opens, err)
 	}
 	for i, desc := range []int{2, 3, 0} {
-		device, err := (&radio{index: i}).selectAttached(found)
+		device, err := (&radio{index: i}).selectAttached(found, err)
 		if err != nil || device.Index != i || !device.matches(&scan.descs[desc]) {
 			t.Fatalf("usb%d selected %+v: %v", i, device, err)
 		}
 	}
-	device, err := (&radio{filtVID: 0x1234, filtPID: 0x5678}).selectAttached(found)
+	device, err := (&radio{byID: true, filtVID: 0x1234, filtPID: 0x5678}).selectAttached(found, err)
 	if err != nil || device.Index != 1 || device.Name != "first family" {
 		t.Fatalf("VID:PID selected %+v: %v", device, err)
 	}
-	if _, err := (&radio{index: 3}).selectAttached(found); err == nil {
+	if _, err := (&radio{index: 3}).selectAttached(found, err); err == nil {
 		t.Fatal("unavailable index accepted")
 	}
-	if _, err := (&radio{filtVID: 1, filtPID: 2}).selectAttached(found); !errors.Is(err, ErrNotSupported) {
+	if _, err := (&radio{byID: true, filtVID: 1, filtPID: 2}).selectAttached(found, err); !errors.Is(err, ErrNotSupported) {
 		t.Fatalf("unsupported VID:PID: %v", err)
 	}
 	scan.err = errors.New("unreadable descriptor")
 	found, err = attachedRadios(scan)
+	if _, selectErr := (&radio{index: 1}).selectAttached(found, err); !errors.Is(selectErr, scan.err) {
+		t.Fatalf("partial scan accepted index: %v", selectErr)
+	}
+	if d, selectErr := (&radio{byID: true, filtVID: 0x1234, filtPID: 0x5678}).selectAttached(found, err); selectErr != nil || d.PID != 0x5678 {
+		t.Fatalf("explicit ID on partial scan: %+v %v", d, selectErr)
+	}
 	if len(found) != 3 || !errors.Is(err, scan.err) {
 		t.Fatalf("partial scan: %v %v", found, err)
 	}

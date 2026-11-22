@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -30,6 +31,7 @@ type testMonitor struct {
 	writeErr error
 }
 
+func (*testMonitor) Healthy() bool  { return true }
 func (*testMonitor) Close() error   { return nil }
 func (*testMonitor) Name() string   { return "usb1" }
 func (*testMonitor) Info() usr.Info { return usr.Info{Name: "test adapter"} }
@@ -323,7 +325,14 @@ func TestStopWaitsForUSBWrite(t *testing.T) {
 
 type hoppingMonitor struct {
 	testMonitor
-	hops []int
+	hops         []int
+	healthChecks atomic.Int64
+	unplugged    atomic.Bool
+}
+
+func (r *hoppingMonitor) Healthy() bool {
+	r.healthChecks.Add(1)
+	return !r.unplugged.Load()
 }
 
 func (r *hoppingMonitor) SetChannel(channel int) error {
@@ -371,13 +380,18 @@ func TestPinWithRunningHopper(t *testing.T) {
 		if err != nil || state["frequency_mhz"] != 5190 {
 			t.Fatalf("pin: %v, %v", state, err)
 		}
+		synctest.Wait()
+		checks := r.healthChecks.Load()
 		time.Sleep(4 * mod.hopPeriod)
 		synctest.Wait()
+		if r.healthChecks.Load() <= checks {
+			t.Fatal("pinned receiver health was not checked")
+		}
 		state, err = mod.showRadioChannel()
 		if err != nil || state["channel"] != 38 || state["frequency_mhz"] != 5190 {
 			t.Fatalf("channel readback: %v, %v", state, err)
 		}
-		if len(r.hops[first:]) < 3 || len(mod.frequencies) != 1 || mod.frequencies[0] != 5190 {
+		if len(r.hops[first:]) != 1 || len(mod.frequencies) != 1 || mod.frequencies[0] != 5190 {
 			t.Fatalf("hops %v, frequencies %v", r.hops[first:], mod.frequencies)
 		}
 		for _, ch := range r.hops[first:] {
@@ -385,6 +399,11 @@ func TestPinWithRunningHopper(t *testing.T) {
 				t.Fatalf("stale hop to %d after pin", ch)
 			}
 		}
+		r.unplugged.Store(true)
+		if _, _, stop := mod.hopNext(0); !stop || len(r.hops[first:]) != 1 {
+			t.Fatal("unplugged pinned receiver retuned or kept running")
+		}
+
 	})
 }
 
@@ -416,7 +435,8 @@ func TestConcurrentRadioPowerSettings(t *testing.T) {
 	})
 	wg.Wait()
 	_, saved := s.Env.Get("wifi.txpower")
-	dbm, apply, err := startupTxPower(saved, true)
+	dbm, mode, err := startupTxPower(saved, true)
+	apply := mode == fixedPower
 	if err != nil || apply != (r.power.Mode == "fixed") || (apply && dbm != *r.power.DBM) {
 		t.Fatalf("saved %q, hardware %+v, err %v", saved, r.power, err)
 	}
@@ -427,16 +447,17 @@ func TestStartupTxPower(t *testing.T) {
 		value string
 		usb   bool
 		dbm   int
-		apply bool
+		mode  powerMode
 	}{
-		{"default", true, 30, false}, {"default", false, 30, true},
-		{"0", true, 0, false}, {"auto", true, 0, false}, {"0dBm", true, 0, true},
-		{"30", true, 30, true}, {"15", false, 15, true},
+		{"default", true, 0, leavePower}, {"default", false, 30, fixedPower},
+		{"0", true, 0, autoPower}, {"auto", true, 0, autoPower}, {"0dBm", true, 0, fixedPower},
+		{"0", false, 0, autoPower}, {"auto", false, 0, autoPower}, {"0dBm", false, 0, fixedPower},
+		{"30", true, 30, fixedPower}, {"15", false, 15, fixedPower},
 	} {
 		t.Run(test.value+"/usb="+strconv.FormatBool(test.usb), func(t *testing.T) {
-			dbm, apply, err := startupTxPower(test.value, test.usb)
-			if err != nil || dbm != test.dbm || apply != test.apply {
-				t.Fatalf("got %d, %t, %v", dbm, apply, err)
+			dbm, mode, err := startupTxPower(test.value, test.usb)
+			if err != nil || dbm != test.dbm || mode != test.mode {
+				t.Fatalf("got %d, %d, %v", dbm, mode, err)
 			}
 		})
 	}
