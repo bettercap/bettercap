@@ -56,7 +56,7 @@ func (o *options8922AU) run(fs *flag.FlagSet, duration time.Duration) (bool, err
 			stage := "WLAN and baseband booted"
 			if o.phy {
 				boot = rtw89.BootPHY
-				stage = "MAC, baseband and RF tables programmed"
+				stage = "MAC and RF programmed, channel 36 and 1 synthesizers verified"
 			}
 			f, err := boot(ctx, u)
 			if err != nil {

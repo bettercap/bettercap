@@ -197,9 +197,10 @@ type radioState struct {
 	firmware bundle
 	commands firmwareCommands
 	tables   phyTables
+	gain     rxGain
 }
 
-func (r *registers) start(board Board, write writeFirmware) (*radioState, error) {
+func (r *registers) prepareBoard(board Board, write writeFirmware) (*radioState, error) {
 	s := &radioState{board: board, commands: firmwareCommands{r: r, write: write}}
 	r.powerOn(board.Cut)
 	s.cut = r.firmwareCut(board.Cut)
@@ -217,26 +218,36 @@ func (r *registers) start(board Board, write writeFirmware) (*radioState, error)
 	if err != nil {
 		return nil, err
 	}
-	r.powerOff()
-	if r.err != nil {
-		return nil, r.err
+	report := r.phyCapability(0)
+	r.phyCapability(1)
+	s.factory.RXNSS = byte(report[0] >> 16)
+	if s.factory.RXNSS == 0 || s.factory.RXNSS > 2 {
+		s.factory.RXNSS = 2
 	}
-	r.powerOn(s.cut)
-	r.write(R_BE_SCOREBOARD+3, 1, MAC_AX_NOTIFY_TP_MAJOR)
-	r.powerCMACs()
-	r.startFirmware(s.firmware, true, write)
+	r.powerOff()
 	if r.err != nil {
 		return nil, r.err
 	}
 	return s, nil
 }
+func (s *radioState) startOperational() {
+	r := s.commands.r
+	r.powerOn(s.cut)
+	r.write(R_BE_SCOREBOARD+3, 1, MAC_AX_NOTIFY_TP_MAJOR)
+	r.powerCMACs()
+	r.startFirmware(s.firmware, true, s.commands.write)
+}
 
-func (s *radioState) programPHY() error {
-	var err error
-	s.tables, err = s.firmware.phyTables(s.factory.RFE, s.cut, s.board.AnalogID)
+func (s *radioState) loadTables() error {
+	tables, err := s.firmware.phyTables(s.factory.RFE, s.cut, s.board.AnalogID)
 	if err != nil {
 		return err
 	}
+	s.tables, s.gain = tables, decodeGain(tables.gain)
+	return nil
+}
+
+func (s *radioState) programPHY() error {
 	h := &s.commands
 	r := h.r
 	h.initMAC(s.cut)
@@ -244,18 +255,39 @@ func (s *radioState) programPHY() error {
 	r.baseband(s.tables.bb, 1)
 	r.basebandPostInit()
 	h.radioTables(&s.tables)
+	s.coexistInit()
+	r.receiverDefaults(&s.factory)
+	r.radioCalibrationClocks()
 	r.nctl(s.tables.nctl)
+	r.receiverPaths(&s.factory)
 	return r.err
 }
 
 func (r *registers) bootCheck(board Board, write writeFirmware, includePHY bool) (factory Factory, err error) {
 	defer func() { err = errors.Join(err, r.shutdown()) }()
-	s, err := r.start(board, write)
+	s, err := r.prepareBoard(board, write)
 	if err != nil {
 		return factory, err
 	}
 	if includePHY {
+		if err := s.loadTables(); err != nil {
+			return s.factory, err
+		}
+	}
+	s.startOperational()
+	if err = r.err; err == nil && includePHY {
 		err = s.programPHY()
+		for _, n := range []int{36, 1} {
+			if err != nil {
+				break
+			}
+			ch, _ := channelFor(n)
+			for phy := range 2 {
+				s.tunePHY(ch, phy, true)
+			}
+			r.synthReadback(ch)
+			err = r.err
+		}
 	}
 	return s.factory, err
 }
@@ -265,7 +297,7 @@ func (r *registers) bootCheck(board Board, write writeFirmware, includePHY bool)
 func Boot(ctx context.Context, u *usr.USB) (Factory, error) { return diagnostic(ctx, u, false) }
 
 // BootPHY also programs the MACs and both RF paths with the factory-selected
-// register tables and transfers their shadow copies to firmware.
+// register tables and checks both synthesizers on channels 36 and 1.
 func BootPHY(ctx context.Context, u *usr.USB) (Factory, error) { return diagnostic(ctx, u, true) }
 
 func diagnostic(ctx context.Context, u *usr.USB, includePHY bool) (Factory, error) {

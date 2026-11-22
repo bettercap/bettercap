@@ -4,7 +4,7 @@ Hand-off document for `feature/radio`. It describes what exists, what was
 verified on hardware, what is still missing, and how to add the next card
 without re-deriving any of it.
 
-Last updated after the MT7921AU and MT7925AU monitor ports.
+Last updated after registering the RTL8922AU monitor driver.
 
 ## Scope of the branch
 
@@ -46,6 +46,7 @@ modules/wifi            existing module, unchanged commands/events/REST/caplets
                  ├─ rtl8187/         firmware-free Realtek RTL8187L/B
                  ├─ rtl8812au/       Realtek 8812AU/8821AU, 8188EUS, 8188FTV, 8192CU, 8192EU and 8192FU family receivers
                  ├─ rtw88/           RTL8822BU, RTL8821CU and RTL8822CU monitor receivers
+                 ├─ rtw89/           RTL8922AU monitor receiver
                  └─ all/             blank imports, compiled by default
 cmd/wifiprobe           bring-up/validation tool (prepare, RX, TX counter)
 tools/regtable/         C header -> Go register/table generators
@@ -82,11 +83,11 @@ adding a chip does not touch discovery, handshakes, state, events or REST.
 | Realtek RTL8814AU | `chips/rtl8812au` | 14 USB IDs, cold firmware boot, four-path RF calibration and 20 MHz monitor capture on 39 channels | emulated eFuse, USB 2 and SuperSpeed antenna configurations, firmware DMA, PHY program selection, dual-band capture, hopping, disconnect and warm reopen. Physical verification pending |
 | Realtek RTL8821CU | `chips/rtw88` | 14 USB IDs, vendor-class WLAN selection, firmware 24.8 and single-chain 20 MHz monitor capture on 39 channels | emulated cold boot, antenna switching, hopping, capture, unplug and reopen. PHY programs match 4,096 cut and factory RFE combinations. Physical capture pending |
 | Realtek RTL8822CU | `chips/rtw88` | 7 USB IDs, firmware 9.17, dual-chain 20 MHz monitor capture on 39 channels, board-selected antennas and adaptive gain | emulated cold capture, failed startup and retune, unplug and reopen. All five program tables match the reference. Physical verification pending |
-| Realtek RTL8922AU | `chips/rtw89` | 19 USB IDs, cold and warm WLAN/baseband firmware startup, RF eFuse and BE aggregate reception. Both MACs, baseband, dual RF tables and NCTL programmed. Receiver calibration and monitor tuning pending | USB emulation checks three initial power states, both processors, 710 MAC register bytes and 3,886 PHY writes against the reference. Physical verification pending |
+| Realtek RTL8922AU | `chips/rtw89` | 19 WLAN USB IDs, embedded WLAN and baseband firmware, factory receiver calibration, 20 MHz capture on 39 channels in 2.4 and 5 GHz | USB emulation covers cold boot, channel changes, capture, failed calibration, unplug and reopen. Physical verification pending |
 
 The parity baseline is the 25 chip packages with a `driver.py` in
 [wifit3 at 2a2d91e](https://github.com/derv82/wifit3/tree/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips).
-Twenty-four have Go monitor implementations. Only the RT3070 has a local
+All 25 have Go monitor implementations. Only the RT3070 has a local
 end-to-end hardware capture. USB IDs within a family are counted separately
 from chip packages.
 
@@ -186,7 +187,7 @@ Cross-cutting work after the cards exist:
 - **Windows/macOS CI matrix** for the driver packages once a second platform is
   exercised on hardware.
 
-For RTL8922AU, `wifiprobe -list-rtl8922au` lists attached WLAN adapters. `-inspect-rtl8922au BUS:ADDRESS` reads the chip identity and reports the matching WLAN/baseband image. Add `-timeout 5s` to sample a monitor configured by another session. `-boot-rtl8922au BUS:ADDRESS` starts WLAN, reads the factory configuration, powers up again with both WLAN and baseband firmware, and powers down. `-phy-rtl8922au BUS:ADDRESS` also initializes both MACs and programs the baseband, RF and NCTL tables selected by the board's front end.
+For RTL8922AU, `wifiprobe -list-rtl8922au` lists attached WLAN adapters. `-inspect-rtl8922au BUS:ADDRESS` reads the chip identity and reports the matching WLAN/baseband image. Add `-timeout 5s` to sample a monitor configured by another session. `-boot-rtl8922au BUS:ADDRESS` starts WLAN, reads the factory configuration, powers up again with both WLAN and baseband firmware, and powers down. `-phy-rtl8922au BUS:ADDRESS` also initializes both MACs and programs the baseband, RF and NCTL tables selected by the board's front end, then checks both synthesizers on channels 36 and 1. For normal capture, choose the adapter listed by `wifi.radio.show` and start `wifi.recon`.
 
 For MT7921AU and MT7925AU, select the adapter listed by `wifi.radio.show` to start `wifi.recon`. For standalone tests, `wifiprobe -list-mt792x` lists connected candidate USB addresses. Use `-inspect-mt792x BUS:ADDRESS` to read the silicon revision and power state. Running firmware also reports its factory MAC, receive antennas and bands. Add `-timeout 5s` to sample an already configured monitor. `-boot-mt792x BUS:ADDRESS` checks a cold firmware download, queries the factory capabilities and resets WLAN. On a warm card it queries the resident firmware. The external firmware files are listed in [the MT792x driver notes](chips/mt792x/PROVENANCE.md).
 

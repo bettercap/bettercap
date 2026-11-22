@@ -109,7 +109,7 @@ func TestFactoryPHYBoot(t *testing.T) {
 	}
 	r := registers{ctx: context.Background(), u: &b.u}
 	f, err := r.bootCheck(Board{Cut: 2}, out, true)
-	if err != nil || f.RFE != 1 || commands != 6 || b.mem[R_BE_SCOREBOARD+3] != MAC_AX_NOTIFY_PWR_MAJOR {
+	if err != nil || f.RFE != 1 || commands != 14 || b.mem[R_BE_SCOREBOARD+3] != MAC_AX_NOTIFY_PWR_MAJOR {
 		t.Fatal(f, commands, err)
 	}
 }

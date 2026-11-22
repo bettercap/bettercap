@@ -18,6 +18,7 @@ import (
 type romUSB struct {
 	u      usr.USB
 	mem    map[uint32]byte
+	rf     [2][256]uint32
 	fuse   []byte
 	blocks []int
 	hashes []string
@@ -62,7 +63,26 @@ func newROM(state uint32) *romUSB {
 			b.mem[a+uint32(i)] = v
 		}
 		v := b.get(a)
+		for path := range 2 {
+			if a == CR_BASE_BE+hwsiWrite[path] {
+				b.rf[path][v&255] = unpack(B_HWSI_DATA_VAL, v)
+			}
+			if a == CR_BASE_BE+hwsiRead[path] && v&B_HWSI_ADD_RD != 0 {
+				b.put(CR_BASE_BE+hwsiStatus[path], B_HWSI_VAL_RDONE|b.rf[path][unpack(B_HWSI_ADD_MASK, v)])
+			}
+		}
 		switch a {
+		case R_BE_H2CREG_CTRL:
+			if v&B_BE_H2CREG_TRIGGER != 0 {
+				part := unpack(RTW89_H2CREG_GET_FEATURE_PART_NUM, b.get(R_BE_H2CREG_DATA0))
+				id := uint32(RTW89_FWCMD_C2HREG_FUNC_PHY_CAP)
+				if part == 1 {
+					id = RTW89_FWCMD_C2HREG_FUNC_PHY_CAP_PART1
+				}
+				b.put(R_BE_C2HREG_DATA0, 2<<16|id|4<<8)
+				b.put(R_BE_C2HREG_CTRL, 1)
+				b.put(a, 0)
+			}
 		case R_BE_WLLPS_CTRL:
 			if v&B_BE_FORCE_LEAVE_LPS != 0 {
 				b.put(R_BE_IC_PWR_STATE, b.get(R_BE_IC_PWR_STATE)&^B_BE_WLMAC_PWR_STE_MASK|field(B_BE_WLMAC_PWR_STE_MASK, MAC_AX_MAC_ON))

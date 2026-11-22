@@ -15,12 +15,12 @@ import (
 
 // Factory contains the parts of the factory configuration needed by the two receivers.
 type Factory struct {
-	Address         net.HardwareAddr
-	RFE, CrystalCap byte
-	Gain            [2][5]int8 // 2 GHz OFDM, CCK, 5 GHz low, middle and high
-	GainValid       bool
-	TrimValid       bool
-	PATrim, PADTrim [2]byte
+	Address                net.HardwareAddr
+	RFE, CrystalCap, RXNSS byte
+	Gain                   [2][5]int8 // 2 GHz CCK, OFDM, 5 GHz low, middle and high
+	GainValid              bool
+	TrimValid              bool
+	PATrim, PADTrim        [2]byte
 }
 
 func (r *registers) efuseAccess(cut byte, enable bool) {

@@ -665,6 +665,339 @@ const (
 	WLCPU_RXCH2_QID                         = 0xa
 	WMAC_SPEC_SIFS_CCK                      = 0xa
 	WMAC_SPEC_SIFS_OFDM_1115E               = 0x11
+	BE_WMAC_RFMOD_20M                       = 0x0
+	B_AFEDAC0                               = 0xf8000000
+	B_AFEDAC1                               = 0x7
+	B_BE_BAND_MODE                          = 0x10
+	B_BE_CHECK_CCK_EN                       = 0x1
+	B_BE_CTN_TXEN_ALL_MASK                  = 0x3ffff
+	B_BE_FWD_PPDU_STAT_MASK                 = 0xff
+	B_BE_PPDU_STAT_RPT_EN                   = 0x1
+	B_BE_PRI20_BITMAP_MASK                  = 0xffff0000
+	B_BE_RTS_LIMIT_IN_OFDM6                 = 0x2
+	B_BE_SIFS_MACTXEN_T1_MASK               = 0x7f
+	B_BE_SIFS_MACTXEN_TB_T1_MASK            = 0x7f0000
+	B_BE_WMAC_RFMOD_MASK                    = 0x7
+	B_BK_FC0INV                             = 0x7ffff
+	B_BW40_2XFFT                            = 0x80000000
+	B_CCK_FC0INV                            = 0x7ffff
+	B_CCK_RPL_OFST                          = 0xff
+	B_CFIR_LUT_G3                           = 0x8
+	B_CFIR_LUT_G5                           = 0x20
+	B_CHBW_BW                               = 0x7000
+	B_CHBW_PRICH                            = 0xf00
+	B_CH_IDX_SEG0                           = 0xff0000
+	B_COEF_SEL_EN                           = 0x80000000
+	B_COEF_SEL_IQC_V1                       = 0x3
+	B_COEF_SEL_MDPD_V1                      = 0x300
+	B_DAC_CLK                               = 0xc0000000
+	B_DBCC_EN                               = 0x1
+	B_DBCC_FA                               = 0x1000
+	B_DFS_EN                                = 0x2
+	B_EMLSR_PARM                            = 0xffff000
+	B_ENABLE_CCK                            = 0x20
+	B_FC0                                   = 0x1fff
+	B_FC0_INV                               = 0x7f
+	B_GAIN_MAP0_EN                          = 0x1
+	B_GAIN_MAP1_EN                          = 0x1
+	B_MGAIN_BIAS_BW20                       = 0xf
+	B_MGAIN_BIAS_BW40                       = 0xf0
+	B_NBI_NOTCH_EN                          = 0x1000
+	B_PCOEFF                                = 0xffffff
+	B_PD_ARBITER_OFF                        = 0x80000000
+	B_PD_HIT_DIS                            = 0x200
+	B_RSTB_ASYNC_ALL                        = 0x2
+	B_RXCCA_BE1_DIS                         = 0x1
+	B_S0S1_CSI_WGT_EN                       = 0x1
+	B_SMALLBW                               = 0xc0000000
+	B_TSSI_CONT_EN                          = 0x8
+	B_TXPWR_RST                             = 0x10000
+	CFGCH_BAND0_5G                          = 0x1
+	CFGCH_BAND1_5G                          = 0x1
+	GAIN_OFFSET_2G_CCK                      = 0x0
+	GAIN_OFFSET_2G_OFDM                     = 0x1
+	PPDU_STAT_RPT_VAL                       = 0x6d
+	RR_CFGCH                                = 0x18
+	RR_CFGCH_BAND0                          = 0x300
+	RR_CFGCH_BAND1                          = 0x30000
+	RR_CFGCH_BW_V2                          = 0x1c00
+	RR_CFGCH_CH                             = 0xff
+	RR_CFGCH_V1                             = 0x10018
+	RR_MODOPT                               = 0x1
+	RR_POW                                  = 0xa0
+	RR_POW_SYN_V1                           = 0xf
+	RR_TXG_SEL                              = 0xe0000
+	RTW89_CH_BASE_IDX_5G_FIRST              = 0x2
+	RTW89_CH_BASE_IDX_5G_LAST               = 0x5
+	RTW89_CH_BASE_IDX_MASK                  = 0xf0
+	RTW89_CH_OFFSET_MASK                    = 0xf
+	R_ADC_FIFO_V1                           = 0x10fc
+	R_AFEDAC0                               = 0x2a5c
+	R_AFEDAC1                               = 0x2a60
+	R_ANT_CHBW                              = 0x6b54
+	R_BE_CTN_DRV_TXEN                       = 0x10398
+	R_BE_HW_PPDU_STATUS                     = 0x9c30
+	R_BE_LTPC_T0_PATH0                      = 0xba28
+	R_BE_LTPC_T0_PATH1                      = 0xbb28
+	R_BE_MUEDCA_EN                          = 0x10370
+	R_BE_PPDU_STAT                          = 0x11440
+	R_BE_PREBKF_CFG_1                       = 0x1033c
+	R_BE_TXRATE_CHK                         = 0x10828
+	R_BE_WMAC_RFMOD                         = 0x10010
+	R_BK_FC0INV                             = 0x6758
+	R_CCK_FC0INV                            = 0x675c
+	R_CCK_RPL_OFST                          = 0x6750
+	R_CFIR_LUT                              = 0x8154
+	R_CFIR_LUT_C1                           = 0x8254
+	R_COEF_SEL                              = 0x8104
+	R_COEF_SEL_C1                           = 0x8204
+	R_DAC_CLK                               = 0x625c
+	R_DBCC                                  = 0x6b48
+	R_DBCC_FA                               = 0x703c
+	R_DFS_EN                                = 0x2800
+	R_EMLSR                                 = 0x44
+	R_FC0                                   = 0x6b4c
+	R_FC0INV_SBW                            = 0x6b50
+	R_GAIN_MAP0                             = 0xe44c
+	R_GAIN_MAP1                             = 0xe54c
+	R_MAC_PIN_SEL                           = 0x734
+	R_MGAIN_BIAS                            = 0x672c
+	R_PCOEFF01                              = 0x6684
+	R_PD_ARBITER_OFF                        = 0xc80
+	R_PD_CTRL                               = 0xc3c
+	R_RSTB_ASYNC                            = 0x704
+	R_RXCCA_BE1                             = 0x520
+	R_S0S1_CSI_WGT                          = 0x4d34
+	R_UPD_CLK_ADC                           = 0x700
+	BCN_ERLY_DEF                            = 0xa0
+	BCN_HOLD_DEF                            = 0xc8
+	BCN_INTERVAL                            = 0x64
+	BCN_MASK_DEF                            = 0x0
+	BCN_SETUP_DEF                           = 0x2
+	B_ANT_RX_SG0                            = 0xf
+	B_AX_BCAID_P0_MASK                      = 0x7ff
+	B_AX_BCNERLY_MASK                       = 0xfff
+	B_AX_BCNTX_EN                           = 0x1000
+	B_AX_BCN_MSK_AREA_MASK                  = 0xfff0000
+	B_AX_BCN_SPACE_MASK                     = 0xffff
+	B_AX_BRK_SETUP                          = 0x10000
+	B_AX_BSS_COLOR_PORT_0_MASK              = 0x3f
+	B_AX_DTIM_NUM_MASK                      = 0xff00
+	B_AX_NET_TYPE_MASK                      = 0xc00
+	B_AX_P0MB_ALL_MASK                      = 0xfffffe
+	B_AX_PORT_DROP_4_0_MASK                 = 0x1f0000
+	B_AX_PORT_FUNC_EN                       = 0x4
+	B_AX_RTS_LEN_TH_MASK                    = 0xff
+	B_AX_RTS_TXTIME_TH_MASK                 = 0xff00
+	B_AX_RXBCN_RPT_EN                       = 0x1
+	B_AX_RX_BSSID_FIT_EN                    = 0x10
+	B_AX_TBTTERLY_MASK                      = 0xfff
+	B_AX_TBTT_AGG_NUM_MASK                  = 0xff00
+	B_AX_TBTT_HOLD_MASK                     = 0xfff0000
+	B_AX_TBTT_PROHIB_EN                     = 0x2000
+	B_AX_TBTT_SETUP_MASK                    = 0xff
+	B_AX_TSF_UDT_EN                         = 0x8
+	B_AX_TXBCN_RPT_EN                       = 0x2
+	B_AX_UPD_HGQMD                          = 0x2
+	B_AX_UPD_TIMIE                          = 0x1
+	B_AX_XTAL_SC_MASK                       = 0x7f
+	B_BE_DRV_INFO_PHYRPT_EN                 = 0x1
+	B_BE_HDR_CNV_SZ_MASK                    = 0xc0
+	B_BE_PHY_RPT_SZ_MASK                    = 0x30
+	B_BE_PWR_CTRL_SEL                       = 0x10000
+	B_BE_RX_FLTR_CFG_MASK                   = 0xffc0ffff
+	B_BMODE_PDTH_LIMIT_EN                   = 0x40000000
+	B_BMODE_PDTH_LOWER_BOUND                = 0xff000000
+	B_CCX_EDCCA_OPT_MSK_V1                  = 0xf0
+	B_CCX_EN_MSK                            = 0x1
+	B_CCX_TRIG_OPT_MSK                      = 0x2
+	B_CHINFO_DATA_BITMAP                    = 0x7fffff
+	B_CHINFO_ELM_BITMAP                     = 0x7fffff
+	B_CHINFO_SCAL                           = 0x100
+	B_CHINFO_SEG                            = 0x1ff80
+	B_CHINFO_SEG_LEN                        = 0x7
+	B_CHINFO_SRC                            = 0xc0000000
+	B_CHINFO_TYPE                           = 0x6
+	B_DCFO_OPT_EN_BE                        = 0x20000
+	B_DCFO_WEIGHT_MSK_BE                    = 0xf0000000
+	B_EN_SND_WO_NDP                         = 0x2
+	B_HTMCS_LMT                             = 0x300
+	B_IFS_COLLECT_EN                        = 0x1000
+	B_IFS_T_EN                              = 0x8000
+	B_IFS_T_TH_HIGH                         = 0xffff0000
+	B_IFS_T_TH_LOW                          = 0x7fff
+	B_MAC_SEL                               = 0xe0000
+	B_MEASUREMENT_TRIG_MSK                  = 0x4
+	B_NSS_MAX                               = 0x1c000
+	B_N_USR_MAX                             = 0x3fc0
+	B_RXEHTTB_NSS_MAX                       = 0x1c000
+	B_RXEHT_NSS_MAX                         = 0x1c
+	B_RXEHT_N_USER_MAX                      = 0xff000000
+	B_RX_1RCCA                              = 0x3c000
+	B_SEG0R_PD_LOWER_BOUND                  = 0x7c0
+	B_SEG0R_PD_SR_EN                        = 0x40000000
+	B_STS_DIS_TRIG_BY_BRK                   = 0x4
+	B_STS_DIS_TRIG_BY_FAIL                  = 0x8
+	B_TB_NSS_MAX                            = 0x3800000
+	B_TX_COLLISION_T2R_ST_BE_M              = 0x3f00
+	B_VHTMCS_LMT                            = 0x600000
+	DEFAULT_MON_RX_FLTR                     = 0xf004431
+	HE_N_USER_MAX_8922A                     = 0x4
+	IE01_CMN_OFDM                           = 0x2
+	IE04_07_EXT_PATH                        = 0xf0
+	IE09_FTR_0                              = 0x200
+	IE10_FTR_PLCP_EXT                       = 0x400
+	IE13_DL_MU_DEF                          = 0x2000
+	IE20_DBG_OFDM                           = 0x100000
+	MAC_AX_PHY_RPT_SIZE_8                   = 0x1
+	RR_BIASA                                = 0x60
+	RR_BIASA_TXA_V1                         = 0xf00
+	RR_BIASA_TXG_V1                         = 0xf
+	RR_BIASD_TXA_V1                         = 0xf000
+	RR_BIASD_TXG_V1                         = 0xf0
+	RTS_LEN_TH                              = 0xff
+	RTS_TXTIME_TH                           = 0x2
+	RTW89_CCK_PKT                           = 0xb
+	RTW89_EHT_PKT                           = 0x10
+	RTW89_HE_MU                             = 0x6
+	RTW89_HE_PKT                            = 0xf
+	RTW89_HT_PKT                            = 0xd
+	RTW89_PHYSTS_BITMAP_NUM                 = 0x11
+	RTW89_RSVD_9                            = 0x9
+	RTW89_TRIG_BASE_PPDU                    = 0xa
+	RTW89_VHT_MU                            = 0x7
+	RTW89_VHT_PKT                           = 0xe
+	R_BE_AGG_LEN_HT_0                       = 0x10814
+	R_BE_BCNERLYINT_CFG_P0                  = 0x1040c
+	R_BE_BCN_AREA_P0                        = 0x10408
+	R_BE_BCN_PSR_RPT_P0                     = 0x11484
+	R_BE_BCN_SPACE_CFG_P0                   = 0x10414
+	R_BE_DRV_INFO_OPTION                    = 0x11470
+	R_BE_DTIM_CTRL_P0                       = 0x10426
+	R_BE_MBSSID_CTRL                        = 0x10568
+	R_BE_MBSSID_DROP_0                      = 0x1083c
+	R_BE_P0MB_HGQ_WINDOW_CFG_0              = 0x10590
+	R_BE_PORT_CFG_P0                        = 0x10400
+	R_BE_PTCL_BSS_COLOR_0                   = 0x108a0
+	R_BE_PWR_BOOST                          = 0x11a40
+	R_BE_TBTTERLYINT_CFG_P0                 = 0x1040e
+	R_BE_TBTT_AGG_P0                        = 0x10412
+	R_BE_TBTT_PROHIB_P0                     = 0x10404
+	R_BE_WMTX_MOREDATA_TSFT_STMP_CTL        = 0x10e08
+	R_BMODE_PDTH_EN_V2                      = 0x6718
+	R_BMODE_PDTH_V2                         = 0x6708
+	R_BRK_EHT                               = 0x474
+	R_BRK_HE                                = 0x480
+	R_BRK_R                                 = 0x418
+	R_BRK_RXEHT                             = 0x478
+	R_CCX                                   = 0xc00
+	R_CHINFO_DATA                           = 0xc0
+	R_CHINFO_ELM_SRC                        = 0x4d84
+	R_CHINFO_SEG                            = 0xb4
+	R_CHINFO_TYPE_SCAL                      = 0x4d88
+	R_DCFO_OPT_BE                           = 0x6260
+	R_DCFO_WEIGHT_BE                        = 0x6244
+	R_EN_SND_WO_NDP                         = 0x47c
+	R_EN_SND_WO_NDP_C1                      = 0x147c
+	R_IFS_COUNTER                           = 0xc28
+	R_MAC_SEL                               = 0x9a4
+	R_PHY_STS_BITMAP_EHT                    = 0x788
+	R_PHY_STS_BITMAP_START                  = 0x73c
+	R_PLCP_HISTOGRAM                        = 0x738
+	R_SEG0R_PD_V2                           = 0x6a74
+	R_TX_COLLISION_T2R_ST_BE                = 0xcc8
+	TBTT_AGG_DEF                            = 0x1
+	TBTT_ERLY_DEF                           = 0x5
+	XTAL_SC_MASK                            = 0xff
+	XTAL_SI_APBT                            = 0xd1
+	XTAL_SI_XTAL_PLL                        = 0x16
+	XTAL_SI_XTAL_SC_XI                      = 0x4
+	XTAL_SI_XTAL_SC_XO                      = 0x5
+	BTC_BREAK_PARAM                         = 0xf0ffffff
+	BTC_BT_RX_GROUP                         = 0x3
+	BTC_BT_SS_GROUP                         = 0x0
+	BTC_BT_TX_GROUP                         = 0x2
+	BTC_TRX_MASK_RX                         = 0x5df
+	BTC_TRX_MASK_SS                         = 0x5ff
+	BTC_TRX_MASK_TX                         = 0x5ff
+	BTC_TRX_MASK_TX_BTG                     = 0x55f
+	BTC_WSCB_INIT                           = 0x4003
+	BTC_ZB_BREAK_TBL_VAL                    = 0xf0ffffff
+	BTC_ZB_COEX_TBL_VAL                     = 0xda5a5a5a
+	BTF_SET_CX_POLICY                       = 0x3
+	BTF_SET_DRV_INFO                        = 0x5
+	BTF_SET_MREG_TABLE                      = 0x2
+	BTF_SET_REPORT_EN                       = 0x0
+	BTF_SET_SLOT_TABLE                      = 0x1
+	B_AX_TOGGLE                             = 0x80000000
+	B_BE_FORCE_PWR_BY_RATE_EN               = 0x80000
+	B_BE_FORCE_PWR_BY_RATE_VAL              = 0x1ff00000
+	B_BE_PLT_EN                             = 0x100
+	B_BE_PWR_BT_EN                          = 0x800000
+	B_BE_PWR_BT_VAL                         = 0x1ff
+	B_BE_RX_PLT_GNT_WL                      = 0x10
+	B_BE_TX_PLT_GNT_WL                      = 0x1
+	B_BTC_RSP_ACK_HI                        = 0x400
+	B_BTC_TX_BCN_HI                         = 0x400000
+	B_BTC_TX_NULL_HI                        = 0x800000
+	B_BTC_TX_TRI_HI                         = 0x20000
+	B_LUTWEN                                = 0x20000
+	B_MAC_AX_BTGS1_NOTIFY                   = 0x1
+	B_MAC_AX_SB_DRV_MASK                    = 0xffffff
+	B_MAC_AX_SB_FW_MASK                     = 0x7f000000
+	H2C_CL_MAC_ADDR_CAM_UPDATE              = 0x6
+	H2C_CL_MAC_FR_EXCHG                     = 0x5
+	H2C_CL_OUTSRC_BTC                       = 0x10
+	H2C_FUNC_MAC_ADDR_CAM_UPD               = 0x0
+	H2C_FUNC_MAC_CCTLINFO_UD_G7             = 0x11
+	H2C_FUNC_MAC_DCTLINFO_UD_V2             = 0xc
+	H2C_FUNC_MAC_FWROLE_MAINTAIN            = 0x4
+	H2C_FUNC_MAC_JOININFO                   = 0x0
+	H2C_FUNC_MAC_MACID_PAUSE_SLEEP          = 0x28
+	H2C_HDR_REC_ACK                         = 0x4000
+	RR_LUTWA                                = 0x33
+	RR_LUTWD0                               = 0x3f
+	RR_LUTWE                                = 0xef
+	R_BE_BT_BREAK_TABLE                     = 0xe344
+	R_BE_BT_PLT                             = 0x1087c
+	R_BE_PWR_COEX_CTRL                      = 0x11a54
+	R_BE_PWR_RATE_CTRL                      = 0x11a2c
+	R_BE_PWR_REG_CTRL                       = 0x11a50
+	R_BTC_COEX_WL_REQ_BE                    = 0xe324
+	R_BTC_ZB_BREAK_TBL                      = 0xe350
+	R_BTC_ZB_COEX_TBL_0                     = 0xe328
+	R_BTC_ZB_COEX_TBL_1                     = 0xe32c
+	BTC_BSCB_RFK_REQ                        = 0x40
+	BTC_BSCB_RFK_RUN                        = 0x20
+	BTC_WSCB_WLRFK                          = 0x800
+	B_BE_H2CREG_TRIGGER                     = 0x1
+	B_MAILBOX_C2H_CNT_MASK                  = 0xf0
+	B_MAILBOX_H2C_CNT_MASK                  = 0xf
+	H2C_CL_OUTSRC_RF_FW_NOTIFY              = 0xa
+	H2C_CL_OUTSRC_RF_FW_RFK                 = 0xb
+	H2C_FUNC_OUTSRC_RF_MCC_INFO             = 0xf
+	H2C_FUNC_RFK_DACK_OFFLOAD               = 0x5
+	H2C_FUNC_RFK_IQK_OFFLOAD                = 0x1
+	H2C_FUNC_RFK_PRE_NOTIFY                 = 0x8
+	H2C_FUNC_RFK_RXDCK_OFFLOAD              = 0x6
+	MLO_1_PLUS_1_1RF                        = 0x1011
+	MLO_2_PLUS_0_1RF                        = 0x1002
+	RF_AB                                   = 0x3
+	RR_MOD                                  = 0x0
+	RR_MOD_MASK                             = 0xf0000
+	RTW89_C2HREG_HDR_FUNC_MASK              = 0x7f
+	RTW89_C2H_TIMEOUT_USB                   = 0xfa0
+	RTW89_FWCMD_C2HREG_FUNC_PHY_CAP         = 0x3
+	RTW89_FWCMD_C2HREG_FUNC_PHY_CAP_PART1   = 0xc
+	RTW89_FWCMD_H2CREG_FUNC_GET_FEATURE     = 0x3
+	RTW89_H2CREG_GET_FEATURE_PART_NUM       = 0xff0000
+	RTW89_H2CREG_HDR_FUNC_MASK              = 0x7f
+	RTW89_H2CREG_HDR_LEN_MASK               = 0xf00
+	R_BE_C2HREG_CTRL                        = 0x7164
+	R_BE_C2HREG_DATA0                       = 0x7150
+	R_BE_H2CREG_CTRL                        = 0x7160
+	R_BE_H2CREG_DATA0                       = 0x7140
+	R_BE_MAILBOX_COUNTER                    = 0x1f5
 )
 
 var operatingWDE = [...]uint32{0x260, 0x6, 0x0, 0x14}
@@ -736,6 +1069,213 @@ var dmacInterrupts = [...][3]uint32{
 	{0x9688, 0xf0f, 0x0},
 	{0xa218, 0x1, 0x1},
 	{0xb0b8, 0xfb, 0xfb},
+}
+var coexRegisters = [...][3]uint32{
+	{0x0, 0x4, 0xe300},
+	{0x0, 0x4, 0xe320},
+	{0x0, 0x4, 0xe324},
+	{0x0, 0x4, 0xe328},
+	{0x0, 0x4, 0xe32c},
+	{0x0, 0x4, 0xe330},
+	{0x0, 0x4, 0xe334},
+	{0x0, 0x4, 0xe338},
+	{0x0, 0x4, 0xe344},
+	{0x0, 0x4, 0xe348},
+	{0x0, 0x4, 0xe34c},
+	{0x0, 0x4, 0xe350},
+	{0x0, 0x4, 0x11a2c},
+	{0x0, 0x4, 0x11a50},
+	{0x1, 0x4, 0x980},
+	{0x1, 0x4, 0x660},
+	{0x1, 0x4, 0x1660},
+	{0x1, 0x4, 0x418c},
+	{0x1, 0x4, 0x518c},
+}
+var coexSlots = [...][3]uint32{
+	{0x64, 0x55555555, 0x0},
+	{0x5, 0xea5a5a5a, 0x1},
+	{0x46, 0xea5a5a5a, 0x1},
+	{0xf, 0xea5a5a5a, 0x1},
+	{0xf, 0xea5a5a5a, 0x1},
+	{0xfa, 0xe5555555, 0x0},
+	{0x7, 0xea5a5a5a, 0x0},
+	{0x5, 0xe5555555, 0x0},
+	{0x32, 0xe5555555, 0x0},
+	{0x14, 0xea5a5a5a, 0x1},
+	{0x1f4, 0x55555555, 0x0},
+	{0x5, 0xea5a5a5a, 0x0},
+	{0x5, 0xffffffff, 0x1},
+	{0x5, 0xe5555555, 0x0},
+	{0x5, 0x55555555, 0x0},
+	{0xfa, 0xea5a5a5a, 0x0},
+	{0x32, 0xffffffff, 0x1},
+	{0x32, 0xffffdfff, 0x1},
+}
+var monitorCMAC = [...]uint32{
+	0x80, 0x200004, 0x400a0004, 0x0, 0x0, 0xffff0000, 0x2aa, 0xb000, 0xb8109, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0xfff7ffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffdfff, 0xffff7fff, 0x80ffffff, 0xefffefff, 0xffff, 0x0, 0x0, 0x0, 0x0, 0x0, 0xffffffff, 0xfffffff,
+}
+var monitorDMAC = [...]uint32{
+	0x80, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffe0, 0xffffff0f, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffff, 0x0, 0x0, 0x0,
+}
+var barkerThreshold = [...]uint32{
+	0x1fe4f, 0x1ff5e, 0x2006c, 0x2017b, 0x2028a, 0x20399, 0x204a8, 0x205b6, 0x206c5, 0x207d4, 0x208e3, 0x209f2, 0x20b00, 0x20d8a,
+}
+var cckThreshold = [...]uint32{
+	0x2bdac, 0x2bf21, 0x2c095, 0x2c209, 0x2c37e, 0x2c4f2, 0x2c666, 0x2c7db, 0x2c94f, 0x2cac3, 0x2cc38, 0x2cdac, 0x2cf21, 0x2d29e,
+}
+var cck14 = [...]uint32{
+	0x3b13ff, 0x1c42de, 0xfdb0ad, 0xf60f6e, 0xfd8f92, 0x2d011, 0x1c02c, 0xfff00a,
+}
+var cckOther = [...]uint32{
+	0x3a63ca, 0x2a833f, 0x1491f8, 0x3c0b0, 0xfccff1, 0xfccfc3, 0xfebfdc, 0xffdff7,
+}
+var lna2G = [...][3]uint32{
+	{0x409c, 0x449c, 0xff00},
+	{0x409c, 0x449c, 0xff000000},
+	{0x40a0, 0x44a0, 0xff00},
+	{0x40a0, 0x44a0, 0xff000000},
+	{0x40a4, 0x44a4, 0xff00},
+	{0x40a4, 0x44a4, 0xff000000},
+	{0x40a8, 0x44a8, 0xff00},
+}
+var lna5G = [...][3]uint32{
+	{0x406c, 0x446c, 0xff},
+	{0x406c, 0x446c, 0xff0000},
+	{0x4070, 0x4470, 0xff},
+	{0x4070, 0x4470, 0xff0000},
+	{0x4074, 0x4474, 0xff},
+	{0x4074, 0x4474, 0xff0000},
+	{0x4078, 0x4478, 0xff},
+}
+var tia2G = [...][3]uint32{
+	{0x4054, 0x4454, 0x7fc0000},
+	{0x4058, 0x4458, 0x1ff},
+}
+var tia5G = [...][3]uint32{
+	{0x4054, 0x4454, 0x1ff},
+	{0x4054, 0x4454, 0x3fe00},
+}
+var opLNA2G = [...][3]uint32{
+	{0x40ac, 0x44ac, 0xff00},
+	{0x40ac, 0x44ac, 0xff0000},
+	{0x40ac, 0x44ac, 0xff000000},
+	{0x40b0, 0x44b0, 0xff},
+	{0x40b0, 0x44b0, 0xff00},
+	{0x40b0, 0x44b0, 0xff0000},
+	{0x40b0, 0x44b0, 0xff000000},
+}
+var opLNA5G = [...][3]uint32{
+	{0x4078, 0x4478, 0xff000000},
+	{0x407c, 0x447c, 0xff},
+	{0x407c, 0x447c, 0xff00},
+	{0x407c, 0x447c, 0xff0000},
+	{0x407c, 0x447c, 0xff000000},
+	{0x4080, 0x4480, 0xff},
+	{0x4080, 0x4480, 0xff00},
+}
+var opTIA2G = [...][3]uint32{
+	{0x40b4, 0x44b4, 0xff0000},
+	{0x40b4, 0x44b4, 0xff000000},
+	{0x40b8, 0x44b8, 0xff},
+	{0x40b8, 0x44b8, 0xff00},
+	{0x40b8, 0x44b8, 0xff0000},
+	{0x40b8, 0x44b8, 0xff000000},
+	{0x40bc, 0x44bc, 0xff},
+	{0x40bc, 0x44bc, 0xff00},
+}
+var opTIA5G = [...][3]uint32{
+	{0x4080, 0x4480, 0xff000000},
+	{0x4084, 0x4484, 0xff},
+	{0x4084, 0x4484, 0xff00},
+	{0x4084, 0x4484, 0xff0000},
+	{0x4084, 0x4484, 0xff000000},
+	{0x4088, 0x4488, 0xff},
+	{0x4088, 0x4488, 0xff00},
+	{0x4088, 0x4488, 0xff0000},
+}
+var rpl20 = [...][2]uint32{
+	{0x41f0, 0xff00},
+}
+var rpl40 = [...][2]uint32{
+	{0x41f0, 0xff0000},
+	{0x41f0, 0xff000000},
+}
+var rpl80 = [...][2]uint32{
+	{0x41f4, 0xff},
+	{0x41f4, 0xff00},
+	{0x41f4, 0xff0000},
+	{0x41f4, 0xff000000},
+}
+var rpl160 = [...][2]uint32{
+	{0x41e8, 0xff00},
+	{0x41e8, 0xff0000},
+	{0x41e8, 0xff000000},
+	{0x41ec, 0xff},
+	{0x41ec, 0xff00},
+	{0x41ec, 0xff0000},
+	{0x41ec, 0xff000000},
+	{0x41f0, 0xff},
+}
+var bandSelect = [...]uint32{
+	0x4160, 0x4560,
+}
+var rssiOffset = [...]uint32{
+	0x40c8, 0x44c8,
+}
+var rplBias = [...]uint32{
+	0x41e8, 0x45e8,
+}
+var rplExt = [...]uint32{
+	0x41f8, 0x45f8,
+}
+var tbBias = [...]uint32{
+	0x41f8, 0x45f8,
+}
+var tbExt = [...]uint32{
+	0x4208, 0x4608,
+}
+var notches = [...][2]uint32{
+	{0x41a0, 0x41ac},
+	{0x45a0, 0x45ac},
+}
+var comp2GA = [...][22]uint32{
+	{0x12c0064, 0x4b00258, 0x432710, 0x19000a7, 0x6400320, 0xd05091d, 0x14d50fa0, 0x0, 0x1010000, 0x101, 0x1010101, 0x2020201, 0x2010000, 0x3030202, 0x303, 0x3020101, 0x6060504, 0x1010000, 0x6050403, 0x1000606, 0x5040202, 0x7070706},
+	{0x12c0064, 0x4b00258, 0x432710, 0x19000a7, 0x6400320, 0xd05091d, 0x14d50fa0, 0x0, 0x1010100, 0x101, 0x1000000, 0x1010101, 0x1010000, 0x2020202, 0x404, 0x3020101, 0x4040303, 0x2010000, 0x3030303, 0x505, 0x3030201, 0x5050303},
+}
+var comp2GB = [...][22]uint32{
+	{0x12c0064, 0x4b00258, 0x432710, 0x19000a7, 0x6400320, 0xd05091d, 0x14d50fa0, 0x1010000, 0x1010101, 0x101, 0x1010100, 0x1010101, 0x1010000, 0x2020202, 0x1000202, 0x2020101, 0x3030202, 0x2010000, 0x5040403, 0x1000606, 0x5040302, 0x7070605},
+	{0x12c0064, 0x4b00258, 0x432710, 0x19000a7, 0x6400320, 0xd05091d, 0x14d50fa0, 0x0, 0x1010100, 0x101, 0x1010000, 0x2020201, 0x2010100, 0x3030202, 0x1000404, 0x4030201, 0x5050404, 0x1010100, 0x4030303, 0x1000505, 0x3030101, 0x5050404},
+}
+var comp5G = [...][22]uint32{
+	{0x12c0096, 0x44c02bc, 0x322710, 0x15e0096, 0x3c8028a, 0xbb80708, 0x17701194, 0x2020100, 0x3030303, 0x1000303, 0x5030302, 0x6060605, 0x6050300, 0xa090807, 0x2000b0b, 0x9080604, 0xd0d0c0b, 0x8060400, 0x110f0c0b, 0x5001111, 0xd0c0907, 0x12121210},
+	{0x12c0096, 0x44c02bc, 0x322710, 0x15e0096, 0x3c8028a, 0xbb80708, 0x17701194, 0x4030201, 0x5050505, 0x1000505, 0x7060504, 0x9090908, 0x9070400, 0xe0d0c0b, 0x3000e0e, 0xd0b0907, 0x1010100f, 0xb080500, 0x1512100d, 0x5001515, 0x100d0b08, 0x15151512},
+}
+var ifsRegs = [...]uint32{
+	0xc2c, 0xc30, 0xc34, 0xc38,
+}
+var ifsLow = [...]uint32{
+	0x0, 0x3, 0x9, 0x21,
+}
+var ifsHigh = [...]uint32{
+	0x2, 0x8, 0x20, 0x80,
+}
+var channelBases = [...]uint32{
+	0x1, 0xff, 0x24, 0x64, 0x84, 0x95, 0xff, 0x1, 0x21, 0x41, 0x61, 0x81, 0xa1, 0xc1, 0xe1, 0xff,
+}
+var tssiPower = [...]uint32{
+	0xe610, 0xe710,
+}
+var powerReset = [...]uint32{
+	0xe60c, 0xe70c,
+}
+var commonPath = [...][2]uint32{
+	{0x11a00, 0x21c86900},
+	{0x11a04, 0xe4e433},
+	{0x11a08, 0x39390cc9},
+	{0x11a0c, 0x4e433240},
+	{0x11a10, 0x90cc900e},
+	{0x11a14, 0x240393},
+	{0x11a18, 0x201c8600},
 }
 var bbMCUInit = [...][2]uint32{
 	{0x6990, 0x0},

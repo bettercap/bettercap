@@ -10,5 +10,6 @@ import (
 	_ "github.com/bettercap/bettercap/v2/network/usr/chips/rtl8187"
 	_ "github.com/bettercap/bettercap/v2/network/usr/chips/rtl8812au"
 	_ "github.com/bettercap/bettercap/v2/network/usr/chips/rtw88"
+	_ "github.com/bettercap/bettercap/v2/network/usr/chips/rtw89"
 	_ "github.com/bettercap/bettercap/v2/network/usr/chips/run"
 )
