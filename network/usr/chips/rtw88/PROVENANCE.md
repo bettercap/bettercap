@@ -62,3 +62,12 @@ python3 tools/regtable/gen_rtl8822cu.py /path/to/wifit3/src/wifit3/chips/rtl8822
 ```
 
 On an active RTL8822CU monitor the sampler reads RF18 through path A at 0x3c60. The Jaguar3 decoder reads both paths for OFDM status types 1 through 5 and applies the live CCK gain limits to each reported CCK path. Tests compare the result with wifit3 on 71,680 combinations of report length, type, gain limits and signal bytes. [Receive status](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8822cu/rx.py)
+
+The operational boot uses the reported package and antenna paths. Its 50 firmware pages use the extended internal descriptor. The PHY probe selects the baseband, gain, calibration and two RF programs for the board. Before reusing the internal buffer it checks each MCU acknowledgment for the sequence, status, register sum and value sum. The emulated cut D, RFE 6 transfers match the upstream USB payloads for all 24 batches. Physical RTL8822CU verification is pending. [Receiver setup and acknowledgment format](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8822cu/phy.py)
+
+The five register tables in `tables/` are generated from Realtek's dual-licensed Linux v6.18 rtw88 data under the terms in `tables.LICENSE`. The generator converts the conditional headers, adjusts the cut F path A gain entries for RFEs 3 and 4 and closes both calibration banks. It checks each output file against the USB profile byte for byte. Go tests compare the selected program for all 16 cuts and 256 front-end values against wifit3, including combinations with no matching RF program. [Realtek RTL8822C register tables](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/realtek/rtw88/rtw8822c_table.c)
+
+```sh
+python3 tools/regtable/gen_rtl8822cu_tables.py /path/to/linux/drivers/net/wireless/realtek/rtw88/rtw8822c_table.c \
+    /path/to/wifit3/src/wifit3/chips/rtl8822cu network/usr/chips/rtw88/tables
+```

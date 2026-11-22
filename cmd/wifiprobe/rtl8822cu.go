@@ -15,8 +15,8 @@ import (
 )
 
 type options8822CU struct {
-	list, boot bool
-	address    *string
+	list, boot, phy bool
+	address         *string
 }
 
 func add8822CUFlags(fs *flag.FlagSet) *options8822CU {
@@ -24,6 +24,7 @@ func add8822CUFlags(fs *flag.FlagSet) *options8822CU {
 	fs.BoolVar(&o.list, "list-rtl8822cu", false, "list attached RTL8822CU USB addresses")
 	fs.Func("inspect-rtl8822cu", "read factory settings from RTL8822CU WLAN at decimal BUS:ADDRESS (add -timeout to sample an active monitor)", func(addr string) error { o.address = &addr; return nil })
 	fs.Func("boot-rtl8822cu", "boot firmware and read the antenna report at decimal BUS:ADDRESS", func(addr string) error { o.address = &addr; o.boot = true; return nil })
+	fs.Func("phy-rtl8822cu", "load and verify receiver programs at decimal BUS:ADDRESS, then power down", func(addr string) error { o.address = &addr; o.phy = true; return nil })
 	return o
 }
 
@@ -38,7 +39,7 @@ func (o *options8822CU) run(fs *flag.FlagSet, duration time.Duration) (bool, err
 		}
 	})
 	allowed := 1
-	if sample && !o.list && !o.boot && duration > 0 {
+	if sample && !o.list && !o.boot && !o.phy && duration > 0 {
 		allowed++
 	}
 	if fs.NFlag() != allowed || fs.NArg() != 0 {
@@ -52,10 +53,17 @@ func (o *options8822CU) run(fs *flag.FlagSet, duration time.Duration) (bool, err
 	return true, withAdapterDescriptor(*o.address, "RTL8822CU", gousb.ClassVendorSpec, rtw88.Matches8822CU, func(u *usr.USB) error {
 		var b rtw88.Board8822CU
 		var err error
-		if o.boot {
+		if o.boot || o.phy {
+			check := rtw88.CheckFirmware8822CU
+			if o.phy {
+				check = rtw88.CheckPHY8822CU
+			}
 			var major, minor uint16
-			b, major, minor, err = rtw88.CheckFirmware8822CU(ctx, u)
+			b, major, minor, err = check(ctx, u)
 			if err == nil {
+				if o.phy {
+					fmt.Println("MCU verified baseband, gain, calibration and both RF paths")
+				}
 				fmt.Printf("Firmware %d.%d ready, package %d, hardware subtype %d, antenna count %d. WLAN powered down.\n", major, minor, b.PackageType, b.HardwareSubtype, b.AntennaCount)
 			}
 		} else {

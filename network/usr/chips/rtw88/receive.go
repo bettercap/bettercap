@@ -47,33 +47,48 @@ func decode8822B(data []byte, freq int) iter.Seq[usr.Frame] {
 	return decodeAggregate(data, freq, signal8822B)
 }
 
-func decodeAggregate(transfer []byte, freq int, signal func([]byte) int8) iter.Seq[usr.Frame] {
-	return func(yield func(usr.Frame) bool) {
+type rxRecord struct {
+	header, phy, payload []byte
+	flags                uint32
+}
+
+func rxRecords(transfer []byte) iter.Seq[rxRecord] {
+	return func(yield func(rxRecord) bool) {
 		data := transfer
 		const hdr = 24
-		rates := [...]byte{2, 4, 11, 22, 12, 18, 24, 36, 48, 72, 96, 108}
 		for len(data) >= hdr {
 			w := binary.LittleEndian.Uint32(data)
-			length := int(w & 0x3fff)
+			n := int(w & 0x3fff)
 			phyEnd := hdr + 8*int(w>>16&15)
 			start := phyEnd + int(w>>24&3)
-			end := start + length
-			if length == 0 || end > len(data) {
+			end := start + n
+			if n == 0 || end > len(data) {
 				return
 			}
-			if length > 4 && w&0xc000 == 0 && data[11]&0x10 == 0 {
-				f := usr.Frame{MPDU: bytes.Clone(data[start : end-4]), Freq: freq, RSSI: -128}
-				if w&(1<<26) != 0 {
-					f.RSSI = signal(data[hdr:phyEnd])
+			if !yield(rxRecord{data[:hdr], data[hdr:phyEnd], data[start:end], w}) {
+				return
+			}
+			data = data[min((end+7)&^7, len(data)):]
+		}
+	}
+}
+
+func decodeAggregate(transfer []byte, freq int, signal func([]byte) int8) iter.Seq[usr.Frame] {
+	return func(yield func(usr.Frame) bool) {
+		rates := [...]byte{2, 4, 11, 22, 12, 18, 24, 36, 48, 72, 96, 108}
+		for rec := range rxRecords(transfer) {
+			if len(rec.payload) > 4 && rec.flags&0xc000 == 0 && rec.header[11]&0x10 == 0 {
+				f := usr.Frame{MPDU: bytes.Clone(rec.payload[:len(rec.payload)-4]), Freq: freq, RSSI: -128}
+				if rec.flags&(1<<26) != 0 {
+					f.RSSI = signal(rec.phy)
 				}
-				if rate := int(data[12] & 0x7f); rate < len(rates) {
+				if rate := int(rec.header[12] & 0x7f); rate < len(rates) {
 					f.Rate = rates[rate]
 				}
 				if !yield(f) {
 					return
 				}
 			}
-			data = data[min((end+7)&^7, len(data)):]
 		}
 	}
 }

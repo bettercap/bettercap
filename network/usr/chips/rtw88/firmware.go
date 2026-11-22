@@ -93,13 +93,18 @@ func firmwarePage(data []byte) []byte {
 	pkt := make([]byte, n)
 	binary.LittleEndian.PutUint16(pkt, uint16(n-fwDescSize))
 	pkt[2], pkt[5] = fwDescSize, 0x10
+	checksumPage(pkt)
+	copy(pkt[fwDescSize:], data)
+	return pkt
+}
+
+func checksumPage(pkt []byte) {
+	binary.LittleEndian.PutUint16(pkt[28:], 0)
 	checksum := uint16(0)
-	for off := 0; off < 32; off += 2 {
+	for off := 0; off < fwDescSize; off += 2 {
 		checksum ^= binary.LittleEndian.Uint16(pkt[off:])
 	}
 	binary.LittleEndian.PutUint16(pkt[28:], checksum)
-	copy(pkt[fwDescSize:], data)
-	return pkt
 }
 
 type sendFirmware func(context.Context, []byte) error
@@ -137,27 +142,60 @@ func (r *registers) cpu(on bool) {
 	}
 }
 
-func (r *registers) copyFirmware(send sendFirmware, s segment) {
+// The second RTL8822C boot and its PHY programs use the expanded internal
+// reserved-page descriptor. Only the MCU consumes these pages.
+func page8822C(data []byte, pad bool) []byte {
+	n := fwDescSize + len(data)
+	if pad && n%512 == 0 {
+		n++
+	}
+	pkt := make([]byte, n)
+	binary.LittleEndian.PutUint16(pkt, uint16(n-fwDescSize))
+	pkt[2], pkt[3], pkt[4], pkt[5], pkt[6] = fwDescSize, 0x84, 1, 0x10, 8
+	if len(data) > 4 && data[4]&1 != 0 {
+		pkt[3] |= 1
+		pkt[11] = 0x3f
+	}
+	pkt[13], pkt[18], pkt[24], pkt[33] = 1, 0x1a, 1, 0x80
+	checksumPage(pkt)
+	copy(pkt[fwDescSize:], data)
+	return pkt
+}
+
+func (r *registers) stagePage(send sendFirmware, packet []byte, boundary uint32) {
+	r.write(reg_fifopage_ctrl_2, 2, 1<<15)
+	cr := r.read(reg_cr+1, 1)
+	queue := r.read(reg_fwhw_txq_ctrl+2, 1)
+	if r.err != nil {
+		return
+	}
+	r.write(reg_cr+1, 1, cr|1)
+	r.write(reg_fwhw_txq_ctrl+2, 1, queue&^0x40)
+	if r.err == nil {
+		if err := send(r.ctx, packet); err != nil {
+			r.err = fmt.Errorf("rtw88 internal reserved page: %w", err)
+		}
+	}
+	r.poll(reg_fifopage_ctrl_2+1, 1, 0x80, 0x80, 500*time.Millisecond)
+	restore := registers{ctx: context.Background(), usb: r.usb}
+	restore.write(reg_fifopage_ctrl_2, 2, 1<<15|boundary)
+	restore.write(reg_fwhw_txq_ctrl+2, 1, queue)
+	restore.write(reg_cr+1, 1, cr)
+	r.err = errors.Join(r.err, restore.err)
+}
+
+func (r *registers) copyFirmware(send sendFirmware, s segment, boundary uint32) {
 	const own = 1 << 31
 	r.update(reg_ddma_ch0ctrl, 4, 1<<25, 1<<25)
 	for offset := 0; offset < len(s.data) && r.err == nil; offset += 4096 {
 		block := s.data[offset:min(offset+4096, len(s.data))]
-		r.write(reg_fifopage_ctrl_2, 2, 1<<15)
-		cr := r.read(reg_cr+1, 1)
-		r.write(reg_cr+1, 1, cr|1)
-		queue := r.read(reg_fwhw_txq_ctrl+2, 1)
-		r.write(reg_fwhw_txq_ctrl+2, 1, queue&^0x40)
-		if r.err != nil {
-			return
+		var pkt []byte
+		if boundary != 0 {
+			pkt = page8822C(block, true)
+		} else {
+			pkt = firmwarePage(block)
 		}
-		if err := send(r.ctx, firmwarePage(block)); err != nil {
-			r.err = fmt.Errorf("rtw88 firmware page at %#x: %w", s.addr+uint32(offset), err)
-			return
-		}
-		r.poll(reg_fifopage_ctrl_2+1, 1, 0x80, 0x80, 500*time.Millisecond)
-		r.write(reg_fifopage_ctrl_2, 2, 1<<15)
-		r.write(reg_fwhw_txq_ctrl+2, 1, queue)
-		r.write(reg_cr+1, 1, cr)
+		r.stagePage(send, pkt, boundary)
 
 		r.poll(reg_ddma_ch0ctrl, 4, own, 0, 500*time.Millisecond)
 		r.write(reg_ddma_ch0sa, 4, 0x18780000+fwDescSize)
@@ -185,6 +223,10 @@ func (r *registers) copyFirmware(send sendFirmware, s segment) {
 }
 
 func (r *registers) download(fw microcode, send sendFirmware) {
+	r.downloadAt(fw, send, 0)
+}
+
+func (r *registers) downloadAt(fw microcode, send sendFirmware, boundary uint32) {
 	const coex = 0x1700
 	for range 10 {
 		r.poll(reg_txpkt_empty, 1, 0xff, 0xff, 100*time.Millisecond)
@@ -214,10 +256,10 @@ func (r *registers) download(fw microcode, send sendFirmware) {
 		r.update(reg_sys_clk_ctrl+1, 1, 0x40, 0x40)
 	}
 	r.write(reg_mcufw_ctrl, 2, r.read(reg_mcufw_ctrl, 2)&0x3800|1)
-	r.copyFirmware(send, fw.dmem)
-	r.copyFirmware(send, fw.imem)
+	r.copyFirmware(send, fw.dmem, boundary)
+	r.copyFirmware(send, fw.imem, boundary)
 	if len(fw.emem.data) != 0 {
-		r.copyFirmware(send, fw.emem)
+		r.copyFirmware(send, fw.emem, boundary)
 	}
 
 	r.write(reg_txdma_pq_map+1, 1, queue)

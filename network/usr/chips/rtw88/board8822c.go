@@ -45,6 +45,7 @@ type Board8822CU struct {
 	Autoload, Bluetooth, TwoChains             bool
 	PathBitmap                                 byte
 	PackageType, HardwareSubtype, AntennaCount byte
+	useTSSI                                    bool
 }
 
 func Inspect8822CU(ctx context.Context, u *usr.USB) (Board8822CU, error) {
@@ -59,6 +60,8 @@ func Inspect8822CU(ctx context.Context, u *usr.USB) (Board8822CU, error) {
 		return Board8822CU{}, errors.New("RTL8822CU factory RFE type is unprogrammed")
 	}
 	b := Board8822CU{Board: f.Board, Autoload: f.boot&0x20 != 0, Bluetooth: f.logical[0xc1]>>5 == 1, TwoChains: f.sysConfig&(1<<27) != 0}
+	mode := f.logical[0xc8] >> 4
+	b.useTSSI = mode >= 4 && mode <= 7
 	if paths := f.logical[0xc9]; slices.Contains([]byte{0x33, 0x13, 0x23, 0x11, 0x22}, paths) {
 		b.PathBitmap = paths
 	}
