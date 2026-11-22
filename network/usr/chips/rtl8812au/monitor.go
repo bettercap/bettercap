@@ -129,6 +129,10 @@ func (b Board) initializeGain(r *registerIO) {
 }
 
 func (b Board) initializeMonitor(r *registerIO) {
+	if b.chip == rtl8188 {
+		b.initialize8188(r)
+		return
+	}
 	b.configureMAC(r)
 	b.configurePHY(r)
 	b.tune(r, 1, true)

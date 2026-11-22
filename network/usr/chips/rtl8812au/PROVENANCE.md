@@ -1,4 +1,4 @@
-# Realtek RTL8812AU and RTL8821AU
+# Realtek RTL8812AU, RTL8821AU and RTL8188EUS
 
 The RTL8812AU uses endpoint zero for register access, eFuse reads and firmware download. The Go code follows the RTL8812A power and MCU protocols in FreeBSD rtwn. The eFuse map supplies the factory MAC, crystal trim and RF front-end selection. The register generator takes literals from the pinned FreeBSD headers and USB IDs from wifit3. [FreeBSD rtwn](https://github.com/freebsd/freebsd-src/tree/9dbdb1fb4f5a5f83e2163327280c0a6b76cb01fd/sys/dev/rtwn) · [wifit3 RTL8812AU](https://github.com/derv82/wifit3/tree/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8812au_dkms)
 
@@ -26,6 +26,20 @@ python3 tools/regtable/gen_rtl8812au_tables.py /path/to/rtw8812a_table.c \
     network/usr/chips/rtl8812au/tables_gen.go
 python3 tools/regtable/gen_rtl8812au_tables.py --model 8821 /path/to/rtw8821a_table.c \
     network/usr/chips/rtl8812au/tables_8821_gen.go
+```
+
+## RTL8188EUS
+
+The 13 USB IDs come from wifit3's `rtl8188eus_dkms` profile. The Go driver reads the factory MAC and crystal trim using the ROM's eFuse mailbox and packet-buffer debug window. A rejected ROM read selects the direct eFuse controller. The receive path uses 20 MHz channels 1–14, USB aggregation with four-byte alignment, and the silicon cut for CCK signal strength and spur filtering. Firmware, eFuse protocol and receive descriptor layouts were checked against the pinned upstream port. [wifit3 RTL8188EUS](https://github.com/derv82/wifit3/tree/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8188eus_dkms)
+
+The MAC, BB, AGC and RF initialization values come from FreeBSD's `rtl8188e/r88e_priv.h` under the ISC notice below. The receiver uses the FreeBSD baseline register program on both foundries. Comparison against the vendor's cut-specific tuning and thermal tracking still needs physical measurements. The 15,262-byte `rtl8188eufw.bin` has SHA-256 `2ff74315287529dec2e50eb57d6e0c97d2116f28ae166773ccdf93b6360000c4` and uses the existing Realtek notice. [FreeBSD RTL8188E](https://github.com/freebsd/freebsd-src/tree/9dbdb1fb4f5a5f83e2163327280c0a6b76cb01fd/sys/dev/rtwn/rtl8188e) · [Realtek notice](firmware/LICENSE)
+
+Regenerate the programs and IDs from the same pinned FreeBSD and wifit3 trees.
+
+```sh
+python3 tools/regtable/gen_rtl8188eu.py /path/to/freebsd/sys/dev/rtwn/rtl8188e/r88e_priv.h \
+    /path/to/wifit3/src/wifit3/chips/rtl8188eus_dkms/__init__.py \
+    network/usr/chips/rtl8812au/tables_8188_gen.go
 ```
 
 ## FreeBSD notices

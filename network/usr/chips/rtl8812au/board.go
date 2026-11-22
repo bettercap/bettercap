@@ -39,11 +39,22 @@ func (r *registerIO) efuseByte(addr int) byte {
 	return byte(r.read32(R92C_EFUSE_CTRL))
 }
 
-func (r *registerIO) logicalMap() []byte {
+func (r *registerIO) logicalMap(limit int, read func(int) byte) []byte {
 	image := bytes.Repeat([]byte{0xff}, R12A_EFUSE_MAP_LEN)
 	pos := 0
-	next := func() byte { v := r.efuseByte(pos); pos++; return v }
-	for pos < R12A_EFUSE_MAX_LEN && r.err == nil {
+	next := func() byte {
+		if r.err != nil {
+			return 0
+		}
+		if pos >= limit {
+			r.err = fmt.Errorf("%s: truncated physical eFuse at byte %d", r.chip, pos)
+			return 0
+		}
+		v := read(pos)
+		pos++
+		return v
+	}
+	for pos < limit && r.err == nil {
 		h := next()
 		if h == 0xff {
 			break
@@ -93,6 +104,10 @@ func (r *registerIO) board() (b Board) {
 	if r.err != nil {
 		return
 	}
+	if r.chip == rtl8188 && !autoload {
+		r.err = errors.New("RTL8188EUS: factory eFuse autoload failed")
+		return
+	}
 	r.write8(R92C_EFUSE_ACCESS, R92C_EFUSE_ACCESS_ON)
 	defer r.cleanup(func(c *registerIO) { c.write8(R92C_EFUSE_ACCESS, 0) })
 	en := r.read16(R92C_SYS_FUNC_EN)
@@ -103,16 +118,24 @@ func (r *registerIO) board() (b Board) {
 	if v := r.read16(R92C_SYS_CLKR); v&clocks != clocks {
 		r.write16(R92C_SYS_CLKR, v|clocks)
 	}
-	m := r.logicalMap()
+	var m []byte
+	if r.chip == rtl8188 {
+		r.powerOn()
+		if r.err == nil {
+			m = r.efuse8188()
+		}
+	} else {
+		m = r.logicalMap(R12A_EFUSE_MAX_LEN, r.efuseByte)
+	}
 	if r.err != nil {
 		return
 	}
 	macOffset := 0xd7
+	if r.chip != rtl8812 && (m[0] != 0x29 || m[1] != 0x81) {
+		r.err = fmt.Errorf("%s: invalid factory eFuse ID", r.chip)
+		return
+	}
 	if r.chip == rtl8821 {
-		if m[0] != 0x29 || m[1] != 0x81 {
-			r.err = errors.New("RTL8821AU: invalid factory eFuse ID")
-			return
-		}
 		macOffset = 0x107
 	}
 	b.MAC = net.HardwareAddr(bytes.Clone(m[macOffset : macOffset+6]))
@@ -123,6 +146,10 @@ func (r *registerIO) board() (b Board) {
 	b.CrystalCap = m[0xb9]
 	if b.CrystalCap == 0xff {
 		b.CrystalCap = R12A_ROM_CRYSTALCAP_DEF
+	}
+	if r.chip == rtl8188 {
+		b.CrystalCap &= 0x3f
+		return
 	}
 	if r.chip == rtl8821 {
 		b.btCoexist = r.read32(R92C_MULTI_FUNC_CTRL)&(1<<18) != 0

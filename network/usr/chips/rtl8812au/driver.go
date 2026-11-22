@@ -18,7 +18,7 @@ func init() {
 	for i, cfg := range chips {
 		for _, id := range cfg.ids {
 			usr.Register(usr.Device{VID: id.vid, PID: id.pid, InterfaceClass: cfg.interfaceClass,
-				Info: usr.Info{Name: "Realtek " + cfg.name, Bands: []int{2, 5}, NeedsFirmware: true, FirmwareName: cfg.firmwareName,
+				Info: usr.Info{Name: "Realtek " + cfg.name, Bands: cfg.bands, NeedsFirmware: true, FirmwareName: cfg.firmwareName,
 					ReceiveOnly: true, ActiveMonitor: usr.ActiveMonitorNone, ConflictingModules: cfg.modules},
 				New: func() usr.Driver { return &driver{chip: chip(i), openRX: bulkReceiver} },
 			})
@@ -85,6 +85,9 @@ func (d *driver) Prepare(ctx context.Context, u *usr.USB, progress usr.ProgressF
 	}
 	r := registerIO{ctx: ctx, usb: u, chip: d.chip}
 	b := r.board()
+	if r.powered {
+		r.stopMCU() // Prepare may be used as a standalone board probe.
+	}
 	if r.err != nil {
 		return r.err
 	}
@@ -96,7 +99,7 @@ func (d *driver) Prepare(ctx context.Context, u *usr.USB, progress usr.ProgressF
 }
 
 func (d *driver) MAC() net.HardwareAddr         { return bytes.Clone(d.board.MAC) }
-func (d *driver) Channels() []int               { return slices.Clone(channels) }
+func (d *driver) Channels() []int               { return slices.Clone(d.chip.channels()) }
 func (d *driver) Frames() <-chan usr.Frame      { return d.frames }
 func (d *driver) Disconnected() <-chan struct{} { return d.done }
 func (d *driver) InjectFrame([]byte) error      { return errors.ErrUnsupported }
@@ -140,7 +143,7 @@ func (d *driver) Open(ctx context.Context) error {
 }
 
 func (d *driver) SetChannel(ch int, _ bool) error {
-	if !slices.Contains(channels, ch) {
+	if !slices.Contains(d.chip.channels(), ch) {
 		return fmt.Errorf("%s: unsupported channel %d", d.chip, ch)
 	}
 	d.mu.Lock()

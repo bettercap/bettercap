@@ -4,8 +4,7 @@ import "time"
 
 // Maintain the two initial gain registers using the false alarm count during
 // the last measurement interval. The thresholds are for an unassociated radio.
-func (r *registerIO) adjustGain() {
-	gain := int(r.read32(0xc50) & 0x7f)
+func (r *registerIO) countAlarmsAC() int {
 	alarms := int(r.read16(0xf48))
 	if r.read32(R12A_OFDMCCK_EN)&(1<<28) != 0 {
 		alarms += int(r.read16(0xa5c))
@@ -16,6 +15,17 @@ func (r *registerIO) adjustGain() {
 	r.update32(0xa2c, 1<<15, 1<<15)
 	r.update32(0xb58, 1, 1)
 	r.update32(0xb58, 1, 0)
+	return alarms
+}
+
+func (r *registerIO) adjustGain() {
+	gain := int(r.read32(0xc50) & 0x7f)
+	var alarms int
+	if r.chip == rtl8188 {
+		alarms = r.countAlarms8188()
+	} else {
+		alarms = r.countAlarmsAC()
+	}
 	next := gain
 	switch {
 	case alarms > 5000:

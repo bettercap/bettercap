@@ -7,6 +7,13 @@ var channels = []int{
 	36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161, 165,
 }
 
+func (c chip) channels() []int {
+	if c == rtl8188 {
+		return channels[:14]
+	}
+	return channels
+}
+
 // Pin functions and signal polarity for the two front ends on each board.
 type pins struct{ mux, polarity uint32 }
 
@@ -86,6 +93,10 @@ func (b Board) fixSpur(r *registerIO, ch int) {
 }
 
 func (b Board) tune(r *registerIO, ch int, changeBand bool) {
+	if b.chip == rtl8188 {
+		b.tune8188(r, ch)
+		return
+	}
 	if changeBand {
 		b.setBand(r, ch > 14)
 	}

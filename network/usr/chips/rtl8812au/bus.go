@@ -1,4 +1,4 @@
-// Package rtl8812au drives the RTL8812AU and RTL8821AU dual-band USB monitor receivers.
+// Package rtl8812au drives Realtek RTL8812AU, RTL8821AU and RTL8188EUS USB monitor receivers.
 package rtl8812au
 
 import (
@@ -14,10 +14,11 @@ import (
 // registerIO owns one ordered sequence of EP0 transfers. A failed read stops
 // subsequent writes, including read-modify-write operations on power controls.
 type registerIO struct {
-	chip chip
-	ctx  context.Context
-	usb  *usr.USB
-	err  error
+	powered bool // the sequence has started the RTL8188E power transition
+	chip    chip
+	ctx     context.Context
+	usb     *usr.USB
+	err     error
 }
 
 func (r *registerIO) transfer(write bool, reg uint16, data []byte) {
@@ -64,15 +65,19 @@ func (r *registerIO) update8(reg uint16, clear, set byte) {
 
 // Sample at least once, including when a preceding operation used most of a deadline.
 func (r *registerIO) poll(reg uint16, width int, mask, want uint32, timeout time.Duration) {
+	r.waitRegister(reg, width, timeout, func(v uint32) bool { return v&mask == want })
+}
+
+func (r *registerIO) waitRegister(reg uint16, width int, timeout time.Duration, ready func(uint32) bool) {
 	deadline := time.Now().Add(timeout)
 	var p [4]byte
 	for r.err == nil {
 		r.transfer(false, reg, p[:width])
-		if binary.LittleEndian.Uint32(p[:])&mask == want || r.err != nil {
+		if ready(binary.LittleEndian.Uint32(p[:])) || r.err != nil {
 			return
 		}
 		if time.Now().After(deadline) {
-			r.err = fmt.Errorf("%s: register %#04x timed out waiting for %#x under mask %#x", r.chip, reg, want, mask)
+			r.err = fmt.Errorf("%s: register %#04x timed out, last value %#x", r.chip, reg, binary.LittleEndian.Uint32(p[:]))
 			return
 		}
 		time.Sleep(50 * time.Microsecond)

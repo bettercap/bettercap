@@ -18,6 +18,9 @@ var nicImage []byte
 //go:embed firmware/rtl8821au_fw.bin
 var nicImage8821 []byte
 
+//go:embed firmware/rtl8188eufw.bin
+var nicImage8188 []byte
+
 const firmwareName = "rtl8812au_fw.bin"
 
 type microcode struct {
@@ -65,9 +68,12 @@ func (r *registerIO) powerOn8812() {
 }
 
 func (r *registerIO) powerOn() {
-	if r.chip == rtl8821 {
+	switch r.chip {
+	case rtl8188:
+		r.powerOn8188()
+	case rtl8821:
 		r.powerOn8821()
-	} else {
+	default:
 		r.powerOn8812()
 	}
 	const dma = R92C_CR_HCI_TXDMA_EN | R92C_CR_HCI_RXDMA_EN | R92C_CR_TXDMA_EN | R92C_CR_RXDMA_EN
@@ -80,14 +86,14 @@ func (r *registerIO) powerOn() {
 
 // Firmware uses separate linked lists for the reserved packet pages and the
 // circular public queue. A command is complete once the two operation bits clear.
-func (r *registerIO) initPages() {
+func (r *registerIO) initPages(last int) {
 	boundary := int(chips[r.chip].pageBoundary)
-	for page := 0; page < 256 && r.err == nil; page++ {
+	for page := 0; page <= last && r.err == nil; page++ {
 		next := page + 1
 		switch page {
 		case boundary - 1:
 			next = 0xff
-		case 255:
+		case last:
 			next = boundary
 		}
 		r.write32(R92C_LLT_INIT, R92C_LLT_INIT_OP_WRITE<<R92C_LLT_INIT_OP_S|uint32(page)<<R92C_LLT_INIT_ADDR_S|uint32(next))
@@ -143,6 +149,9 @@ func (r *registerIO) download(fw microcode) {
 		}
 	}
 	r.update8(R92C_MCUFWDL, R92C_MCUFWDL_EN, 0)
+	if r.chip == rtl8188 {
+		r.write8(R92C_MCUFWDL+1, 0)
+	}
 	r.write32(R92C_MCUFWDL, r.read32(R92C_MCUFWDL)&^R92C_MCUFWDL_WINTINI_RDY|R92C_MCUFWDL_RDY)
 	r.resetMCU()
 	r.poll(R92C_MCUFWDL, 4, R92C_MCUFWDL_WINTINI_RDY, R92C_MCUFWDL_WINTINI_RDY, 500*time.Millisecond)
@@ -164,7 +173,12 @@ func (c chip) loadFirmware() (microcode, error) {
 
 func (r *registerIO) start(fw microcode) {
 	r.powerOn()
-	r.initPages()
+	if r.chip == rtl8188 {
+		// RTL8188E needs the RX FIFO layout before firmware and the LLT after RF setup.
+		r.setupQueues8188()
+	} else {
+		r.initPages(255)
+	}
 	r.download(fw)
 }
 
