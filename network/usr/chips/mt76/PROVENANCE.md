@@ -89,3 +89,10 @@ The Python port's observations were used to cross-check endpoint addresses,
 silicon identification, firmware selection and receive gain on the reference
 adapter. The test firmware and USB transactions used by the Go tests are synthetic.
 [wifit3 reference adapter notes](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/mt76x0u/MT76X0U.md)
+
+The standalone retail USB IDs are common to the Python and Linux device
+tables. The Archer T1U USB ID restricts the radio to 5 GHz in addition to
+the eFUSE board settings. Composite IDs requiring a particular interface and
+ambiguous IDs shared across families are omitted.
+[wifit3 USB IDs](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/mt76x0u/constants.py)
+[Linux mt76x0 USB table](https://github.com/torvalds/linux/blob/f802b6558eb81bd5888d761a0cdc8afe5fd8c941/drivers/net/wireless/mediatek/mt76/mt76x0/usb.c)

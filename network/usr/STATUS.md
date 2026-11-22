@@ -55,7 +55,7 @@ adding a chip does not touch discovery, handshakes, state, events or REST.
 | Ralink RT2870/RT3070 | `chips/run` | **complete**: firmware embedded, RX, TX, hopping | **yes** — RT3070 `148f:3070` |
 | Ralink RT3572/RT5572 | `chips/run` | ported (dual-band, PLL/LDO, 5GHz tuning) | no device |
 | MediaTek MT7601U | `chips/mt76` | **complete**: transport, firmware, init, calibration, RX, TX | no device |
-| MediaTek MT7610U | `chips/mt76` | 20 MHz dual-band RX and hopping, factory-address diagnostic probe only | pending — fake USB tests pass |
+| MediaTek MT7610U | `chips/mt76` | 21 standalone USB IDs, 20 MHz RX and hopping on board-supported bands, factory-address diagnostic probe | pending — fake USB tests include Archer T1U 5 GHz startup |
 | MediaTek MT7612U | `chips/mt76` | not started | — |
 | Realtek RTL8812AU/8822BU/CU/8821CU/8814AU/8723DU | — | not started (`rtw88`, GPL-2.0 **or** BSD-3) | — |
 | Realtek RTL8188EU/CU, 8192CU/EU | — | not started (FreeBSD `rtwn`, ISC) | — |

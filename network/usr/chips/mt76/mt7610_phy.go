@@ -20,6 +20,10 @@ type channel7610 struct {
 }
 
 func (d *mt7610) initRadio(ctx context.Context) error {
+	channels := d.Channels()
+	if len(channels) == 0 {
+		return errors.New("mt7610: board ID and eFUSE advertise no common band")
+	}
 	for _, table := range [][]regValue{commonMAC7610, mac7610} {
 		if err := d.writeRegs(ctx, mcuWLAN, table); err != nil {
 			return err
@@ -112,7 +116,7 @@ func (d *mt7610) initRadio(ctx context.Context) error {
 	if _, err := d.poll(ctx, MTW_WPDMA_GLO_CFG, idle, 50*time.Millisecond); err != nil {
 		return err
 	}
-	ch := d.Channels()[0]
+	ch := channels[0]
 	if _, err := d.mcu(ctx, 31, mcuPair(1, 0), true); err != nil {
 		return err
 	} // resistor calibration
@@ -124,17 +128,17 @@ func (d *mt7610) initRadio(ctx context.Context) error {
 
 func (d *mt7610) selectAntenna() error {
 	var wlan, coex uint32
-	board := d.word(0x34) >> 12 & 3
+	twoGHz, fiveGHz := d.bands()
 	switch {
 	case d.word(0x22)&0x8000 != 0:
 		coex = 1 << 3
 		if d.word(0x42)&0x18 != 0x10 {
 			coex |= 1 << 4
 		}
-		if board != 2 {
+		if twoGHz {
 			wlan = 1 << 6
 		}
-	case board != 1:
+	case fiveGHz:
 		coex = 0x18
 	default:
 		wlan = 1 << 6

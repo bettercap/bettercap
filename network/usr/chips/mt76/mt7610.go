@@ -1,4 +1,4 @@
-// MT7610U and MT7650 USB reference designs. See PROVENANCE.md.
+// MT7610U USB adapters, including boards with MT7650 silicon. See PROVENANCE.md.
 package mt76
 
 import (
@@ -18,6 +18,7 @@ import (
 type mt7610 struct {
 	*usb7610
 	rom      [512]byte
+	no2GHz   bool // USB board restriction in addition to the eFUSE band mask
 	channel  atomic.Int32
 	mu       sync.Mutex // serializes register sequences, MCU replies and shutdown
 	ctx      context.Context
@@ -29,12 +30,32 @@ type mt7610 struct {
 }
 
 func init() {
-	for _, vid := range []uint16{0x0e8d, 0x148f} {
-		usr.Register(usr.Device{VID: vid, PID: 0x7610, Info: usr.Info{
-			Name: "MediaTek MT7610U", Bands: []int{2, 5}, ConflictingModules: []string{"mt76x0u"},
+	// Only standalone WLAN IDs. Some composite and cross-family IDs also
+	// need interface matching or silicon dispatch before they can be claimed.
+	for _, id := range []struct{ vid, pid uint16 }{
+		{0x0e8d, 0x7610}, {0x148f, 0x7610}, // reference designs
+		{0x13b1, 0x003e},                   // Linksys AE6000
+		{0x7392, 0xa711}, {0x7392, 0xc711}, // Edimax EW-7711MAC, Devolo
+		{0x148f, 0x761a},                   // TP-Link TL-WDN5200 / Archer T2U
+		{0x0b05, 0x17d1}, {0x0b05, 0x17db}, // ASUS USB-AC51 / AC50
+		{0x0df6, 0x0075}, {0x0df6, 0x0079}, // Sitecom
+		{0x2019, 0xab31}, {0x2001, 0x3d02}, // Planex GW-450D, D-Link DWA-171 B1
+		{0x0586, 0x3425}, {0x07b8, 0x7610}, // Zyxel NWD6505, AboCom AU7212
+		{0x04bb, 0x0951}, {0x057c, 0x8502}, // I-O DATA WN-AC433UK, AVM AC 430
+		{0x293c, 0x5702}, {0x20f4, 0x806b}, // Comcast KXW02AAA, TRENDnet TEW-806UBH
+		{0x2357, 0x0123}, {0x2357, 0x010b}, // TP-Link Archer T2UHP v1
+		{0x2357, 0x0105}, // TP-Link Archer T1U
+	} {
+		no2GHz := id.vid == 0x2357 && id.pid == 0x0105
+		bands := []int{2, 5}
+		if no2GHz {
+			bands = []int{5}
+		}
+		usr.Register(usr.Device{VID: id.vid, PID: id.pid, Info: usr.Info{
+			Name: "MediaTek MT7610U", Bands: bands, ConflictingModules: []string{"mt76x0u"},
 			NeedsFirmware: true, FirmwareName: "mediatek/mt7610e.bin or mediatek/mt7610u.bin",
 			ActiveMonitor: usr.ActiveMonitorNone, ProbeRequestsOnly: true,
-		}, New: func() usr.Driver { return &mt7610{} }})
+		}, New: func() usr.Driver { return &mt7610{no2GHz: no2GHz} }})
 	}
 }
 
@@ -125,11 +146,16 @@ func (d *mt7610) readROM(ctx context.Context) error {
 
 func (d *mt7610) word(off int) uint16   { return binary.LittleEndian.Uint16(d.rom[off:]) }
 func (d *mt7610) MAC() net.HardwareAddr { return net.HardwareAddr(bytes.Clone(d.rom[4:10])) }
-func (d *mt7610) Channels() []int {
+func (d *mt7610) bands() (twoGHz, fiveGHz bool) {
 	board := d.word(0x34) >> 12 & 3
+	return !d.no2GHz && board != 2, board != 1
+}
+
+func (d *mt7610) Channels() []int {
+	twoGHz, fiveGHz := d.bands()
 	channels := make([]int, 0, len(channels7610))
 	for _, c := range channels7610 {
-		if (c.channel <= 14 && board != 2) || (c.channel > 14 && board != 1) {
+		if (c.channel <= 14 && twoGHz) || (c.channel > 14 && fiveGHz) {
 			channels = append(channels, c.channel)
 		}
 	}
