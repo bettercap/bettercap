@@ -25,10 +25,33 @@ def assignments(path):
 def number(node, names):
     if isinstance(node, ast.Name):
         return number(names[node.id], names)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_b" and not node.keywords:
+        mask = 0
+        for bit in node.args:
+            mask |= 1 << number(bit, names)
+        return mask
     if isinstance(node, ast.BinOp):
         op = {ast.LShift: operator.lshift, ast.BitOr: operator.or_}[type(node.op)]
         return op(number(node.left, names), number(node.right, names))
     return ast.literal_eval(node)
+
+
+def power_sequences(out, path, chip):
+    seq = assignments(path)
+    commands = {1: "powerWrite", 2: "powerPoll", 3: "powerDelay"}
+    for name, source in [(f"enable{chip}", "CARD_EN_FLOW"), (f"disable{chip}", "CARD_DIS_FLOW")]:
+        out.append(f"var {name} = [...]powerStep{{")
+        for table in seq[source].elts:
+            for row in seq[table.id].elts:
+                reg, cuts, interfaces, base, cmd, mask, value = [number(n, seq) for n in row.elts]
+                if not interfaces & 2:
+                    continue
+                if cmd == 4:
+                    break
+                if base != 0:
+                    raise ValueError("unexpected USB register base")
+                out.append(f"{{{reg:#06x},{cuts:#04x},{commands[cmd]},{mask:#04x},{value:#04x}}},")
+        out.append("}")
 
 
 def generate(src):
@@ -46,21 +69,7 @@ def generate(src):
     out.append("var ids8822B = [...][2]uint16{")
     out.extend(f"{{{vid:#06x},{pid:#06x}}}," for vid, pid in pairs)
     out.append("}")
-    seq = assignments(src / "pwrseq.py")
-    commands = {1: "powerWrite", 2: "powerPoll", 3: "powerDelay"}
-    for name, source in [("enable8822B", "CARD_EN_FLOW"), ("disable8822B", "CARD_DIS_FLOW")]:
-        out.append(f"var {name} = [...]powerStep{{")
-        for table in seq[source].elts:
-            for row in seq[table.id].elts:
-                reg, cuts, interfaces, base, cmd, mask, value = [number(n, seq) for n in row.elts]
-                if not interfaces & 2:
-                    continue
-                if cmd == 4:
-                    break
-                if base != 0:
-                    raise ValueError("unexpected USB register base")
-                out.append(f"{{{reg:#06x},{cuts:#04x},{commands[cmd]},{mask:#04x},{value:#04x}}},")
-        out.append("}")
+    power_sequences(out, src / "pwrseq.py", "8822B")
     channel = assignments(src / "chan.py")
     for source, name in [("_CCA_IFEM_RFE", "ccaInternalRFE"), ("_CCA_IFEM", "ccaInternal"), ("_CCA_EFEM", "ccaExternal")]:
         rows = ast.literal_eval(channel[source])

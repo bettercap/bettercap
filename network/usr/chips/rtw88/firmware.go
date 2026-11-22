@@ -17,6 +17,9 @@ import (
 //go:embed firmware/rtl8822bu_fw.bin
 var nic8822B []byte
 
+//go:embed firmware/rtl8821cu_fw_nic.bin
+var nic8821C []byte
+
 const fwDescSize = 48
 
 type segment struct {
@@ -24,25 +27,53 @@ type segment struct {
 	data []byte
 }
 type microcode struct {
-	major, minor uint16
-	dmem, imem   segment
+	major, minor     uint16
+	dmem, imem, emem segment
 }
 
-func parse8822B(b []byte) (microcode, error) {
+func parse8822B(b []byte) (microcode, error) { return parseMicrocode(b, 0x8822) }
+func parse8821C(b []byte) (microcode, error) { return parseMicrocode(b, 0x8821) }
+
+// Both NICs use the HALMAC 64-byte header. Segment sizes omit their eight
+// checksum bytes. Restrict DMA to the memory windows of the selected chip.
+func parseMicrocode(b []byte, signature uint16) (microcode, error) {
 	var fw microcode
-	if len(b) < 64 || binary.LittleEndian.Uint16(b) != 0x8822 || b[24]&0x10 != 0 {
-		return fw, errors.New("expected a two-segment RTL8822B NIC firmware image")
+	hasEMEM := signature == 0x8821
+	if len(b) < 64 || binary.LittleEndian.Uint16(b) != signature || (b[24]&0x10 != 0) != hasEMEM {
+		return fw, fmt.Errorf("unexpected RTL%04x firmware signature or segment layout", signature)
 	}
-	size := func(off int) uint64 { return uint64(binary.LittleEndian.Uint32(b[off:])) + 8 }
-	address := func(off int) uint32 { return binary.LittleEndian.Uint32(b[off:]) &^ (1 << 31) }
-	d, i := size(36), size(48)
-	if d <= 8 || i <= 8 || 64+d+i != uint64(len(b)) || address(32) != 0x200000 || address(60) != 0 || i > 0x200000 || d > 0x200000 {
-		return fw, errors.New("invalid RTL8822B memory segment sizes or destinations")
+	offset := uint64(64)
+	take := func(addrField, sizeField int, base, limit uint32) (segment, error) {
+		addr := binary.LittleEndian.Uint32(b[addrField:]) &^ (1 << 31)
+		size := uint64(binary.LittleEndian.Uint32(b[sizeField:])) + 8
+		if addr != base || size <= 8 || size > uint64(limit-base) || offset+size > uint64(len(b)) {
+			return segment{}, fmt.Errorf("invalid RTL%04x firmware segment at %#x with size %d", signature, addr, size)
+		}
+		data := b[offset : offset+size]
+		offset += size
+		return segment{addr, data}, nil
+	}
+	var err error
+	if fw.dmem, err = take(32, 36, 0x200000, 0x400000); err != nil {
+		return microcode{}, err
+	}
+	imemBase, imemEnd := uint32(0), uint32(0x200000)
+	if hasEMEM {
+		imemBase, imemEnd = 0x30000, 0x100000
+	}
+	if fw.imem, err = take(60, 48, imemBase, imemEnd); err != nil {
+		return microcode{}, err
+	}
+	if hasEMEM {
+		if fw.emem, err = take(56, 52, 0x100000, 0x200000); err != nil {
+			return microcode{}, err
+		}
+	}
+	if offset != uint64(len(b)) {
+		return microcode{}, errors.New("unexpected data after firmware segments")
 	}
 	fw.major = binary.LittleEndian.Uint16(b[4:])
 	fw.minor = binary.LittleEndian.Uint16(b[6:])
-	fw.dmem = segment{address(32), b[64 : 64+d]}
-	fw.imem = segment{address(60), b[64+d:]}
 	return fw, nil
 }
 
@@ -69,11 +100,11 @@ type sendFirmware func(context.Context, []byte) error
 
 func firmwarePipe(u *usr.USB) (sendFirmware, error) {
 	if u == nil || u.Intf == nil || u.Out == nil {
-		return nil, errors.New("RTL8822BU firmware requires a claimed WLAN interface")
+		return nil, errors.New("rtw88 firmware requires a claimed WLAN interface")
 	}
 	ep, ok := u.Intf.Setting.Endpoints[5]
 	if !ok || ep.TransferType != gousb.TransferTypeBulk {
-		return nil, errors.New("RTL8822BU firmware bulk OUT endpoint 5 is missing")
+		return nil, errors.New("rtw88 firmware bulk OUT endpoint 5 is missing")
 	}
 	out, err := u.Out(5)
 	if err != nil {
@@ -114,7 +145,7 @@ func (r *registers) copyFirmware(send sendFirmware, s segment) {
 			return
 		}
 		if err := send(r.ctx, firmwarePage(block)); err != nil {
-			r.err = fmt.Errorf("RTL8822BU firmware page at %#x: %w", s.addr+uint32(offset), err)
+			r.err = fmt.Errorf("rtw88 firmware page at %#x: %w", s.addr+uint32(offset), err)
 			return
 		}
 		r.poll(reg_fifopage_ctrl_2+1, 1, 0x80, 0x80, 500*time.Millisecond)
@@ -137,7 +168,7 @@ func (r *registers) copyFirmware(send sendFirmware, s segment) {
 		return
 	}
 	if status&(1<<27) != 0 {
-		r.err = fmt.Errorf("RTL8822BU MCU checksum failed at %#x", s.addr)
+		r.err = fmt.Errorf("rtw88 MCU checksum failed at %#x", s.addr)
 		return
 	}
 	ok := uint32(0x18)
@@ -175,6 +206,9 @@ func (r *registers) download(fw microcode, send sendFirmware) {
 	r.write(reg_mcufw_ctrl, 2, r.read(reg_mcufw_ctrl, 2)&0x3800|1)
 	r.copyFirmware(send, fw.dmem)
 	r.copyFirmware(send, fw.imem)
+	if len(fw.emem.data) != 0 {
+		r.copyFirmware(send, fw.emem)
+	}
 
 	r.write(reg_txdma_pq_map+1, 1, queue)
 	r.write(reg_cr, 1, cr)
@@ -188,7 +222,7 @@ func (r *registers) download(fw microcode, send sendFirmware) {
 		return
 	}
 	if ctrl&0x50 != 0x50 {
-		r.err = errors.New("RTL8822BU MCU did not accept both firmware segments")
+		r.err = errors.New("rtw88 MCU did not accept the firmware checksums")
 		return
 	}
 	r.write(reg_mcufw_ctrl, 2, (ctrl|1<<14)&^1)
@@ -246,7 +280,7 @@ func CheckPHY8822BU(ctx context.Context, u *usr.USB) (Board, uint16, uint16, err
 
 func checkLayout(u *usr.USB) error {
 	if u == nil || u.Intf == nil {
-		return errors.New("RTL8822BU requires a claimed WLAN interface")
+		return errors.New("rtw88 requires a claimed WLAN interface")
 	}
 	outputs := 0
 	for addr, ep := range u.Intf.Setting.Endpoints {
@@ -255,7 +289,7 @@ func checkLayout(u *usr.USB) error {
 		}
 	}
 	if outputs != 3 {
-		return fmt.Errorf("RTL8822BU PHY requires the three-bulk-OUT queue layout, found %d", outputs)
+		return fmt.Errorf("rtw88 requires the three-bulk-OUT queue layout, found %d", outputs)
 	}
 	return nil
 }

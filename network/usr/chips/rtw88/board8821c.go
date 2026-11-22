@@ -20,6 +20,7 @@ type Board8821CU struct {
 	Antennas          byte
 	SingleAntennaPath byte
 	ThermalOffset     int
+	PackageType       byte // populated by the firmware capability report
 }
 
 // Inspect8821CU reads the Wi-Fi eFuse on a vendor-class interface of a USB combo device.

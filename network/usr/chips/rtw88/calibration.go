@@ -6,8 +6,14 @@ import (
 	"time"
 )
 
-// Send the two fixed firmware initialization records into the host-command FIFO.
+// The PHY command uses a different RF-type enumeration from the MCU mailbox.
+type fwRadioInfo struct{ phyRF, mailboxRF, antennas, pkg byte }
+
 func (r *registers) configureFirmware(b Board, send sendFirmware) {
+	r.sendRadioInfo(b, fifo8822B, fwRadioInfo{2, 2, 0x33, 7}, send)
+}
+
+func (r *registers) sendRadioInfo(b Board, fifo macFIFO, info fwRadioInfo, send sendFirmware) {
 	for seq, sub := range [...]byte{0x0d, 0x11} {
 		pkt := make([]byte, fwDescSize+32)
 		pkt[0], pkt[5] = 32, 0x13
@@ -17,29 +23,29 @@ func (r *registers) configureFirmware(b Board, send sendFirmware) {
 		if seq == 0 {
 			cmd[10] = 48
 		} else {
-			cmd[4], cmd[8], cmd[9], cmd[10], cmd[11], cmd[13] = 16, b.RFE, 2, b.Cut, 0x33, 7
+			cmd[4], cmd[8], cmd[9], cmd[10], cmd[11], cmd[13] = 16, b.RFE, info.phyRF, b.Cut, info.antennas, info.pkg
 		}
 		if r.err != nil {
 			return
 		}
 		if err := send(r.ctx, pkt); err != nil {
-			r.err = fmt.Errorf("RTL8822BU firmware board information: %w", err)
+			r.err = fmt.Errorf("rtw88 firmware board information: %w", err)
 			return
 		}
 	}
-	// The firmware ring starts at reserved page 2036. Check that USB DMA
+	// Check that USB DMA
 	// delivered the command header before handing the mailbox to the MCU.
-	const offset = 2036 * 128
+	offset := fifo.ringStart()
 	rcr := r.read(reg_rcr+2, 1)
 	r.write(reg_rcr+2, 1, rcr|8)
 	old := r.read(0x140, 2)
 	r.write(0x140, 2, (old&0xf000)|(0x780+offset/4096))
-	r.poll(0x8000+offset%4096, 4, 0xff7f, 0xff01, 200*time.Millisecond)
+	r.poll(uint16(0x8000+offset%4096), 4, 0xff7f, 0xff01, 200*time.Millisecond)
 	r.write(0x140, 2, old)
 	r.write(reg_rcr+2, 1, rcr)
 	r.poll(0x1cc, 1, 1, 0, 100*time.Millisecond)
-	r.write(0x1f0, 4, 0x33)
-	r.write(0x1d0, 4, 0x4c|uint32(b.RFE)<<8|2<<16|uint32(b.Cut)<<24)
+	r.write(0x1f0, 4, uint32(info.antennas))
+	r.write(0x1d0, 4, 0x4c|uint32(b.RFE)<<8|uint32(info.mailboxRF)<<16|uint32(b.Cut)<<24)
 }
 
 func (r *registers) initReceiver(b Board) {

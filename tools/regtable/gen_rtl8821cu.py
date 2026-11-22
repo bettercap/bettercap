@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Extract the RTL8821CU USB identity list and physical board-trim offsets."""
+"""Extract the RTL8821CU USB identity list and USB power sequences and board-trim offsets."""
 import argparse
 import ast
 import subprocess
 from pathlib import Path
 
-from gen_rtl8822bu import assignments
+from gen_rtl8822bu import assignments, power_sequences
 
 
 def generate(profile):
@@ -19,6 +19,7 @@ def generate(profile):
     out.append("}")
     constants = assignments(profile / "efuse.py")
     out.append(f"const thermalTrim8821C = {ast.literal_eval(constants['_PPG_THERMAL']):#x}")
+    power_sequences(out, profile / "pwrseq.py", "8821C")
     return subprocess.check_output(["gofmt"], input="\n".join(out).encode())
 
 

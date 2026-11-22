@@ -98,12 +98,13 @@ func (d *radio8822B) control(write bool, req byte, reg, idx uint16, p []byte) er
 			if ctrl&(1<<31) != 0 {
 				src := binary.LittleEndian.Uint32(d.regs[0x1200:])
 				dest := binary.LittleEndian.Uint32(d.regs[0x1204:])
-				seg := d.fw.dmem
-				if d.segment == 1 {
-					seg = d.fw.imem
+				segments := [...]segment{d.fw.dmem, d.fw.imem, d.fw.emem}
+				if d.segment >= len(segments) {
+					d.t.Fatal("unexpected extra DMA transfer")
 				}
+				seg := segments[d.segment]
 				n := int(ctrl & 0x3ffff)
-				if d.segment > 1 || src != 0x18780030 || dest != seg.addr+uint32(d.offs) || n != min(4096, len(seg.data)-d.offs) || ctrl&(1<<29) == 0 || (ctrl&(1<<24) != 0) != (d.offs != 0) {
+				if len(seg.data) == 0 || src != 0x18780030 || dest != seg.addr+uint32(d.offs) || n != min(4096, len(seg.data)-d.offs) || ctrl&(1<<29) == 0 || (ctrl&(1<<24) != 0) != (d.offs != 0) {
 					d.t.Fatalf("bad DDMA src=%#x dest=%#x ctrl=%#x", src, dest, ctrl)
 				}
 				if len(d.page) < 48+n || !bytes.Equal(seg.data[d.offs:d.offs+n], d.page[48:48+n]) {
@@ -121,7 +122,11 @@ func (d *radio8822B) control(write bool, req byte, reg, idx uint16, p []byte) er
 			}
 		case 3:
 			if p[0]&4 != 0 && binary.LittleEndian.Uint16(d.regs[0x80:]) == 0x4078 {
-				if d.segment != 2 {
+				want := 2
+				if len(d.fw.emem.data) != 0 {
+					want++
+				}
+				if d.segment != want {
 					d.t.Fatal("started CPU with incomplete image")
 				}
 				d.regs[0x81] = 0xc0

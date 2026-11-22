@@ -40,7 +40,8 @@ func run() error {
 	rtl8822buOptions := add8822BUFlags(flag.CommandLine)
 	rtl8814auOptions := add8814AUFlags(flag.CommandLine)
 	list8821cu := flag.Bool("list-rtl8821cu", false, "list attached RTL8821CU WLAN USB addresses")
-	var inspect8821cu *string
+	var inspect8821cu, boot8821cu *string
+	flag.Func("boot-rtl8821cu", "boot RTL8821CU firmware, read the package report at decimal BUS:ADDRESS, then power down", func(addr string) error { boot8821cu = &addr; return nil })
 	flag.Func("inspect-rtl8821cu", "read factory settings from one RTL8821CU WLAN interface at decimal BUS:ADDRESS", func(addr string) error { inspect8821cu = &addr; return nil })
 	list8812 := flag.Bool("list-rtl8812", false, "list connected RTL8812AU USB addresses for firmware bring-up")
 	var boot8812 *string
@@ -62,7 +63,7 @@ func run() error {
 	if handled, err := ar9271Options.run(flag.CommandLine, *timeout, *channel); handled {
 		return err
 	}
-	if *list8821cu || inspect8821cu != nil {
+	if *list8821cu || inspect8821cu != nil || boot8821cu != nil {
 		if flag.NFlag() != 1 || flag.NArg() != 0 {
 			return errors.New("choose a standalone RTL8821CU diagnostic")
 		}
@@ -71,7 +72,10 @@ func run() error {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
-		return inspect8821CU(ctx, *inspect8821cu)
+		if boot8821cu != nil {
+			return probe8821CU(ctx, *boot8821cu, true)
+		}
+		return probe8821CU(ctx, *inspect8821cu, false)
 	}
 	if *list8812 {
 		if flag.NFlag() != 1 || flag.NArg() != 0 {
