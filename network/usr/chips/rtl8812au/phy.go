@@ -43,6 +43,10 @@ func (s tableSelector) matches(cond tableRow, high uint32) bool {
 }
 
 func (s tableSelector) apply(rows []tableRow, write func(uint16, uint32)) {
+	walkTable(rows, s.matches, write)
+}
+
+func walkTable(rows []tableRow, matches func(tableRow, uint32) bool, write func(uint16, uint32)) {
 	active, taken := true, false
 	var cond tableRow
 	for _, row := range rows {
@@ -50,7 +54,7 @@ func (s tableSelector) apply(rows []tableRow, write func(uint16, uint32)) {
 		case 8, 9:
 			cond = row // IF or ELSE IF, paired with the following condition
 		case 4:
-			active = !taken && s.matches(cond, row.value)
+			active = !taken && matches(cond, row.value)
 			taken = taken || active
 		case 10:
 			active = !taken

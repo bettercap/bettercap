@@ -99,7 +99,7 @@ func Test8814Firmware(t *testing.T) {
 					f.reg[0x205] |= 0x80
 				}
 				return nil
-			})
+			}, nil)
 			if (err != nil) != (failure != "") || shutdown != 1 || started != (failure == "") || f.reg[3]&4 != 0 || f.reg[0x100]&0xc0 != 0 {
 				t.Fatalf("boot failure %q: %v, powered down %d, MCU started %v", failure, err, shutdown, started)
 			}

@@ -170,18 +170,30 @@ func (r *registerIO) download8814(fw firmware8814, send send8814) {
 	r.write8(0x1cc, 15)
 }
 
-func (r *registerIO) checkFirmware8814(fw firmware8814, send send8814) error {
+func (r *registerIO) checkFirmware8814(fw firmware8814, send send8814, board *Board8814AU) error {
 	if err := r.ctx.Err(); err != nil {
 		return err
 	}
 	r.powerOn8814()
 	r.download8814(fw, send)
+	if board != nil {
+		r.phy8814(*board)
+	}
 	r.cleanup((*registerIO).powerOff8814)
 	return r.err
 }
 
 // CheckFirmware8814AU verifies cold firmware startup and powers the adapter down.
 func CheckFirmware8814AU(ctx context.Context, u *usr.USB) (Board8814AU, uint16, uint16, error) {
+	return check8814AU(ctx, u, false)
+}
+
+// CheckPHY8814AU verifies the baseband and all four RF paths and powers down the adapter.
+func CheckPHY8814AU(ctx context.Context, u *usr.USB) (Board8814AU, uint16, uint16, error) {
+	return check8814AU(ctx, u, true)
+}
+
+func check8814AU(ctx context.Context, u *usr.USB, phy bool) (Board8814AU, uint16, uint16, error) {
 	b, err := Inspect8814AU(ctx, u)
 	if err != nil {
 		return b, 0, 0, err
@@ -204,6 +216,10 @@ func CheckFirmware8814AU(ctx context.Context, u *usr.USB) (Board8814AU, uint16, 
 	if ep == nil {
 		return b, 0, 0, errors.New("RTL8814AU firmware endpoint 2 unavailable")
 	}
+	var board *Board8814AU
+	if phy {
+		board = &b
+	}
 	r := registerIO{ctx: ctx, usb: u, chip: rtl8814}
 	err = r.checkFirmware8814(fw, func(ctx context.Context, p []byte) error {
 		n, err := ep.WriteContext(ctx, p)
@@ -211,6 +227,6 @@ func CheckFirmware8814AU(ctx context.Context, u *usr.USB) (Board8814AU, uint16, 
 			return io.ErrShortWrite
 		}
 		return err
-	})
+	}, board)
 	return b, fw.version, fw.subversion, err
 }

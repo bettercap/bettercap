@@ -14,8 +14,8 @@ import (
 )
 
 type options8814AU struct {
-	list, boot bool
-	address    *string
+	list, boot, phy bool
+	address         *string
 }
 
 func add8814AUFlags(fs *flag.FlagSet) *options8814AU {
@@ -27,6 +27,10 @@ func add8814AUFlags(fs *flag.FlagSet) *options8814AU {
 	})
 	fs.Func("boot-rtl8814au", "verify cold RTL8814AU firmware startup at decimal BUS:ADDRESS and power down", func(addr string) error {
 		o.address, o.boot = &addr, true
+		return nil
+	})
+	fs.Func("phy-rtl8814au", "check RTL8814AU firmware, baseband and four radio paths at decimal BUS:ADDRESS, then power down", func(addr string) error {
+		o.address, o.phy = &addr, true
 		return nil
 	})
 	return o
@@ -43,7 +47,7 @@ func (o *options8814AU) run(fs *flag.FlagSet, duration time.Duration) (bool, err
 		}
 	})
 	n := 1
-	if o.address != nil && !o.boot && sample {
+	if o.address != nil && !o.boot && !o.phy && sample {
 		n++
 	}
 	if fs.NFlag() != n || fs.NArg() != 0 {
@@ -60,11 +64,18 @@ func (o *options8814AU) run(fs *flag.FlagSet, duration time.Duration) (bool, err
 	return true, withAdapter(*o.address, "RTL8814AU", rtl8812au.Matches8814AU, func(u *usr.USB) error {
 		var b rtl8812au.Board8814AU
 		var err error
-		if o.boot {
+		if o.boot || o.phy {
 			var major, minor uint16
-			b, major, minor, err = rtl8812au.CheckFirmware8814AU(ctx, u)
+			check := rtl8812au.CheckFirmware8814AU
+			if o.phy {
+				check = rtl8812au.CheckPHY8814AU
+			}
+			b, major, minor, err = check(ctx, u)
 			if err == nil {
 				fmt.Printf("Firmware %d.%d reached MCU ready, card powered down\n", major, minor)
+				if o.phy {
+					fmt.Println("Verified baseband programming and RF paths A through D")
+				}
 			}
 		} else {
 			b, err = rtl8812au.Inspect8814AU(ctx, u)

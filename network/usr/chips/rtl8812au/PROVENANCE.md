@@ -124,6 +124,12 @@ The RTL8814AU firmware is the unmodified 68,320-byte Realtek NIC image version 3
 python3 tools/regtable/gen_rtl8814au_power.py /path/to/linux/drivers/net/wireless/realtek/rtw88/rtw8814a_table.c network/usr/chips/rtl8812au/power_8814_gen.go
 ```
 
+The seven RTL8814A MAC, baseband, gain and RF tables contain 14,671 register and condition pairs from Linux v6.18. The selected sequences match the independent wifit3 walker for all 128 front-end selector values, including fallback selections. The PHY diagnostic verifies each of the four synthesizers and copies the reference oscillator trim from path A to B, C and D. [Realtek tables](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/realtek/rtw88/rtw8814a_table.c) · [Reference table selector](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8814au_dkms/phy_cond.py) · [Four-path calibration](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8814au_dkms/rf.py)
+
+```sh
+python3 tools/regtable/gen_rtl8812au_tables.py --model 8814 /path/to/linux/drivers/net/wireless/realtek/rtw88/rtw8814a_table.c network/usr/chips/rtl8812au/tables_8814_gen.go
+```
+
 ## BSD notices
 
 The shared register and firmware definitions and the eFuse and firmware protocols appear in `rtl8192c/r92c_reg.h`, `if_rtwn_fw.h`, `if_rtwn_fw.c` and `if_rtwn_efuse.c`. The common RX fields appear in `rtl8192c/r92c_rx_desc.h`.
