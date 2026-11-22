@@ -1,0 +1,192 @@
+package rtl8812au
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"slices"
+	"sync"
+	"sync/atomic"
+
+	"github.com/bettercap/bettercap/v2/network/usr"
+	"github.com/google/gousb"
+)
+
+func init() {
+	for _, id := range usbIDs {
+		usr.Register(usr.Device{VID: id.vid, PID: id.pid,
+			Info: usr.Info{Name: "Realtek RTL8812AU", Bands: []int{2, 5}, NeedsFirmware: true,
+				FirmwareName: firmwareName, ReceiveOnly: true, ActiveMonitor: usr.ActiveMonitorNone,
+				ConflictingModules: []string{"rtw88_8812au", "8812au", "88XXau", "rtl8812au"}},
+			New: func() usr.Driver { return &driver{openRX: bulkReceiver} },
+		})
+	}
+}
+
+type bulkRead func(context.Context, []byte) (int, error)
+type driver struct {
+	mu     sync.Mutex
+	usb    *usr.USB
+	board  Board
+	openRX func(*usr.USB) (bulkRead, error)
+	ctx    context.Context
+	cancel context.CancelFunc
+	frames chan usr.Frame
+	done   chan struct{}
+	tuned  atomic.Pointer[int]
+}
+
+func bulkReceiver(u *usr.USB) (bulkRead, error) {
+	if u.Intf == nil || u.In == nil {
+		return nil, errors.New("rtl8812au: receiver needs a claimed interface")
+	}
+	for addr, ep := range u.Intf.Setting.Endpoints {
+		if addr&0x80 != 0 && ep.TransferType == gousb.TransferTypeBulk {
+			in, err := u.In(int(addr & 15))
+			if err != nil {
+				return nil, err
+			}
+			if in == nil {
+				break
+			}
+			// Post one transfer synchronously before opening the MAC receive gate.
+			// Closing the stream stops automatic resubmission. Its queued transfer
+			// remains readable, then normal reads issue one transfer at a time.
+			first, err := in.NewStream(rxBufferSize, 1)
+			if err != nil {
+				return nil, err
+			}
+			first.Close()
+			return func(ctx context.Context, p []byte) (int, error) {
+				if first != nil {
+					n, err := first.ReadContext(ctx, p)
+					first = nil
+					return n, err
+				}
+				return in.ReadContext(ctx, p)
+			}, nil
+		}
+	}
+	return nil, errors.New("rtl8812au: missing bulk IN endpoint")
+}
+
+func (d *driver) Prepare(ctx context.Context, u *usr.USB, progress usr.ProgressFunc) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.usb != nil {
+		return errors.New("rtl8812au: already prepared")
+	}
+	if u == nil || u.ControlIn == nil || u.ControlOut == nil {
+		return errors.New("rtl8812au: missing USB register access")
+	}
+	r := registerIO{ctx: ctx, usb: u}
+	b := r.board()
+	if r.err != nil {
+		return r.err
+	}
+	d.board, d.usb = b, u
+	if progress != nil {
+		progress(1, fmt.Sprintf("RTL8812AU cut %d, RF front end %d, factory MAC %s", b.Cut, b.RFE, b.MAC))
+	}
+	return nil
+}
+
+func (d *driver) MAC() net.HardwareAddr         { return bytes.Clone(d.board.MAC) }
+func (d *driver) Channels() []int               { return slices.Clone(channels) }
+func (d *driver) Frames() <-chan usr.Frame      { return d.frames }
+func (d *driver) Disconnected() <-chan struct{} { return d.done }
+func (d *driver) InjectFrame([]byte) error      { return errors.ErrUnsupported }
+
+func (d *driver) Open(ctx context.Context) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.usb == nil || d.cancel != nil {
+		return errors.New("rtl8812au: prepare before opening the receiver")
+	}
+	fw, err := loadFirmware()
+	if err != nil {
+		return err
+	}
+	r := registerIO{ctx: ctx, usb: d.usb}
+	r.start(fw)
+	if r.err == nil {
+		d.board.initializeMonitor(&r)
+	}
+	if r.err != nil {
+		return errors.Join(r.err, d.stop())
+	}
+	read, err := d.openRX(d.usb)
+	if err != nil {
+		return errors.Join(err, d.stop())
+	}
+	d.ctx, d.cancel = context.WithCancel(ctx)
+	d.frames = make(chan usr.Frame, 64)
+	d.done = make(chan struct{})
+	ch := 1
+	d.tuned.Store(&ch)
+	go d.receive(read, &ch)
+	r.update8(R92C_CR, R92C_CR_MACTXEN, R92C_CR_MACRXEN)
+	if r.err != nil {
+		d.cancel()
+		<-d.done
+		d.cancel = nil
+		return errors.Join(r.err, d.stop())
+	}
+	return nil
+}
+
+func (d *driver) SetChannel(ch int, _ bool) error {
+	if !slices.Contains(channels, ch) {
+		return fmt.Errorf("rtl8812au: unsupported channel %d", ch)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.cancel == nil {
+		return errors.New("rtl8812au: receiver closed")
+	}
+	select {
+	case <-d.done:
+		return errors.New("rtl8812au: receiver disconnected")
+	default:
+	}
+	old := d.tuned.Load()
+	if old != nil && *old == ch {
+		return nil
+	}
+	d.tuned.Store(nil)
+	r := registerIO{ctx: d.ctx, usb: d.usb}
+	r.update8(R92C_CR, R92C_CR_MACTXEN|R92C_CR_MACRXEN, 0)
+	d.board.tune(&r, ch, old == nil || (*old > 14) != (ch > 14))
+	r.update8(R92C_CR, R92C_CR_MACTXEN, R92C_CR_MACRXEN)
+	if r.err != nil {
+		r.cleanup(func(c *registerIO) { c.update8(R92C_CR, R92C_CR_MACTXEN|R92C_CR_MACRXEN, 0) })
+		return r.err
+	}
+	d.tuned.Store(&ch)
+	return nil
+}
+
+func (d *driver) stop() error {
+	d.tuned.Store(nil)
+	r := registerIO{ctx: context.Background(), usb: d.usb}
+	r.stopMCU()
+	r.cleanup(func(c *registerIO) { c.update8(R92C_SYS_FUNC_EN, 3, 0) })
+	r.cleanup(func(c *registerIO) { c.write8(R92C_RF_CTRL, 0) })
+	r.cleanup(func(c *registerIO) { c.write8(R12A_RF_B_CTRL, 0) })
+	return r.err
+}
+func (d *driver) Close() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var err error
+	if d.cancel != nil {
+		d.cancel()
+		<-d.done
+		err = d.stop()
+		d.cancel = nil
+	}
+	d.usb = nil
+	return err
+}

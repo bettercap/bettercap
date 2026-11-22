@@ -4,7 +4,7 @@ Hand-off document for `feature/radio`. It describes what exists, what was
 verified on hardware, what is still missing, and how to add the next card
 without re-deriving any of it.
 
-Last updated after RTL8812AU board and firmware bring-up.
+Last updated after the RTL8812AU dual-band receive port.
 
 ## Scope of the branch
 
@@ -42,7 +42,7 @@ modules/wifi            existing module, unchanged commands/events/REST/caplets
                  ├─ mt76/            MediaTek MT76 (per-file sources in PROVENANCE.md)
                  ├─ rt2500usb/       firmware-free Ralink RT2570
                  ├─ rtl8187/         firmware-free Realtek RTL8187L/B
-                 ├─ rtl8812au/       Realtek RTL8812AU board and firmware bring-up
+                 ├─ rtl8812au/       Realtek RTL8812AU dual-band monitor receiver
                  └─ all/             blank imports, compiled by default
 cmd/wifiprobe           bring-up/validation tool (prepare, RX, TX counter)
 tools/regtable/         C header -> Go register/table generators
@@ -68,12 +68,12 @@ adding a chip does not touch discovery, handshakes, state, events or REST.
 | Atheros AR9271 | — | pending | — |
 | Realtek RTL8187L/B | `chips/rtl8187` | 21 USB IDs, RTL8225 and RTL8225z2 RF, monitor reception and hopping on channels 1–14 | emulated L, native B and early B with an L USB ID. Physical capture pending |
 | Realtek RTL8188EUS, RTL8188FTV, RTL8192CU/EU/FU | — | pending | — |
-| Realtek RTL8812AU | `chips/rtl8812au` | 34 USB profiles for board and firmware diagnostics. Monitor receiver pending | emulated ALFA-style eFuse, cold boot, warm reload and recovery. Physical check pending |
+| Realtek RTL8812AU | `chips/rtl8812au` | 34 USB IDs, board-specific RF programs and receive-only 20 MHz capture on 39 channels | emulated cold boot, both RF paths, aggregate RX, hopping and warm reopen. Physical check pending |
 | Realtek RTL8814AU, RTL8821AU/CU, RTL8822BU/CU, RTL8922AU | — | pending | — |
 
 The parity baseline is the 25 chip packages with a `driver.py` in
 [wifit3 at 2a2d91e](https://github.com/derv82/wifit3/tree/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips).
-Ten have Go monitor implementations. Only the RT3070 has a local
+Eleven have Go monitor implementations. Only the RT3070 has a local
 end-to-end hardware capture. USB IDs within a family are counted separately
 from chip packages.
 
@@ -145,9 +145,10 @@ Per card, in order. One card per commit.
    known beacon on both bands, channel hopping, disconnect, and warm reopen.
 3. **RTL8812AU** — `wifiprobe -list-rtl8812` lists connected candidates. Use
    `wifiprobe -boot-rtl8812 BUS:ADDRESS` to read the selected board's eFuse,
-   start the 8051 and report its firmware version. The next steps are USB RX
-   setup, board-specific baseband and RF tables, 20 MHz tuning and capture on
-   both bands. The upstream reference is the ALFA AWUS036ACH (`0bda:8812`).
+   start the 8051 and report its firmware version. The adapter also appears in
+   `wifi.radio.show`. Select it for `wifi.recon` to capture. Physical verification
+   still needs a known beacon on each band and a warm reopen, for example with
+   the upstream reference ALFA AWUS036ACH (`0bda:8812`).
 4. **RTL8188EU/8192CU** (`rtwn`, ISC) — cheapest/most common dongles.
 5. **AR9271** (`if_uath`) — HTC protocol, `htc_9271.fw`.
 6. **RTL8187 and RT2500USB hardware verification** — capture a known beacon on

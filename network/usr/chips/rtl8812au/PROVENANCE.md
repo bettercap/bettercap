@@ -12,9 +12,18 @@ python3 tools/regtable/gen_rtl8812au.py /path/to/freebsd/sys/dev/rtwn \
     network/usr/chips/rtl8812au/regs_gen.go
 ```
 
+The five initialization tables in `tables_gen.go` come from the Linux rtw88 RTL8812A tables under their BSD-3-Clause option. These 1,537 address/value pairs include the board-condition records. Tests compare the selected writes against the pinned wifit3 table walker for four board configurations. The receiver uses the silicon-specific RF readback, 20 MHz PLL settings, USB DMA layout and RX descriptors documented by FreeBSD rtwn. [rtw88 RTL8812A tables](https://github.com/torvalds/linux/blob/7d0a66e4bb9081d75c82ec4957c50034cb0ea449/drivers/net/wireless/realtek/rtw88/rtw8812a_table.c) · [BSD-3-Clause notice](tables.LICENSE)
+
+Regenerate the tables with the source file from that revision.
+
+```sh
+python3 tools/regtable/gen_rtl8812au_tables.py /path/to/rtw8812a_table.c \
+    network/usr/chips/rtl8812au/tables_gen.go
+```
+
 ## FreeBSD notices
 
-The shared register and firmware definitions and the eFuse and firmware protocols appear in `rtl8192c/r92c_reg.h`, `if_rtwn_fw.h`, `if_rtwn_fw.c` and `if_rtwn_efuse.c`.
+The shared register and firmware definitions and the eFuse and firmware protocols appear in `rtl8192c/r92c_reg.h`, `if_rtwn_fw.h`, `if_rtwn_fw.c` and `if_rtwn_efuse.c`. The common RX fields appear in `rtl8192c/r92c_rx_desc.h`.
 
 ```text
 Copyright (c) 2010 Damien Bergamini <damien.bergamini@free.fr>
@@ -36,7 +45,7 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-The RTL8812A register definitions, ROM layout, power and MCU setup appear in `rtl8812a/r12a.h`, `r12a_reg.h`, `r12a_rom_defs.h`, `r12a_rom_image.h`, `r12a_init.c` and `r12a_fw.c`.
+The RTL8812A register definitions, ROM layout, power and MCU setup appear in `rtl8812a/r12a.h`, `r12a_reg.h`, `r12a_rom_defs.h`, `r12a_rom_image.h`, `r12a_init.c` and `r12a_fw.c`. RF access, tuning, USB receive setup and descriptor fields also use `r12a_rf.c`, `r12a_chan.c`, `usb/r12au_init.c` and `r12a_rx_desc.h`.
 
 ```text
 Copyright (c) 2016 Andriy Voskoboinyk <avos@FreeBSD.org>

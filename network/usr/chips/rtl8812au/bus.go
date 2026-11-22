@@ -1,4 +1,4 @@
-// Package rtl8812au implements RTL8812AU board identification and firmware startup over USB.
+// Package rtl8812au drives the RTL8812AU dual-band USB monitor receiver.
 package rtl8812au
 
 import (

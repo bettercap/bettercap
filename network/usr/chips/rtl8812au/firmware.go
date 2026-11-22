@@ -135,33 +135,48 @@ func (r *registerIO) download(fw microcode) {
 	r.write8(R92C_HMETFR, 0x0f)
 }
 
+func loadFirmware() (microcode, error) {
+	img, err := firmware.Load(firmwareName, nicImage, "rtlwifi")
+	if err != nil {
+		return microcode{}, err
+	}
+	fw, err := parseFirmware(img.Data)
+	if err != nil {
+		return microcode{}, fmt.Errorf("%s: %w", img.Source, err)
+	}
+	return fw, nil
+}
+
+func (r *registerIO) start(fw microcode) {
+	r.powerOn()
+	r.initPages()
+	r.download(fw)
+}
+
+func (r *registerIO) stopMCU() {
+	r.cleanup(func(c *registerIO) { c.write16(R92C_CR, 0) })
+	r.cleanup(func(c *registerIO) { c.update8(R92C_SYS_FUNC_EN+1, R92C_SYS_FUNC_EN_CPUEN>>8, 0) })
+	r.cleanup(func(c *registerIO) { c.write8(R92C_MCUFWDL, 0) })
+}
+
 // Boot reads a claimed RTL8812AU board, initializes packet memory and starts
 // its NIC firmware. The radio MAC remains disabled until receiver setup.
 func Boot(ctx context.Context, u *usr.USB) (Board, uint16, uint16, error) {
 	if u == nil || u.ControlIn == nil || u.ControlOut == nil {
 		return Board{}, 0, 0, errors.New("rtl8812au: missing USB control endpoint")
 	}
-	img, err := firmware.Load(firmwareName, nicImage, "rtlwifi")
+	fw, err := loadFirmware()
 	if err != nil {
 		return Board{}, 0, 0, err
-	}
-	fw, err := parseFirmware(img.Data)
-	if err != nil {
-		return Board{}, 0, 0, fmt.Errorf("%s: %w", img.Source, err)
 	}
 	r := registerIO{ctx: ctx, usb: u}
 	board := r.board()
 	if r.err != nil {
 		return Board{}, 0, 0, r.err
 	}
-	r.powerOn()
-	r.initPages()
-	r.download(fw)
+	r.start(fw)
 	if r.err != nil {
-		// Quiesce a partially booted device so the next open can start cold.
-		r.cleanup(func(c *registerIO) { c.write16(R92C_CR, 0) })
-		r.cleanup(func(c *registerIO) { c.update8(R92C_SYS_FUNC_EN+1, R92C_SYS_FUNC_EN_CPUEN>>8, 0) })
-		r.cleanup(func(c *registerIO) { c.write8(R92C_MCUFWDL, 0) })
+		r.stopMCU()
 		return Board{}, 0, 0, r.err
 	}
 	return board, fw.version, fw.subversion, nil
