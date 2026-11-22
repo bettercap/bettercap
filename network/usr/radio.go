@@ -58,6 +58,12 @@ func newRadio(spec string) (network.Radio, bool, error) {
 }
 
 func (r *radio) Name() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.nameLocked()
+}
+
+func (r *radio) nameLocked() string {
 	return fmt.Sprintf("usb%d", r.index)
 }
 
@@ -74,41 +80,38 @@ func (r *radio) Prepare() error {
 		return nil
 	}
 
-	ctx := gousb.NewContext()
-
-	devices, err := ctx.OpenDevices(func(desc *gousb.DeviceDesc) bool {
-		vid, pid := uint16(desc.Vendor), uint16(desc.Product)
-		if r.filtVID != 0 && (vid != r.filtVID || pid != r.filtPID) {
-			return false
-		}
-		_, supported := Lookup(vid, pid)
-		return supported
-	})
-	if err != nil && len(devices) == 0 {
-		ctx.Close()
-		return fmt.Errorf("usb: could not enumerate devices: %w", err)
+	ctx, err := newUSBContext()
+	if err != nil {
+		return err
 	}
-
+	found, scanErr := attachedRadios(ctx)
+	if len(found) == 0 {
+		ctx.Close()
+		if errors.Is(scanErr, errNoAttachedRadios) {
+			return fmt.Errorf("%w (%s)", ErrNotSupported, scanErr)
+		}
+		return scanErr
+	}
+	selected, err := r.selectAttached(found)
+	if err != nil {
+		ctx.Close()
+		if scanErr != nil {
+			return scanErr
+		}
+		return err
+	}
+	// Open only the advertised device. An inaccessible device earlier in the
+	// list must not shift subsequent usbN selectors.
+	devices, err := ctx.OpenDevices(selected.matches)
 	if len(devices) == 0 {
 		ctx.Close()
-		return fmt.Errorf("%w (plug a supported adapter, or check that no kernel driver owns it)", ErrNotSupported)
-	}
-
-	// Keep the requested device, release the rest.
-	if r.index >= len(devices) {
-		for _, d := range devices {
-			d.Close()
+		if err != nil {
+			return fmt.Errorf("usb%d (%04x:%04x): open: %w", selected.Index, selected.VID, selected.PID, err)
 		}
-		ctx.Close()
-		return fmt.Errorf("usb%d: only %d supported device(s) found", r.index, len(devices))
+		return fmt.Errorf("usb%d (%04x:%04x) disconnected before it could be opened", selected.Index, selected.VID, selected.PID)
 	}
-
-	dev := devices[r.index]
-	for i, d := range devices {
-		if i != r.index {
-			d.Close()
-		}
-	}
+	dev := devices[0]
+	r.index = selected.Index
 
 	// Only Linux has kernel drivers to detach from the interface. Asking
 	// libusb for auto-detach on macOS makes it attempt an exclusive claim
@@ -117,14 +120,7 @@ func (r *radio) Prepare() error {
 		_ = dev.SetAutoDetach(true)
 	}
 
-	desc := dev.Desc
-	profile, ok := Lookup(uint16(desc.Vendor), uint16(desc.Product))
-	if !ok {
-		dev.Close()
-		ctx.Close()
-		return fmt.Errorf("%w (%04x:%04x)", ErrNotSupported, uint16(desc.Vendor), uint16(desc.Product))
-	}
-
+	profile, _ := Lookup(selected.VID, selected.PID)
 	cfg, err := dev.Config(1)
 	if err != nil {
 		firstErr := err
@@ -166,7 +162,7 @@ func (r *radio) Prepare() error {
 	r.info = profile.Info
 
 	mac := drv.MAC()
-	r.ep = network.NewEndpointNoResolve(network.MonitorModeAddress, mac.String(), r.Name(), 0)
+	r.ep = network.NewEndpointNoResolve(network.MonitorModeAddress, mac.String(), r.nameLocked(), 0)
 	r.prepared = true
 	r.closed.Store(false)
 
@@ -208,7 +204,7 @@ func (r *radio) SetChannel(channel int) error {
 	// The status bar reads the channel from this package level map, which
 	// the kernel backend fills in SetInterfaceChannel. A userland radio has
 	// to do it itself or bettercap displays "ch. -1".
-	network.SetInterfaceCurrentChannel(r.Name(), channel)
+	network.SetInterfaceCurrentChannel(r.nameLocked(), channel)
 	return nil
 }
 

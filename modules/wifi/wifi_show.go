@@ -9,6 +9,7 @@ import (
 
 	"github.com/bettercap/bettercap/v2/modules/net_recon"
 	"github.com/bettercap/bettercap/v2/network"
+	"github.com/bettercap/bettercap/v2/network/usr"
 	"github.com/bettercap/bettercap/v2/session"
 
 	"github.com/dustin/go-humanize"
@@ -440,4 +441,21 @@ func (mod *WiFiModule) ShowWPS(bssid string) (err error) {
 	}
 
 	return nil
+}
+
+func (mod *WiFiModule) showRadios() error {
+	radios, scanErr := usr.AttachedRadios()
+	if len(radios) != 0 {
+		rows := make([][]string, 0, len(radios))
+		for _, radio := range radios {
+			rows = append(rows, []string{
+				fmt.Sprintf("usb%d", radio.Index),
+				fmt.Sprintf("%04x:%04x", radio.VID, radio.PID),
+				radio.Name,
+				fmt.Sprintf("%d:%d", radio.Bus, radio.Address),
+			})
+		}
+		tui.Table(mod.Session.Events.Stdout, []string{"wifi.interface", "VID:PID", "Driver", "Bus:Address"}, rows)
+	}
+	return scanErr
 }

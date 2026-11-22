@@ -20,14 +20,21 @@ Homebrew, vcpkg/WinUSB on Windows.
 
 ## Using
 
-Point `wifi.interface` at the device instead of an OS interface name:
+Run `wifi.radio.show` to see which supported USB adapters are connected. You
+can run it before selecting an interface, while recon is off, or while an adapter
+is in use. Each row gives the selector for that physical adapter, its USB ID,
+driver name and bus address. The indices can change when adapters are plugged
+or unplugged.
 
 ```
-wifi.interface usb0                 # first supported adapter
-wifi.interface usb:148f:3070        # by VID:PID
+wifi.radio.show
+set wifi.interface usb0
 wifi.recon on
 wifi.show
 ```
+
+You can also select by USB ID, for example `set wifi.interface usb:148f:3070`.
+Use the individual `usbN` selectors when identical adapters are connected.
 
 Everything else is unchanged: the same handlers, events, REST API, caplets and
 `.pcap` handshake output.
