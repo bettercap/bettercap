@@ -53,15 +53,21 @@ adding a chip does not touch discovery, handshakes, state, events or REST.
 | Card | Package | Status | Verified on hardware |
 |---|---|---|---|
 | Ralink RT2870/RT3070 | `chips/run` | **complete**: firmware embedded, RX, TX, hopping | **yes** — RT3070 `148f:3070` |
-| Ralink RT3572/RT5572 | `chips/run` | ported (dual-band, PLL/LDO, 5GHz tuning) | no device |
+| Ralink RT3572 | `chips/run` | ported (dual-band, PLL/LDO, 5GHz tuning) | no device |
 | MediaTek MT7601U | `chips/mt76` | **complete**: transport, firmware, init, calibration, RX, TX | no device |
 | MediaTek MT7610U | `chips/mt76` | 21 standalone USB IDs, 20 MHz RX and hopping on board-supported bands, factory-address diagnostic probe | pending — fake USB tests include Archer T1U 5 GHz startup |
 | MediaTek MT7612U | `chips/mt76` | 9 USB IDs, external two-stage firmware, receive-only monitor and 20 MHz tuning on board-supported bands | emulated cold start, dual-band capture path and single-band warm reopen. Physical check pending |
-| Realtek RTL8812AU/8822BU/CU/8821CU/8814AU/8723DU | — | not started (`rtw88`, GPL-2.0 **or** BSD-3) | — |
-| Realtek RTL8188EU/CU, 8192CU/EU | — | not started (FreeBSD `rtwn`, ISC) | — |
-| Atheros AR9271 | — | not started (FreeBSD `if_uath`, BSD) | — |
-| Realtek RTL8187L/B, Ralink RT2500/RT73 | — | not started (FreeBSD `if_urtw`/`if_ural`, ISC) | — |
-| Realtek RTL8852AU / RTL8922AU | — | **blocked**: vendor driver only, GPL-2.0-only, incompatible with GPL-3.0 unless kept as a separate process | — |
+| Ralink RT5370, RT5372, RT5572, RT2500USB | — | pending. RT5572 needs the RT5592 silicon path | — |
+| MediaTek MT7921AU, MT7925AU | — | pending | — |
+| Atheros AR9271 | — | pending | — |
+| Realtek RTL8187, RTL8188EUS, RTL8188FTV, RTL8192CU/EU/FU | — | pending | — |
+| Realtek RTL8812AU, RTL8814AU, RTL8821AU/CU, RTL8822BU/CU, RTL8922AU | — | pending | — |
+
+The parity baseline is the 25 chip packages with a `driver.py` in
+[wifit3 at 2a2d91e](https://github.com/derv82/wifit3/tree/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips).
+Five have Go monitor implementations. Only the RT3070 has a local
+end-to-end hardware capture. USB IDs within a family are counted separately
+from chip packages.
 
 The RT3070 was validated end to end: firmware upload, MAC/BBP/RF init, filter
 calibration, channel hopping (1/2/6/9/11 seen concurrently), `wifi.show` with

@@ -40,7 +40,7 @@ func init() {
 	// Only the MAC revisions this port actually implements. A device that
 	// reports a different revision fails in Prepare with a clear message
 	// instead of half-working.
-	for _, pid := range []uint16{0x3070, 0x3071, 0x3072, 0x3572, 0x5572} {
+	for _, pid := range []uint16{0x3070, 0x3071, 0x3072, 0x3572} {
 		usr.Register(usr.Device{
 			VID:  vendorRalink,
 			PID:  pid,
