@@ -96,3 +96,13 @@ the eFUSE board settings. Composite IDs requiring a particular interface and
 ambiguous IDs shared across families are omitted.
 [wifit3 USB IDs](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/mt76x0u/constants.py)
 [Linux mt76x0 USB table](https://github.com/torvalds/linux/blob/f802b6558eb81bd5888d761a0cdc8afe5fd8c941/drivers/net/wireless/mediatek/mt76/mt76x0/usb.c)
+
+## MT7612U
+
+The board probe reads the ASIC version through the MAC register window.
+The EEPROM uses a separate USB request and aligned four-byte reads. The
+chip ID, alternate ID, factory MAC, RF path counts and band bits follow the
+mt76x02 EEPROM layout. The Go tests emulate both register windows.
+[Linux MT7612U USB initialization](https://github.com/torvalds/linux/blob/f802b6558eb81bd5888d761a0cdc8afe5fd8c941/drivers/net/wireless/mediatek/mt76/mt76x2/usb_init.c)
+[Linux mt76x02 EEPROM layout](https://github.com/torvalds/linux/blob/f802b6558eb81bd5888d761a0cdc8afe5fd8c941/drivers/net/wireless/mediatek/mt76/mt76x02_eeprom.h)
+[wifit3 board identification](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/mt76x2u/eeprom.py)

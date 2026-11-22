@@ -32,10 +32,18 @@ func run() error {
 	iface := flag.String("iface", "usb0", "radio spec: usb0, usb1, usb:VID:PID")
 	timeout := flag.Duration("timeout", 10*time.Second, "how long to listen for frames")
 	list := flag.Bool("list", false, "list supported devices and exit")
+	inspect := flag.Bool("inspect-mt7612", false, "inspect attached MT7612U reference adapters (0e8d:7612) using read-only USB requests")
 	prepareOnly := flag.Bool("prepare", false, "only claim the device and read its ROM, do not enter monitor mode")
 	channel := flag.Int("channel", 0, "listen or send diagnostic probes on this channel (default: driver startup channel)")
 	txCount := flag.Int("tx", 0, "inject N probe requests and report the hardware TX counter delta, then exit")
 	flag.Parse()
+
+	if *inspect {
+		if flag.NFlag() != 1 || flag.NArg() != 0 {
+			return errors.New("-inspect-mt7612 is a standalone inspection of all matching adapters")
+		}
+		return inspectMT7612()
+	}
 
 	if *list {
 		devs := usr.Devices()

@@ -25,7 +25,7 @@ type usbEnumerator interface {
 // AttachedRadios lists the devices selectable through wifi.interface. Reading
 // descriptors works while a kernel driver or another process owns the interface.
 func AttachedRadios() ([]AttachedRadio, error) {
-	ctx, err := newUSBContext()
+	ctx, err := NewUSBContext()
 	if err != nil {
 		return nil, err
 	}
@@ -33,8 +33,9 @@ func AttachedRadios() ([]AttachedRadio, error) {
 	return attachedRadios(ctx)
 }
 
+// NewUSBContext opens a libusb context for radio discovery or bring-up tools.
 // gousb reports libusb_init errors by panicking in its public constructor.
-func newUSBContext() (ctx *gousb.Context, err error) {
+func NewUSBContext() (ctx *gousb.Context, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			if usbErr, ok := p.(gousb.Error); ok {

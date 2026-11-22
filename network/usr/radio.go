@@ -80,7 +80,7 @@ func (r *radio) Prepare() error {
 		return nil
 	}
 
-	ctx, err := newUSBContext()
+	ctx, err := NewUSBContext()
 	if err != nil {
 		return err
 	}

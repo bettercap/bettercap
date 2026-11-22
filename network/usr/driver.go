@@ -97,9 +97,10 @@ type USB struct {
 	Out func(num int) (*gousb.OutEndpoint, error)
 }
 
-// NewUSB builds the USB accessor for an opened device/interface.
+// NewUSB builds the accessor for an opened device. A nil interface gives
+// board identification tools access to device control transfers only.
 func NewUSB(dev *gousb.Device, intf *gousb.Interface) *USB {
-	return &USB{
+	u := &USB{
 		Dev:  dev,
 		Intf: intf,
 		ControlOut: func(request uint8, val, idx uint16, data []byte) error {
@@ -118,9 +119,11 @@ func NewUSB(dev *gousb.Device, intf *gousb.Interface) *USB {
 			}
 			return nil
 		},
-		In:  intf.InEndpoint,
-		Out: intf.OutEndpoint,
 	}
+	if intf != nil {
+		u.In, u.Out = intf.InEndpoint, intf.OutEndpoint
+	}
+	return u
 }
 
 // Driver is the contract every chip family implements. Keep it small: the
