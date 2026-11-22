@@ -72,6 +72,10 @@ func LoadExternal(vendor, preferred string, alternatives ...string) (*Image, err
 		}
 		dirs = append(dirs, override)
 	}
+	return findExternal(dirs, vendor, names)
+}
+
+func findExternal(dirs []string, vendor string, names []string) (*Image, error) {
 	for _, path := range searchPaths(dirs, vendor, names) {
 		img, err := readImage(path)
 		if err == nil {
@@ -113,4 +117,34 @@ func searchPaths(dirs []string, vendor string, names []string) []string {
 		}
 	}
 	return paths
+}
+
+// LoadExternalPair resolves two distinct images using the firmware search path.
+// An explicit file override identifies one of the two by name. Its directory
+// is also searched first for the companion image.
+func LoadExternalPair(vendor, first, second string) (*Image, *Image, error) {
+	var dirs []string
+	if override := os.Getenv("BETTERCAP_WIFI_FIRMWARE"); override != "" {
+		st, err := os.Stat(override)
+		if err != nil {
+			return nil, nil, fmt.Errorf("firmware override: %w", err)
+		}
+		if !st.IsDir() {
+			if name := filepath.Base(override); name != first && name != second {
+				return nil, nil, fmt.Errorf("firmware override must identify %s, %s, or a firmware directory", first, second)
+			}
+			override = filepath.Dir(override)
+		}
+		dirs = []string{override}
+	}
+
+	a, err := findExternal(dirs, vendor, []string{first})
+	if err != nil {
+		return nil, nil, err
+	}
+	b, err := findExternal(dirs, vendor, []string{second})
+	if err != nil {
+		return nil, nil, err
+	}
+	return a, b, nil
 }

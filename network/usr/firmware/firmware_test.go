@@ -126,3 +126,28 @@ func TestExternalFirmwarePreference(t *testing.T) {
 	t.Setenv("BETTERCAP_WIFI_FIRMWARE", path)
 	check("custom.fw")
 }
+
+func TestExternalPairDistinctOverrides(t *testing.T) {
+	root := t.TempDir()
+	vendor := filepath.Join(root, "mediatek")
+	if err := os.Mkdir(vendor, 0700); err != nil {
+		t.Fatal(err)
+	}
+	first, second := "patch.bin", "code.bin"
+	for _, name := range []string{first, second, "unrelated.bin"} {
+		if err := os.WriteFile(filepath.Join(vendor, name), []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, override := range []string{root, filepath.Join(vendor, first), filepath.Join(vendor, second)} {
+		t.Setenv("BETTERCAP_WIFI_FIRMWARE", override)
+		a, b, err := LoadExternalPair("mediatek", first, second)
+		if err != nil || string(a.Data) != first || string(b.Data) != second {
+			t.Fatalf("override %s: %v", override, err)
+		}
+	}
+	t.Setenv("BETTERCAP_WIFI_FIRMWARE", filepath.Join(vendor, "unrelated.bin"))
+	if _, _, err := LoadExternalPair("mediatek", first, second); err == nil {
+		t.Fatal("accepted ambiguous file override")
+	}
+}

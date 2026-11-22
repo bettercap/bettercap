@@ -4,7 +4,7 @@ Hand-off document for `feature/radio`. It describes what exists, what was
 verified on hardware, what is still missing, and how to add the next card
 without re-deriving any of it.
 
-Last updated after MT7610U retail adapter matching and MT7612U board identification.
+Last updated after MT7612U firmware boot support.
 
 ## Scope of the branch
 
@@ -56,7 +56,7 @@ adding a chip does not touch discovery, handshakes, state, events or REST.
 | Ralink RT3572/RT5572 | `chips/run` | ported (dual-band, PLL/LDO, 5GHz tuning) | no device |
 | MediaTek MT7601U | `chips/mt76` | **complete**: transport, firmware, init, calibration, RX, TX | no device |
 | MediaTek MT7610U | `chips/mt76` | 21 standalone USB IDs, 20 MHz RX and hopping on board-supported bands, factory-address diagnostic probe | pending — fake USB tests include Archer T1U 5 GHz startup |
-| MediaTek MT7612U | `chips/mt76` | Read-only ASIC and EEPROM inspection for reference ID `0e8d:7612` in `wifiprobe` | fake USB only |
+| MediaTek MT7612U | `chips/mt76` | Board inspection, power-on and two-stage firmware boot for reference ID `0e8d:7612` in `wifiprobe` | fake USB only |
 | Realtek RTL8812AU/8822BU/CU/8821CU/8814AU/8723DU | — | not started (`rtw88`, GPL-2.0 **or** BSD-3) | — |
 | Realtek RTL8188EU/CU, 8192CU/EU | — | not started (FreeBSD `rtwn`, ISC) | — |
 | Atheros AR9271 | — | not started (FreeBSD `if_uath`, BSD) | — |
@@ -121,10 +121,12 @@ Per card, in order. One card per commit.
    success counter with `wifiprobe -tx 3`. General injection remains open.
 2. **MT7612U** — run `go run ./cmd/wifiprobe -inspect-mt7612` to read the
    reference board's identity, factory MAC, RF path counts and band flags.
-   This uses device control reads without claiming an interface. The next
-   bring-up milestone is power-on and the external `mt7662_rom_patch.bin` and
-   `mt7662.bin` firmware sequence. Monitor initialization, tuning and capture
-   are pending before this device can be listed by `wifi.radio.show`.
+   Use the decimal USB bus and address from that output to start the MCU with
+   `go run ./cmd/wifiprobe -boot-mt7612 BUS:ADDRESS`. Cold boot requires
+   external `mt7662_rom_patch.bin` and `mt7662.bin` (for example in
+   `BETTERCAP_WIFI_FIRMWARE_DIR`). A warm probe checks the running latch, DMA
+   idle and MAC readiness. Monitor initialization, tuning and capture remain
+   pending before this device can be listed by `wifi.radio.show`.
 3. **RTL8812AU** (`rtw88`) — dual-licensed: take the BSD-3 side. Biggest win for
    real users (ALFA AWES036ACH). USB init, firmware `rtw88/rtw8822b_fw.bin` style
    blobs, EFUSE, IQ calibration.

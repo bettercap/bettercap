@@ -42,7 +42,7 @@ func emulate7610(t *testing.T) *emulated7610 {
 	binary.LittleEndian.PutUint16(e.rom[:], 0x7650)
 	copy(e.rom[4:], []byte{2, 1, 2, 3, 4, 5})
 	e.rom[0x35] = 0x33
-	e.bus = &usb7610{USB: &usr.USB{}}
+	e.bus = &usb7610{mt76x02USB: mt76x02USB{USB: &usr.USB{}}}
 	e.bus.ControlIn = func(req uint8, val, reg uint16, p []byte) error {
 		if req != MTW_READ_REGION_1 {
 			return errors.New("bad control read")

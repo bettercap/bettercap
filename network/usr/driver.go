@@ -90,6 +90,7 @@ type USB struct {
 	// device-level control requests (used by these Ralink/Realtek parts for
 	// register windows, EEPROM and firmware)
 	ControlOut func(request uint8, val, idx uint16, data []byte) error
+	ClassOut   func(request uint8, val, idx uint16, data []byte) error
 	ControlIn  func(request uint8, val, idx uint16, data []byte) error
 
 	// bulk endpoints, lazily opened by the driver
@@ -100,17 +101,22 @@ type USB struct {
 // NewUSB builds the accessor for an opened device. A nil interface gives
 // board identification tools access to device control transfers only.
 func NewUSB(dev *gousb.Device, intf *gousb.Interface) *USB {
-	u := &USB{
-		Dev:  dev,
-		Intf: intf,
-		ControlOut: func(request uint8, val, idx uint16, data []byte) error {
-			if n, err := dev.Control(0x40, request, val, idx, data); err != nil {
+	controlOut := func(kind uint8) func(uint8, uint16, uint16, []byte) error {
+		return func(request uint8, val, idx uint16, data []byte) error {
+			n, err := dev.Control(kind, request, val, idx, data)
+			if err != nil {
 				return fmt.Errorf("control out 0x%02x: %w", request, err)
-			} else if n != len(data) {
+			}
+			if n != len(data) {
 				return fmt.Errorf("control out 0x%02x: transferred %d of %d bytes", request, n, len(data))
 			}
 			return nil
-		},
+		}
+	}
+	u := &USB{
+		Dev: dev, Intf: intf,
+		ControlOut: controlOut(0x40),
+		ClassOut:   controlOut(0x20),
 		ControlIn: func(request uint8, val, idx uint16, data []byte) error {
 			if n, err := dev.Control(0xc0, request, val, idx, data); err != nil {
 				return fmt.Errorf("control in 0x%02x: %w", request, err)

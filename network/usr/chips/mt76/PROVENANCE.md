@@ -106,3 +106,23 @@ mt76x02 EEPROM layout. The Go tests emulate both register windows.
 [Linux MT7612U USB initialization](https://github.com/torvalds/linux/blob/f802b6558eb81bd5888d761a0cdc8afe5fd8c941/drivers/net/wireless/mediatek/mt76/mt76x2/usb_init.c)
 [Linux mt76x02 EEPROM layout](https://github.com/torvalds/linux/blob/f802b6558eb81bd5888d761a0cdc8afe5fd8c941/drivers/net/wireless/mediatek/mt76/mt76x02_eeprom.h)
 [wifit3 board identification](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/mt76x2u/eeprom.py)
+
+MT7612U WLAN power-up, the two RF chains and the ROM patch and main firmware
+transfers follow the BSD-3-Clause-Clear USB driver. Its notice is in
+`LICENSE.mt7610-mcu`. The patch-enable and WMT-reset operations use USB class
+requests. The main firmware starts with an empty vendor request. The Go
+emulator covers both DLM locations, ROM patch semaphore cleanup on combo
+silicon, short writes, and a second boot with resident firmware.
+[Linux power sequencing](https://github.com/torvalds/linux/blob/f802b6558eb81bd5888d761a0cdc8afe5fd8c941/drivers/net/wireless/mediatek/mt76/mt76x2/usb_init.c)
+[Linux two-stage firmware loader](https://github.com/torvalds/linux/blob/f802b6558eb81bd5888d761a0cdc8afe5fd8c941/drivers/net/wireless/mediatek/mt76/mt76x2/usb_mcu.c)
+
+The additional control requests, register addresses and revision constants
+come from the pinned wifit3 MT76x2U constants. Supply the full linux-firmware
+files `mediatek/mt7662_rom_patch.bin` and `mediatek/mt7662.bin`. The loader
+strips the patch and main image headers before transfer.
+[wifit3 constants](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/mt76x2u/constants.py)
+[wifit3 firmware comparison](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/mt76x2u/MT76X2U.md)
+
+```sh
+python3 tools/regtable/gen_mt7612.py --src /path/to/wifit3/src/wifit3/chips/mt76x2u/constants.py --out network/usr/chips/mt76/mt7612_regs_gen.go
+```

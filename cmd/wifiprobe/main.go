@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"time"
 
 	"github.com/gopacket/gopacket"
@@ -33,11 +34,20 @@ func run() error {
 	timeout := flag.Duration("timeout", 10*time.Second, "how long to listen for frames")
 	list := flag.Bool("list", false, "list supported devices and exit")
 	inspect := flag.Bool("inspect-mt7612", false, "inspect attached MT7612U reference adapters (0e8d:7612) using read-only USB requests")
+	boot := flag.String("boot-mt7612", "", "start firmware on one MT7612U reference adapter at USB BUS:ADDRESS")
 	prepareOnly := flag.Bool("prepare", false, "only claim the device and read its ROM, do not enter monitor mode")
 	channel := flag.Int("channel", 0, "listen or send diagnostic probes on this channel (default: driver startup channel)")
 	txCount := flag.Int("tx", 0, "inject N probe requests and report the hardware TX counter delta, then exit")
 	flag.Parse()
 
+	if *boot != "" {
+		if flag.NFlag() != 1 || flag.NArg() != 0 {
+			return errors.New("-boot-mt7612 takes a single USB BUS:ADDRESS")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		return bootMT7612(ctx, *boot)
+	}
 	if *inspect {
 		if flag.NFlag() != 1 || flag.NArg() != 0 {
 			return errors.New("-inspect-mt7612 is a standalone inspection of all matching adapters")

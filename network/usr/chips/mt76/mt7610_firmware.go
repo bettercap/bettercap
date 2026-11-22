@@ -82,10 +82,8 @@ func (b *usb7610) upload7610(ctx context.Context, img *firmware.Image) error {
 		return err
 	}
 	time.Sleep(6 * time.Millisecond)
-	for _, p := range []regValue{{MTW_FCE_PSE_CTRL, 1}, {MTW_TX_CPU_FCE_BASE, 0x400230}, {MTW_TX_CPU_FCE_MAX_COUNT, 1}, {MTW_FCE_PDMA, 0x44}, {MTW_FCE_SKIP_FS, 3}} {
-		if err := b.write(uint16(p.reg), p.val); err != nil {
-			return err
-		}
+	if err := b.prepareFCE(); err != nil {
+		return err
 	}
 	if err := b.update(MTW_USB_DMA_CFG, 0, 1<<16); err != nil {
 		return err
@@ -93,10 +91,10 @@ func (b *usb7610) upload7610(ctx context.Context, img *firmware.Image) error {
 	if err := b.update(MTW_USB_DMA_CFG, 1<<16, 0); err != nil {
 		return err
 	}
-	if err := b.uploadSection(ctx, mcuIVBLen, payload[mcuIVBLen:h.ILMLen]); err != nil {
+	if err := b.uploadSection(ctx, mcuIVBLen, payload[mcuIVBLen:h.ILMLen], 0x38f8); err != nil {
 		return fmt.Errorf("ILM: %w", err)
 	}
-	if err := b.uploadSection(ctx, 0x80000, payload[h.ILMLen:]); err != nil {
+	if err := b.uploadSection(ctx, 0x80000, payload[h.ILMLen:], 0x38f8); err != nil {
 		return fmt.Errorf("DLM: %w", err)
 	}
 	if err := b.ControlOut(1, 0x12, 0, payload[:mcuIVBLen]); err != nil {
@@ -108,9 +106,12 @@ func (b *usb7610) upload7610(ctx context.Context, img *firmware.Image) error {
 	return b.write(MTW_FCE_PSE_CTRL, 1)
 }
 
-func (b *usb7610) uploadSection(ctx context.Context, addr uint32, data []byte) error {
+func (b *mt76x02USB) uploadSection(ctx context.Context, addr uint32, data []byte, maxTransfer int) error {
 	for len(data) > 0 {
-		n := min(len(data), 0x38f8-8)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		n := min(len(data), maxTransfer-8)
 		aligned := uint32(n+3) &^ 3
 		for _, p := range []regValue{{MTW_MCU_DMA_ADDR, addr}, {MTW_MCU_DMA_LEN, aligned << 16}} {
 			if err := b.ControlOut(0x42, uint16(p.val), uint16(p.reg), nil); err != nil {
@@ -133,6 +134,15 @@ func (b *usb7610) uploadSection(ctx context.Context, addr uint32, data []byte) e
 		data = data[n:]
 		addr += uint32(n)
 		time.Sleep(5 * time.Millisecond)
+	}
+	return nil
+}
+
+func (b *mt76x02USB) prepareFCE() error {
+	for _, p := range []regValue{{MTW_FCE_PSE_CTRL, 1}, {MTW_TX_CPU_FCE_BASE, 0x400230}, {MTW_TX_CPU_FCE_MAX_COUNT, 1}, {MTW_FCE_PDMA, 0x44}, {MTW_FCE_SKIP_FS, 3}} {
+		if err := b.write(uint16(p.reg), p.val); err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -29,11 +29,17 @@ type bulkWriter interface {
 	WriteContext(context.Context, []byte) (int, error)
 }
 
-type usb7610 struct {
+type mt76x02USB struct {
 	*usr.USB
-	rx, response   bulkReader
-	command, probe bulkWriter
-	seq            uint8
+	response bulkReader
+	command  bulkWriter
+	seq      uint8
+}
+
+type usb7610 struct {
+	mt76x02USB
+	rx    bulkReader
+	probe bulkWriter
 }
 
 func open7610USB(u *usr.USB) (*usb7610, error) {
@@ -43,7 +49,7 @@ func open7610USB(u *usr.USB) (*usb7610, error) {
 			return nil, fmt.Errorf("mt7610: missing bulk endpoint %#02x", addr)
 		}
 	}
-	b := &usb7610{USB: u}
+	b := &usb7610{mt76x02USB: mt76x02USB{USB: u}}
 	var err error
 	if b.rx, err = u.In(ep7610RX & 15); err != nil {
 		return nil, err
@@ -60,30 +66,34 @@ func open7610USB(u *usr.USB) (*usb7610, error) {
 	return b, nil
 }
 
-func (b *usb7610) read(reg uint16) (uint32, error) {
+func (b *mt76x02USB) read(reg uint16) (uint32, error) {
 	var data [4]byte
 	err := b.ControlIn(MTW_READ_REGION_1, 0, reg, data[:])
 	return binary.LittleEndian.Uint32(data[:]), err
 }
-func (b *usb7610) write(reg uint16, value uint32) error {
+func (b *mt76x02USB) write(reg uint16, value uint32) error {
 	var data [4]byte
 	putLE32(data[:], value)
 	return b.ControlOut(MTW_WRITE_REGION_1, 0, reg, data[:])
 }
-func (b *usb7610) update(reg uint16, clear, set uint32) error {
+func (b *mt76x02USB) update(reg uint16, clear, set uint32) error {
 	v, err := b.read(reg)
 	if err != nil {
 		return err
 	}
 	return b.write(reg, v&^clear|set)
 }
-func (b *usb7610) poll(ctx context.Context, reg uint16, accept func(uint32) bool, timeout time.Duration) (uint32, error) {
+func (b *mt76x02USB) poll(ctx context.Context, reg uint16, accept func(uint32) bool, timeout time.Duration) (uint32, error) {
+	return pollRegister(ctx, b.read, reg, accept, timeout)
+}
+
+func pollRegister(ctx context.Context, read func(uint16) (uint32, error), reg uint16, accept func(uint32) bool, timeout time.Duration) (uint32, error) {
 	deadline := time.Now().Add(timeout)
 	for {
 		if err := ctx.Err(); err != nil {
 			return 0, err
 		}
-		v, err := b.read(reg)
+		v, err := read(reg)
 		if err != nil {
 			return 0, err
 		}
@@ -91,7 +101,7 @@ func (b *usb7610) poll(ctx context.Context, reg uint16, accept func(uint32) bool
 			return v, nil
 		}
 		if time.Now().After(deadline) {
-			return 0, fmt.Errorf("mt7610: timed out polling register %#04x (last %#08x)", reg, v)
+			return 0, fmt.Errorf("mt76: timed out polling register %#04x (last %#08x)", reg, v)
 		}
 		time.Sleep(time.Millisecond)
 	}
@@ -120,7 +130,7 @@ func mcuPacket(header uint32, payload []byte) []byte {
 	return packet
 }
 
-func (b *usb7610) mcu(ctx context.Context, cmd uint8, payload []byte, reply bool) ([]byte, error) {
+func (b *mt76x02USB) mcu(ctx context.Context, cmd uint8, payload []byte, reply bool) ([]byte, error) {
 	var seq uint8
 	if reply {
 		b.seq = b.seq%15 + 1
@@ -155,7 +165,7 @@ func mcuPair(a, b uint32) []byte {
 	putLE32(buf[4:], b)
 	return buf[:]
 }
-func (b *usb7610) writeRegs(ctx context.Context, base uint32, regs []regValue) error {
+func (b *mt76x02USB) writeRegs(ctx context.Context, base uint32, regs []regValue) error {
 	for len(regs) > 0 {
 		n := min(len(regs), 24)
 		var data [24 * 8]byte
