@@ -79,7 +79,8 @@ adding a chip does not touch discovery, handshakes, state, events or REST.
 | Realtek RTL8822BU | `chips/rtw88` | 36 USB IDs, three-bulk-OUT boards, cold firmware boot, dual-chain calibration and 20 MHz monitor capture on 39 channels | emulated firmware startup, receiver calibration, hopping, unplug and reopen. Radio programs match all 20 RF front ends across six cuts. Types 12, 18 and 19 use an external calibration asset. Physical capture pending |
 | Realtek RTL8814AU | `chips/rtl8812au` | 14 USB IDs, cold firmware boot, four-path RF calibration and 20 MHz monitor capture on 39 channels | emulated eFuse, USB 2 and SuperSpeed antenna configurations, firmware DMA, PHY program selection, dual-band capture, hopping, disconnect and warm reopen. Physical verification pending |
 | Realtek RTL8821CU | `chips/rtw88` | 14 USB IDs, vendor-class WLAN selection, firmware 24.8 and single-chain 20 MHz monitor capture on 39 channels | emulated cold boot, antenna switching, hopping, capture, unplug and reopen. PHY programs match 4,096 cut and factory RFE combinations. Physical capture pending |
-| Realtek RTL8822CU, RTL8922AU | — | pending | — |
+| Realtek RTL8822CU | `chips/rtw88` | 7 diagnostic USB IDs, silicon and factory board inspection. Monitor startup pending | emulated 512-byte eFuse, protected tail, crystal trims and shared TP-Link USB descriptor. Physical verification pending |
+| Realtek RTL8922AU | — | pending | — |
 
 The parity baseline is the 25 chip packages with a `driver.py` in
 [wifit3 at 2a2d91e](https://github.com/derv82/wifit3/tree/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips).
@@ -182,6 +183,8 @@ Cross-cutting work after the cards exist:
   5 GHz; the module-side channel list comes from the RF table).
 - **Windows/macOS CI matrix** for the driver packages once a second platform is
   exercised on hardware.
+
+For RTL8822CU, `wifiprobe -list-rtl8822cu` identifies attached adapters and `wifiprobe -inspect-rtl8822cu BUS:ADDRESS` reads the board configuration. For `2357:0137`, USB bulk IN endpoint 5 identifies the MediaTek variant before either driver claims it.
 
 For RTL8821CU, run `wifiprobe -list-rtl8821cu` and `wifiprobe -inspect-rtl8821cu BUS:ADDRESS`. The probe selects the WLAN interface on composite USB devices. Run `wifiprobe -boot-rtl8821cu BUS:ADDRESS` to boot the embedded firmware, read the package report and power down WLAN. `wifiprobe -phy-rtl8821cu BUS:ADDRESS` also loads the receive-chain programs and checks the channel synthesizer. For a card already in monitor mode, `wifiprobe -inspect-rtl8821cu BUS:ADDRESS -timeout 5s` samples received frames on its current channel.
 

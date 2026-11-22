@@ -1,4 +1,4 @@
-# Realtek RTL8822BU and RTL8821CU
+# Realtek RTL8822BU, RTL8821CU and RTL8822CU
 
 The USB identity table, register addresses, cut-specific power sequences, eFuse format, page confirmation and firmware-download protocol follow the RTL8822BU profile at wifit3 revision `2a2d91ed908867496c76c470ae143af864b07022`. The Go implementation checks the silicon identity before accessing the Wi-Fi eFuse. The physical map has 1,024 bytes, a 96-byte protected tail and a 768-byte logical EEPROM. [Chip profile](https://github.com/derv82/wifit3/tree/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8822bu_dkms)
 
@@ -50,3 +50,7 @@ python3 tools/regtable/gen_rtl8821cu_tables.py /path/to/linux/drivers/net/wirele
 ```
 
 The PHY diagnostic selects the antenna switch, gain and RF programs from the factory RFE byte and silicon cut. The baseband uses the package group derived from the RFE. The probe reports the separate package type returned by firmware. The Go register programs match wifit3 across 16 cuts and 256 factory RFE values, including the differential gain table for the shared Bluetooth front end. [Realtek PHY tables](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/realtek/rtw88/rtw8821c_table.c) · [Upstream front-end selection](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8821cu_dkms/phy.py)
+
+## RTL8822CU
+
+The factory probe reads chip ID 0x13, disables the eFuse programming voltage at 0x29 and reads all 512 physical bytes. The decoder excludes the 124-byte protected tail and expands the factory settings into a 768-byte EEPROM map. The MAC begins at 0x157. Bluetooth combo boards use the 7-bit crystal trim at 0xb9, with 0x110 and 0x111 as alternatives. The probe reports the factory path mask before firmware imposes its own antenna limits. [Factory layout](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8822cu/efuse.py) · [USB identification](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/device/manager.py)

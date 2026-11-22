@@ -66,7 +66,11 @@ func (d *radio8822B) control(write bool, req byte, reg, idx uint16, p []byte) er
 		switch reg {
 		case 0x30:
 			w := binary.LittleEndian.Uint32(p)
-			if w&(1<<31) != 0 || d.regs[0x35]&3 != 0 || d.regs[0x37]&0x80 != 0 {
+			programmingVoltage := d.regs[0x37]&0x80 != 0
+			if d.regs[0xfc] == 0x13 {
+				programmingVoltage = d.regs[0x29]&1 != 0
+			}
+			if w&(1<<31) != 0 || d.regs[0x35]&3 != 0 || programmingVoltage {
 				d.t.Fatal("eFuse command is not a Wi-Fi read")
 			}
 			addr := int(w >> 8 & 0x3ff)

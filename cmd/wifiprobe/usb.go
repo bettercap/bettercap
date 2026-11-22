@@ -18,6 +18,10 @@ func withAdapter(address, label string, matches func(uint16, uint16) bool, run f
 }
 
 func withAdapterClass(address, label string, class gousb.Class, matches func(uint16, uint16) bool, run func(*usr.USB) error) error {
+	return withAdapterDescriptor(address, label, class, func(d *gousb.DeviceDesc) bool { return matches(uint16(d.Vendor), uint16(d.Product)) }, run)
+}
+
+func withAdapterDescriptor(address, label string, class gousb.Class, matches func(*gousb.DeviceDesc) bool, run func(*usr.USB) error) error {
 	bus, device, ok := strings.Cut(address, ":")
 	busNum, busErr := strconv.ParseUint(bus, 10, 8)
 	devNum, devErr := strconv.ParseUint(device, 10, 8)
@@ -25,7 +29,7 @@ func withAdapterClass(address, label string, class gousb.Class, matches func(uin
 		return fmt.Errorf("invalid USB address %q, expected decimal BUS:ADDRESS", address)
 	}
 	err := withMatchingAdapter(label, class, func(d *gousb.DeviceDesc) bool {
-		return d.Bus == int(busNum) && d.Address == int(devNum) && matches(uint16(d.Vendor), uint16(d.Product))
+		return d.Bus == int(busNum) && d.Address == int(devNum) && matches(d)
 	}, run)
 	if errors.Is(err, errAdapterAbsent) {
 		return fmt.Errorf("no %s at USB %s", label, address)
@@ -76,6 +80,10 @@ func withMatchingAdapter(label string, class gousb.Class, match func(*gousb.Devi
 }
 
 func listAdapters(label string, matches func(uint16, uint16) bool) (err error) {
+	return listAdapterDescriptors(label, func(d *gousb.DeviceDesc) bool { return matches(uint16(d.Vendor), uint16(d.Product)) })
+}
+
+func listAdapterDescriptors(label string, matches func(*gousb.DeviceDesc) bool) (err error) {
 	usb, err := usr.NewUSBContext()
 	if err != nil {
 		return err
@@ -83,7 +91,7 @@ func listAdapters(label string, matches func(uint16, uint16) bool) (err error) {
 	defer func() { err = errors.Join(err, usb.Close()) }()
 	found := false
 	_, err = usb.OpenDevices(func(d *gousb.DeviceDesc) bool {
-		if matches(uint16(d.Vendor), uint16(d.Product)) {
+		if matches(d) {
 			fmt.Printf("USB %d:%d  %04x:%04x  %s\n", d.Bus, d.Address, uint16(d.Vendor), uint16(d.Product), label)
 			found = true
 		}

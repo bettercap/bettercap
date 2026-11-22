@@ -52,7 +52,7 @@ func attachedRadios(ctx usbEnumerator) ([]AttachedRadio, error) {
 	var found []AttachedRadio
 	_, err := ctx.OpenDevices(func(desc *gousb.DeviceDesc) bool {
 		vid, pid := uint16(desc.Vendor), uint16(desc.Product)
-		if profile, ok := Lookup(vid, pid); ok {
+		if profile, ok := lookupAttached(desc); ok {
 			found = append(found, AttachedRadio{
 				Bus: desc.Bus, Address: desc.Address,
 				VID: vid, PID: pid, Name: profile.Info.Name,
@@ -95,4 +95,33 @@ func (r *radio) selectAttached(devices []AttachedRadio) (AttachedRadio, error) {
 
 func (d AttachedRadio) matches(desc *gousb.DeviceDesc) bool {
 	return d.Bus == desc.Bus && d.Address == desc.Address && d.VID == uint16(desc.Vendor) && d.PID == uint16(desc.Product)
+}
+
+// For a shared VID:PID, only the actual USB configuration selects a driver.
+func lookupAttached(desc *gousb.DeviceDesc) (Device, bool) {
+	for _, p := range registry {
+		if p.VID != uint16(desc.Vendor) || p.PID != uint16(desc.Product) {
+			continue
+		}
+		if p.MatchConfig != nil {
+			cfg, ok := desc.Configs[1]
+			if !ok || !p.MatchConfig(cfg) {
+				continue
+			}
+		}
+		return p, true
+	}
+	return Device{}, false
+}
+
+// HasBulkEndpoint checks configuration descriptors without claiming an interface.
+func HasBulkEndpoint(cfg gousb.ConfigDesc, address gousb.EndpointAddress) bool {
+	for _, intf := range cfg.Interfaces {
+		for _, alt := range intf.AltSettings {
+			if ep, ok := alt.Endpoints[address]; ok && ep.TransferType == gousb.TransferTypeBulk {
+				return true
+			}
+		}
+	}
+	return false
 }

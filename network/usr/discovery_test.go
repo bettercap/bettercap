@@ -74,3 +74,28 @@ func TestNoAttachedRadio(t *testing.T) {
 		t.Fatalf("scan failure: %v", err)
 	}
 }
+
+func TestSharedIDUsesBulkLayout(t *testing.T) {
+	saved := registry
+	t.Cleanup(func() { registry = saved })
+	for _, family := range []struct {
+		name     string
+		mediaTek bool
+	}{{"MT7612U", true}, {"RTL8822CU", false}} {
+		Register(Device{VID: 0xf0f0, PID: 1, Info: Info{Name: family.name}, MatchConfig: func(cfg gousb.ConfigDesc) bool {
+			return HasBulkEndpoint(cfg, 0x84) && HasBulkEndpoint(cfg, 0x85) == family.mediaTek
+		}})
+	}
+	desc := func(address int, second bool) gousb.DeviceDesc {
+		eps := map[gousb.EndpointAddress]gousb.EndpointDesc{0x84: {TransferType: gousb.TransferTypeBulk}}
+		if second {
+			eps[0x85] = gousb.EndpointDesc{TransferType: gousb.TransferTypeBulk}
+		}
+		return gousb.DeviceDesc{Bus: 1, Address: address, Vendor: 0xf0f0, Product: 1, Configs: map[int]gousb.ConfigDesc{1: {Interfaces: []gousb.InterfaceDesc{{AltSettings: []gousb.InterfaceSetting{{Endpoints: eps}}}}}}}
+	}
+	scan := &descriptorScan{descs: []gousb.DeviceDesc{desc(3, true), desc(1, false), {Bus: 1, Address: 2, Vendor: 0xf0f0, Product: 1}}}
+	devices, err := attachedRadios(scan)
+	if err != nil || len(devices) != 2 || scan.opens != 0 || devices[0].Name != "RTL8822CU" || devices[1].Name != "MT7612U" || devices[1].Index != 1 {
+		t.Fatal(devices, err)
+	}
+}

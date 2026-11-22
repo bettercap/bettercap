@@ -111,7 +111,12 @@ func (r *radio) Prepare() error {
 		return fmt.Errorf("usb%d (%04x:%04x) disconnected before it could be opened", selected.Index, selected.VID, selected.PID)
 	}
 	r.index = selected.Index
-	profile, _ := Lookup(selected.VID, selected.PID)
+	profile, ok := lookupAttached(devices[0].Desc)
+	if !ok || profile.Info.Name != selected.Name {
+		devices[0].Close()
+		ctx.Close()
+		return fmt.Errorf("usb%d USB layout changed before the interface was claimed", selected.Index)
+	}
 	claim, err := claimUSB(devices[0], profile)
 	if err != nil {
 		ctx.Close()

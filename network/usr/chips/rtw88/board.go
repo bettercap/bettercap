@@ -56,7 +56,7 @@ func decodeEEPROM(physical []byte, size int) ([]byte, error) {
 	return logical, nil
 }
 
-func (r *registers) efuse(size int) ([]byte, error) {
+func (r *registers) efuse(layout factoryLayout) ([]byte, error) {
 	bank := r.read(reg_ldo_efuse_ctrl+1, 1)
 	if bank&3 != 0 {
 		r.write(reg_ldo_efuse_ctrl+1, 1, bank&^3)
@@ -64,9 +64,9 @@ func (r *registers) efuse(size int) ([]byte, error) {
 			return nil, errors.New("Wi-Fi eFuse bank unavailable")
 		}
 	}
-	r.update(reg_ldo_efuse_ctrl+3, 1, 0x80, 0) // the programming voltage must be off during reads
+	r.update(layout.voltageReg, 1, layout.voltageMask, 0) // the programming voltage must be off during reads
 	ctrl := r.read(reg_efuse_ctrl, 4) &^ (1<<31 | 0x3ffff)
-	raw := make([]byte, size)
+	raw := make([]byte, layout.physical)
 	for addr := range raw {
 		r.write(reg_efuse_ctrl, 4, ctrl|uint32(addr)<<8)
 		raw[addr] = byte(r.poll(reg_efuse_ctrl, 4, 1<<31, 1<<31, 100*time.Millisecond))
@@ -79,15 +79,19 @@ func (r *registers) efuse(size int) ([]byte, error) {
 
 type factoryMap struct {
 	Board
-	physical, logical []byte
-	btPower           uint32
+	physical, logical  []byte
+	btPower, sysConfig uint32
+	boot               byte
 }
 
 type factoryLayout struct {
-	name              string
-	chipID            uint32
-	maxCut            byte
-	physical, logical int
+	name                 string
+	chipID               uint32
+	maxCut               byte
+	physical, logical    int
+	protected, macOffset int
+	voltageReg           uint16
+	voltageMask          uint32
 }
 
 func readFactory(ctx context.Context, u *usr.USB, layout factoryLayout) (factoryMap, error) {
@@ -113,18 +117,18 @@ func readFactory(ctx context.Context, u *usr.USB, layout factoryLayout) (factory
 	if boot&0x10 != 0 {
 		return factoryMap{}, fmt.Errorf("%s external EEPROM is unsupported", layout.name)
 	}
-	raw, err := r.efuse(layout.physical)
+	raw, err := r.efuse(layout)
 	if err != nil {
 		return factoryMap{}, err
 	}
-	logical, err := decodeEEPROM(raw[:len(raw)-96], layout.logical)
+	logical, err := decodeEEPROM(raw[:len(raw)-layout.protected], layout.logical)
 	if err != nil {
 		return factoryMap{}, err
 	}
 	if binary.LittleEndian.Uint16(logical) != 0x8129 {
 		return factoryMap{}, fmt.Errorf("%s eFuse has no valid factory signature", layout.name)
 	}
-	mac := logical[0x107:0x10d]
+	mac := logical[layout.macOffset : layout.macOffset+6]
 	if mac[0]&1 != 0 || bytes.Equal(mac, make([]byte, 6)) {
 		return factoryMap{}, fmt.Errorf("%s invalid factory address %s", layout.name, net.HardwareAddr(mac))
 	}
@@ -135,11 +139,11 @@ func readFactory(ctx context.Context, u *usr.USB, layout factoryLayout) (factory
 		return logical[offset]
 	}
 	board := Board{MAC: bytes.Clone(mac), Cut: cut, ROM: rom, RFE: field(0xca, 0), CrystalCap: field(0xb9, 0), Thermal: field(0xba, 0x12), ChannelPlan: logical[0xb8]}
-	return factoryMap{Board: board, physical: raw, logical: logical, btPower: bt}, nil
+	return factoryMap{Board: board, physical: raw, logical: logical, btPower: bt, sysConfig: cfg, boot: byte(boot)}, nil
 }
 
 // Inspect8822BU reads the silicon identity and the factory board settings before MAC power-up.
 func Inspect8822BU(ctx context.Context, u *usr.USB) (Board, error) {
-	f, err := readFactory(ctx, u, factoryLayout{"RTL8822BU", 0xa, 5, 1024, 768})
+	f, err := readFactory(ctx, u, factoryLayout{name: "RTL8822BU", chipID: 0xa, maxCut: 5, physical: 1024, logical: 768, protected: 96, macOffset: 0x107, voltageReg: 0x37, voltageMask: 0x80})
 	return f.Board, err
 }

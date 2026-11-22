@@ -40,12 +40,16 @@ func init() {
 		{0x057c, 0x8503}, {0x7392, 0xb711}, // AVM AC860, Edimax EW-7722UAC
 		{0x2c4e, 0x0103}, {0x0846, 0x9053}, {0x2357, 0x0137}, // Mercury UD13, Netgear A6210, TP-Link WDN6200
 	} {
-		usr.Register(usr.Device{VID: id[0], PID: id[1],
+		profile := usr.Device{VID: id[0], PID: id[1],
 			Info: usr.Info{Name: "MediaTek MT7612U", Bands: []int{2, 5}, NeedsFirmware: true,
 				FirmwareName:       "mediatek/mt7662_rom_patch.bin and mediatek/mt7662.bin",
 				ConflictingModules: []string{"mt76x2u"}, ActiveMonitor: usr.ActiveMonitorNone, ReceiveOnly: true},
 			New: func() usr.Driver { return &mt7612{} },
-		})
+		}
+		if id == [2]uint16{0x2357, 0x0137} {
+			profile.MatchConfig = func(cfg gousb.ConfigDesc) bool { return usr.HasBulkEndpoint(cfg, 0x85) }
+		}
+		usr.Register(profile)
 	}
 }
 

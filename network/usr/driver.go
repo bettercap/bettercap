@@ -183,8 +183,10 @@ type Device struct {
 	VID, PID uint16
 	// InterfaceClass selects the WLAN function on composite devices. Zero uses interface 0.
 	InterfaceClass gousb.Class
-	Info           Info
-	New            func() Driver
+	// MatchConfig distinguishes chipsets sold with the same VID and PID.
+	MatchConfig func(gousb.ConfigDesc) bool
+	Info        Info
+	New         func() Driver
 }
 
 var registry []Device

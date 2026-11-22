@@ -30,7 +30,7 @@ func Inspect8821CU(ctx context.Context, u *usr.USB) (Board8821CU, error) {
 	if u != nil && u.Intf != nil && u.Intf.Setting.Class != gousb.ClassVendorSpec {
 		return Board8821CU{}, errors.New("RTL8821CU requires its vendor-class WLAN interface")
 	}
-	f, err := readFactory(ctx, u, factoryLayout{"RTL8821CU", 9, 15, 512, 512})
+	f, err := readFactory(ctx, u, factoryLayout{name: "RTL8821CU", chipID: 9, maxCut: 15, physical: 512, logical: 512, protected: 96, macOffset: 0x107, voltageReg: 0x37, voltageMask: 0x80})
 	if err != nil {
 		return Board8821CU{}, err
 	}
