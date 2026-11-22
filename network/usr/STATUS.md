@@ -78,7 +78,8 @@ adding a chip does not touch discovery, handshakes, state, events or REST.
 | Realtek RTL8821AU (RTL8811AU) | `chips/rtl8812au` | 26 USB IDs, vendor-class WLAN interface selection and receive-only 20 MHz capture on 39 channels | emulated power-on, one-chain tuning, capture, failed setup, unplug and warm reopen. Physical check pending |
 | Realtek RTL8822BU | `chips/rtw88` | 36 USB IDs, three-bulk-OUT boards, cold firmware boot, dual-chain calibration and 20 MHz monitor capture on 39 channels | emulated firmware startup, receiver calibration, hopping, unplug and reopen. Radio programs match all 20 RF front ends across six cuts. Types 12, 18 and 19 use an external calibration asset. Physical capture pending |
 | Realtek RTL8814AU | `chips/rtl8812au` | 14 USB IDs, cold firmware boot, four-path RF calibration and 20 MHz monitor capture on 39 channels | emulated eFuse, USB 2 and SuperSpeed antenna configurations, firmware DMA, PHY program selection, dual-band capture, hopping, disconnect and warm reopen. Physical verification pending |
-| Realtek RTL8821CU, RTL8822CU, RTL8922AU | — | pending | — |
+| Realtek RTL8821CU | `chips/rtw88` | 14 diagnostic USB IDs, vendor-class WLAN interface selection and factory board inspection. Monitor startup pending | emulated 512-byte eFuse, Bluetooth coexistence, antenna routing and thermal trim. Physical verification pending |
+| Realtek RTL8822CU, RTL8922AU | — | pending | — |
 
 The parity baseline is the 25 chip packages with a `driver.py` in
 [wifit3 at 2a2d91e](https://github.com/derv82/wifit3/tree/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips).
@@ -181,6 +182,8 @@ Cross-cutting work after the cards exist:
   5 GHz; the module-side channel list comes from the RF table).
 - **Windows/macOS CI matrix** for the driver packages once a second platform is
   exercised on hardware.
+
+For RTL8821CU, run `wifiprobe -list-rtl8821cu` and `wifiprobe -inspect-rtl8821cu BUS:ADDRESS`. The probe selects the WLAN interface on composite USB devices.
 
 For RTL8814AU, select the adapter listed by `wifi.radio.show` for `wifi.recon`. The ALFA AWUS1900 can also be selected with `wifiprobe -iface usb:0bda:8813 -channel 36 -timeout 3s`. For standalone diagnostics, use `wifiprobe -list-rtl8814au` to find the USB address, then `-inspect-rtl8814au BUS:ADDRESS` for the factory configuration. Add `-timeout 3s` to sample a monitor already running on a fixed channel. `-boot-rtl8814au BUS:ADDRESS` checks firmware startup and powers down the card. `-phy-rtl8814au BUS:ADDRESS` also programs the MAC, baseband and four RF paths, then verifies synthesizer and oscillator-trim readback.
 

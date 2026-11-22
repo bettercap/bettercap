@@ -124,7 +124,7 @@ func probeAR9271(ctx context.Context, address string, cold bool, sample time.Dur
 			return fmt.Errorf("waiting for AR9271 at the original USB port: %w", lookup.Err())
 		case <-tick.C:
 			claimed := false
-			err := withMatchingAdapter("AR9271", func(d *gousb.DeviceDesc) bool { return usr.SameUSBPort(&original, d) }, func(u *usr.USB) error {
+			err := withMatchingAdapter("AR9271", 0, func(d *gousb.DeviceDesc) bool { return usr.SameUSBPort(&original, d) }, func(u *usr.USB) error {
 				claimed = true
 				return inspect(u)
 			})

@@ -45,7 +45,7 @@ func claimUSB(dev *gousb.Device, profile Device) (*claimedUSB, error) {
 			return nil, fmt.Errorf("usb: could not select configuration (config 1: %v): %w", first, err)
 		}
 	}
-	intf, err := profile.claimInterface(cfg)
+	intf, err := profile.ClaimWLANInterface(cfg)
 	if err != nil {
 		cfg.Close()
 		dev.Close()

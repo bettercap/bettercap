@@ -14,13 +14,17 @@ import (
 
 // Only claim the adapter at the selected bus address and matching the expected family.
 func withAdapter(address, label string, matches func(uint16, uint16) bool, run func(*usr.USB) error) error {
+	return withAdapterClass(address, label, 0, matches, run)
+}
+
+func withAdapterClass(address, label string, class gousb.Class, matches func(uint16, uint16) bool, run func(*usr.USB) error) error {
 	bus, device, ok := strings.Cut(address, ":")
 	busNum, busErr := strconv.ParseUint(bus, 10, 8)
 	devNum, devErr := strconv.ParseUint(device, 10, 8)
 	if !ok || busErr != nil || devErr != nil {
 		return fmt.Errorf("invalid USB address %q, expected decimal BUS:ADDRESS", address)
 	}
-	err := withMatchingAdapter(label, func(d *gousb.DeviceDesc) bool {
+	err := withMatchingAdapter(label, class, func(d *gousb.DeviceDesc) bool {
 		return d.Bus == int(busNum) && d.Address == int(devNum) && matches(uint16(d.Vendor), uint16(d.Product))
 	}, run)
 	if errors.Is(err, errAdapterAbsent) {
@@ -31,7 +35,7 @@ func withAdapter(address, label string, matches func(uint16, uint16) bool, run f
 
 var errAdapterAbsent = errors.New("USB adapter is absent")
 
-func withMatchingAdapter(label string, match func(*gousb.DeviceDesc) bool, run func(*usr.USB) error) (err error) {
+func withMatchingAdapter(label string, class gousb.Class, match func(*gousb.DeviceDesc) bool, run func(*usr.USB) error) (err error) {
 	usb, err := usr.NewUSBContext()
 	if err != nil {
 		return err
@@ -62,7 +66,8 @@ func withMatchingAdapter(label string, match func(*gousb.DeviceDesc) bool, run f
 		return fmt.Errorf("%s USB configuration: %w", label, err)
 	}
 	defer func() { err = errors.Join(err, cfg.Close()) }()
-	intf, err := cfg.Interface(0, 0)
+	profile := usr.Device{VID: uint16(dev.Desc.Vendor), PID: uint16(dev.Desc.Product), InterfaceClass: class}
+	intf, err := profile.ClaimWLANInterface(cfg)
 	if err != nil {
 		return fmt.Errorf("claiming %s USB interface: %w", label, err)
 	}

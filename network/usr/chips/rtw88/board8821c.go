@@ -1,0 +1,48 @@
+package rtw88
+
+import (
+	"context"
+	"errors"
+	"slices"
+
+	"github.com/bettercap/bettercap/v2/network/usr"
+	"github.com/google/gousb"
+)
+
+func Matches8821CU(vid, pid uint16) bool {
+	return slices.Contains(ids8821CU[:], [2]uint16{vid, pid})
+}
+
+// Board8821CU includes the shared-antenna configuration and thermal sensor offset.
+type Board8821CU struct {
+	Board
+	Bluetooth         bool
+	Antennas          byte
+	SingleAntennaPath byte
+	ThermalOffset     int
+}
+
+// Inspect8821CU reads the Wi-Fi eFuse on a vendor-class interface of a USB combo device.
+func Inspect8821CU(ctx context.Context, u *usr.USB) (Board8821CU, error) {
+	if u != nil && u.Intf != nil && u.Intf.Setting.Class != gousb.ClassVendorSpec {
+		return Board8821CU{}, errors.New("RTL8821CU requires its vendor-class WLAN interface")
+	}
+	f, err := readFactory(ctx, u, factoryLayout{"RTL8821CU", 9, 15, 512, 512})
+	if err != nil {
+		return Board8821CU{}, err
+	}
+	b := Board8821CU{Board: f.Board, Antennas: 1}
+	b.RFE = f.logical[0xca] // 0xff is a distinct, unfused front-end selection here
+	b.Bluetooth = f.logical[0xc1]>>5 == 1 && f.btPower&(1<<18) != 0
+	if v := f.logical[0xc3]; v != 0xff {
+		b.Antennas = 2 - v&1
+		b.SingleAntennaPath = v >> 6 & 1
+	}
+	if v := f.physical[thermalTrim8821C]; v != 0xff {
+		b.ThermalOffset = int(v >> 1 & 15)
+		if v&1 == 0 {
+			b.ThermalOffset = -b.ThermalOffset
+		}
+	}
+	return b, nil
+}

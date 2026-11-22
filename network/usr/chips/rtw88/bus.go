@@ -30,12 +30,12 @@ func (r *registers) transfer(write bool, reg uint16, p []byte) {
 		fn = r.usb.ControlOut
 	}
 	if err := fn(5, reg, 0, p); err != nil {
-		r.err = fmt.Errorf("RTL8822BU register %#04x: %w", reg, err)
+		r.err = fmt.Errorf("rtw88 register %#04x: %w", reg, err)
 		return
 	}
 	if reg <= 0xff || reg >= 0x1000 && reg <= 0x10ff {
 		if err := r.usb.ControlOut(5, reg_page_switch_confirm, 0, p[:1]); err != nil {
-			r.err = fmt.Errorf("RTL8822BU confirming register %#04x: %w", reg, err)
+			r.err = fmt.Errorf("rtw88 confirming register %#04x: %w", reg, err)
 		}
 	}
 }
@@ -71,7 +71,7 @@ func (r *registers) poll(reg uint16, width int, mask, expected uint32, timeout t
 			return v
 		}
 		if time.Now().After(deadline) {
-			r.err = fmt.Errorf("RTL8822BU register %#04x timed out, got %#x (mask %#x, expected %#x)", reg, v, mask, expected)
+			r.err = fmt.Errorf("rtw88 register %#04x timed out, got %#x (mask %#x, expected %#x)", reg, v, mask, expected)
 			break
 		}
 		r.delay(100 * time.Microsecond)

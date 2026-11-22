@@ -56,17 +56,17 @@ func decodeEEPROM(physical []byte, size int) ([]byte, error) {
 	return logical, nil
 }
 
-func (r *registers) efuse() ([]byte, error) {
+func (r *registers) efuse(size int) ([]byte, error) {
 	bank := r.read(reg_ldo_efuse_ctrl+1, 1)
 	if bank&3 != 0 {
 		r.write(reg_ldo_efuse_ctrl+1, 1, bank&^3)
 		if got := r.read(reg_ldo_efuse_ctrl+1, 1); r.err == nil && got&3 != 0 {
-			return nil, errors.New("RTL8822BU Wi-Fi eFuse bank unavailable")
+			return nil, errors.New("Wi-Fi eFuse bank unavailable")
 		}
 	}
 	r.update(reg_ldo_efuse_ctrl+3, 1, 0x80, 0) // the programming voltage must be off during reads
 	ctrl := r.read(reg_efuse_ctrl, 4) &^ (1<<31 | 0x3ffff)
-	raw := make([]byte, 1024)
+	raw := make([]byte, size)
 	for addr := range raw {
 		r.write(reg_efuse_ctrl, 4, ctrl|uint32(addr)<<8)
 		raw[addr] = byte(r.poll(reg_efuse_ctrl, 4, 1<<31, 1<<31, 100*time.Millisecond))
@@ -77,10 +77,22 @@ func (r *registers) efuse() ([]byte, error) {
 	return raw, nil
 }
 
-// Inspect8822BU reads the silicon identity and the factory board settings before MAC power-up.
-func Inspect8822BU(ctx context.Context, u *usr.USB) (Board, error) {
+type factoryMap struct {
+	Board
+	physical, logical []byte
+	btPower           uint32
+}
+
+type factoryLayout struct {
+	name              string
+	chipID            uint32
+	maxCut            byte
+	physical, logical int
+}
+
+func readFactory(ctx context.Context, u *usr.USB, layout factoryLayout) (factoryMap, error) {
 	if u == nil || u.ControlIn == nil || u.ControlOut == nil {
-		return Board{}, errors.New("RTL8822BU requires USB register access")
+		return factoryMap{}, fmt.Errorf("%s requires USB register access", layout.name)
 	}
 	r := registers{ctx: ctx, usb: u}
 	id := r.read(reg_sys_cfg2, 1)
@@ -88,33 +100,33 @@ func Inspect8822BU(ctx context.Context, u *usr.USB) (Board, error) {
 	cfg := r.read(reg_sys_cfg1, 4)
 	rom := byte(r.read(reg_sys_status1, 4) >> 28)
 	if r.err != nil {
-		return Board{}, r.err
+		return factoryMap{}, r.err
 	}
-	if id != 0xa || cfg&(1<<23) != 0 || cut > 5 || cut != byte(cfg>>12&15) {
-		return Board{}, fmt.Errorf("unsupported RTL8822BU silicon (chip ID %#02x, SYS_CFG1 %#08x, cut %d)", id, cfg, cut)
+	if id != layout.chipID || cfg&(1<<23) != 0 || cut > layout.maxCut || cut != byte(cfg>>12&15) {
+		return factoryMap{}, fmt.Errorf("unsupported %s silicon (chip ID %#02x, SYS_CFG1 %#08x, cut %d)", layout.name, id, cfg, cut)
 	}
-	r.read(reg_wl_bt_pwr_ctrl, 4)
+	bt := r.read(reg_wl_bt_pwr_ctrl, 4)
 	boot := r.read(reg_sys_eeprom_ctrl, 1)
 	if r.err != nil {
-		return Board{}, r.err
+		return factoryMap{}, r.err
 	}
 	if boot&0x10 != 0 {
-		return Board{}, errors.New("RTL8822BU external EEPROM is unsupported")
+		return factoryMap{}, fmt.Errorf("%s external EEPROM is unsupported", layout.name)
 	}
-	raw, err := r.efuse()
+	raw, err := r.efuse(layout.physical)
 	if err != nil {
-		return Board{}, err
+		return factoryMap{}, err
 	}
-	logical, err := decodeEEPROM(raw[:len(raw)-96], 768)
+	logical, err := decodeEEPROM(raw[:len(raw)-96], layout.logical)
 	if err != nil {
-		return Board{}, err
+		return factoryMap{}, err
 	}
 	if binary.LittleEndian.Uint16(logical) != 0x8129 {
-		return Board{}, errors.New("RTL8822BU eFuse has no valid factory signature")
+		return factoryMap{}, fmt.Errorf("%s eFuse has no valid factory signature", layout.name)
 	}
 	mac := logical[0x107:0x10d]
 	if mac[0]&1 != 0 || bytes.Equal(mac, make([]byte, 6)) {
-		return Board{}, fmt.Errorf("RTL8822BU invalid factory address %s", net.HardwareAddr(mac))
+		return factoryMap{}, fmt.Errorf("%s invalid factory address %s", layout.name, net.HardwareAddr(mac))
 	}
 	field := func(offset int, fallback byte) byte {
 		if logical[offset] == 0xff {
@@ -122,5 +134,12 @@ func Inspect8822BU(ctx context.Context, u *usr.USB) (Board, error) {
 		}
 		return logical[offset]
 	}
-	return Board{MAC: bytes.Clone(mac), Cut: cut, ROM: rom, RFE: field(0xca, 0), CrystalCap: field(0xb9, 0), Thermal: field(0xba, 0x12), ChannelPlan: logical[0xb8]}, nil
+	board := Board{MAC: bytes.Clone(mac), Cut: cut, ROM: rom, RFE: field(0xca, 0), CrystalCap: field(0xb9, 0), Thermal: field(0xba, 0x12), ChannelPlan: logical[0xb8]}
+	return factoryMap{Board: board, physical: raw, logical: logical, btPower: bt}, nil
+}
+
+// Inspect8822BU reads the silicon identity and the factory board settings before MAC power-up.
+func Inspect8822BU(ctx context.Context, u *usr.USB) (Board, error) {
+	f, err := readFactory(ctx, u, factoryLayout{"RTL8822BU", 0xa, 5, 1024, 768})
+	return f.Board, err
 }

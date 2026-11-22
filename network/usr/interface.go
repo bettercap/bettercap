@@ -6,7 +6,8 @@ import (
 	"github.com/google/gousb"
 )
 
-func (d Device) claimInterface(cfg *gousb.Config) (*gousb.Interface, error) {
+// ClaimWLANInterface claims the wireless function selected by the USB profile.
+func (d Device) ClaimWLANInterface(cfg *gousb.Config) (*gousb.Interface, error) {
 	number, alternate, err := d.wlanInterface(cfg.Desc)
 	if err != nil {
 		return nil, err

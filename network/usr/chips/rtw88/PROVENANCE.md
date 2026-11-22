@@ -1,4 +1,4 @@
-# Realtek RTL8822BU
+# Realtek RTL8822BU and RTL8821CU
 
 The USB identity table, register addresses, cut-specific power sequences, eFuse format, page confirmation and firmware-download protocol follow the RTL8822BU profile at wifit3 revision `2a2d91ed908867496c76c470ae143af864b07022`. The Go implementation checks the silicon identity before accessing the Wi-Fi eFuse. The physical map has 1,024 bytes, a 96-byte protected tail and a 768-byte logical EEPROM. [Chip profile](https://github.com/derv82/wifit3/tree/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8822bu_dkms)
 
@@ -32,3 +32,11 @@ The 3,560-byte asset contains replacements for AGC and RF values indexed by boar
 Monitor startup uses a single NIC firmware boot, the three-bulk-OUT queue map and both board-information commands. The running firmware receives the discovered RFE and cut, both RF chains and the package type. Both synthesizers are checked before enabling the MAC receive gate. Startup calibrates I/Q DC offset for each path and seeds CCK gain and detection thresholds. Channel changes update the antenna mux for the selected band and apply the profile's 20 MHz scanning settings. The channel test compares 32 registers on both bands with the Python profile for 360 tuning operations. A USB read that spans a channel change is discarded. [Firmware board information](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8822bu_dkms/firmware.py) · [Channel and antenna programming](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8822bu_dkms/chan.py) · [Receive calibration](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8822bu_dkms/cal.py) · [MAC enable bits](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/realtek/rtw88/reg.h)
 
 The receive decoder walks eight-byte-aligned records from endpoint 4, removes the FCS and reports the strongest valid RF path using the Jaguar2 PHY status. The diagnostic can sample a monitor previously configured on the card. [Upstream RX profile](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8822bu_dkms/rx.py)
+
+## RTL8821CU
+
+The 14 USB IDs cover adapters enumerated in Wi-Fi mode. The reference composite device exposes WLAN on vendor-class interface 2 and Bluetooth on interface 0. The probe selects the vendor-class interface with bulk IN, checks chip ID 0x09, then reads the 512-byte Wi-Fi eFuse with the programming voltage off. A 96-byte protected tail is kept separate from the logical map and supplies the signed thermal offset. The probe reports antenna wiring and coexistence using both the factory board option and the hardware Bluetooth enable bit. [USB profile](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8821cu_dkms/__init__.py) · [Factory settings](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8821cu_dkms/efuse.py)
+
+```sh
+python3 tools/regtable/gen_rtl8821cu.py /path/to/wifit3/src/wifit3/chips/rtl8821cu_dkms network/usr/chips/rtw88/regs_8821c_gen.go
+```
