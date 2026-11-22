@@ -62,7 +62,7 @@ func (o *options8822CU) run(fs *flag.FlagSet, duration time.Duration) (bool, err
 			b, major, minor, err = check(ctx, u)
 			if err == nil {
 				if o.phy {
-					fmt.Println("MCU verified baseband, gain, calibration and both RF paths")
+					fmt.Println("MCU verified receiver programs. Both synthesizers tuned to channels 36 and 1.")
 				}
 				fmt.Printf("Firmware %d.%d ready, package %d, hardware subtype %d, antenna count %d. WLAN powered down.\n", major, minor, b.PackageType, b.HardwareSubtype, b.AntennaCount)
 			}

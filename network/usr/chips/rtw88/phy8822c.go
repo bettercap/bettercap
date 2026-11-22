@@ -105,9 +105,7 @@ func (r *registers) latchPHY8822C(b Board8822CU, post bool) {
 		enable = 3
 	}
 	r.bb(0x1c3c, 3, enable)
-	for _, v := range [...]uint32{1, 0, 1} {
-		r.bb(0, 1<<16, v)
-	}
+	r.resetBB8822C()
 }
 
 func (r *registers) initPHY8822C(b Board8822CU, tables programs8822C, send sendFirmware, read readUSB) {
