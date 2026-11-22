@@ -1,0 +1,43 @@
+package rtl8812au
+
+import "github.com/google/gousb"
+
+type usbID struct{ vid, pid uint16 }
+type chip uint8
+
+const (
+	rtl8812 chip = iota
+	rtl8821
+)
+
+type chipConfig struct {
+	name, firmwareName     string
+	image                  []byte
+	signature              uint16 // high 12 bits of the firmware header
+	pageBoundary, mcuReset byte
+	ids                    []usbID
+	interfaceClass         gousb.Class
+	modules                []string
+	mac, bb, agc           []tableRow
+	radios                 [][]tableRow
+	crystalShift           uint
+	lnaMode, lnaOff, lnaOn uint32
+}
+
+var chips = [...]chipConfig{
+	rtl8812: {
+		name: "RTL8812AU", firmwareName: firmwareName, image: nicImage, signature: 0x950,
+		pageBoundary: 0xf7, mcuReset: 8, ids: usbIDs[:], modules: []string{"rtw88_8812au", "8812au", "88XXau", "rtl8812au"},
+		mac: macTable, bb: bbTable, agc: agcTable, radios: [][]tableRow{rfTableA, rfTableB}, crystalShift: R12A_MAC_PHY_CRYSTALCAP_S,
+		lnaMode: 0x3f7ff, lnaOff: 0xc22bf, lnaOn: 0xc26bf,
+	},
+	rtl8821: {
+		name: "RTL8821AU", firmwareName: "rtl8821au_fw.bin", image: nicImage8821, signature: 0x210,
+		pageBoundary: 0xf8, mcuReset: 1, ids: usbIDs8821[:], interfaceClass: gousb.ClassVendorSpec,
+		modules: []string{"rtw88_8821au", "8821au", "8812au", "88XXau"},
+		mac:     macTable8821, bb: bbTable8821, agc: agcTable8821, radios: [][]tableRow{rfTableA8821}, crystalShift: R21A_MAC_PHY_CRYSTALCAP_S,
+		lnaMode: 0x2f, lnaOff: 0xfb09b, lnaOn: 0xfb0bb,
+	},
+}
+
+func (c chip) String() string { return chips[c].name }

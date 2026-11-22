@@ -47,6 +47,10 @@ func (b Board) frontEndBand(r *registerIO, band int) {
 }
 
 func (b Board) setBand(r *registerIO, five bool) {
+	if b.chip == rtl8821 {
+		b.setBand8821(r, five)
+		return
+	}
 	var band int
 	var threshold, txPath, cckPath uint32 = 0x17, 1, 1
 	if five {
@@ -66,6 +70,9 @@ func (b Board) setBand(r *registerIO, five bool) {
 }
 
 func (b Board) fixSpur(r *registerIO, ch int) {
+	if b.chip == rtl8821 {
+		return
+	}
 	var sample, doubled uint32 = 2, 0
 	if ch == 13 || ch == 14 {
 		sample, doubled = 3, 1
@@ -98,7 +105,7 @@ func (b Board) tune(r *registerIO, ch int, changeBand bool) {
 		center, rfBand = 0x412, 0x50100
 	}
 	r.update32(R12A_FC_AREA, 0x1ffe0000, center<<17)
-	for path := range 2 {
+	for path := range chips[b.chip].radios {
 		b.updateRF(r, path, 0x18, 0x70300, rfBand)
 		b.fixSpur(r, ch)
 		b.updateRF(r, path, 0x18, 255, uint32(ch))
@@ -107,8 +114,13 @@ func (b Board) tune(r *registerIO, ch int, changeBand bool) {
 	r.write8(R12A_DATA_SEC, 0)
 	r.update32(R12A_RFMOD, 0x003003c3, 0x00300200)
 	r.update32(R12A_ADC_BUF_CLK, 1<<30, 0)
-	r.update32(R12A_L1_PEAK_TH, 0x03c00000, 7<<22)
+	peak := uint32(7)
+	if b.chip == rtl8821 {
+		peak = 8
+	}
+	r.update32(R12A_L1_PEAK_TH, 0x03c00000, peak<<22)
 	b.fixSpur(r, ch)
+	// The 20 MHz bandwidth latch uses both ports even on the single-chain part.
 	for path := range 2 {
 		b.updateRF(r, path, 0x18, 0xc00, 0xc00)
 	}

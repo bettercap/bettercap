@@ -20,6 +20,9 @@ func (b Board) selector() tableSelector {
 			s.features |= 1 << i
 		}
 	}
+	if b.btCoexist {
+		s.features |= 1 << 4
+	}
 	s.types = uint32(g.LNAType) | uint32(g.PAType)<<8 | uint32(a.LNAType)<<16 | uint32(a.PAType)<<24
 	return s
 }
@@ -75,7 +78,7 @@ func (b Board) readRF(r *registerIO, path int, addr uint16) uint32 {
 	if r.err != nil {
 		return 0
 	}
-	if b.Cut != 2 && addr != 0 {
+	if b.chip == rtl8812 && b.Cut != 2 && addr != 0 {
 		old := r.read32(R12A_CCA_ON_SEC)
 		if r.err != nil {
 			return 0
@@ -88,7 +91,7 @@ func (b Board) readRF(r *registerIO, path int, addr uint16) uint32 {
 		readback -= 4
 	}
 	r.update32(R12A_HSSI_PARAM2, 255, uint32(addr))
-	if b.Cut == 2 {
+	if b.chip == rtl8821 || b.Cut == 2 {
 		time.Sleep(20 * time.Microsecond)
 	}
 	return r.read32(readback) & 0xfffff
@@ -105,11 +108,12 @@ func (b Board) configurePHY(r *registerIO) {
 	r.write8(R92C_RF_CTRL, 7)
 	r.write8(R12A_RF_B_CTRL, 7)
 	s := b.selector()
-	s.apply(bbTable, r.write32)
-	s.apply(agcTable, r.write32)
+	cfg := &chips[b.chip]
+	s.apply(cfg.bb, r.write32)
+	s.apply(cfg.agc, r.write32)
 	cap := uint32(b.CrystalCap & 63)
-	r.update32(R92C_APE_PLL_CTRL_EXT, R12A_MAC_PHY_CRYSTALCAP_M, cap<<19|cap<<25)
-	for path, table := range [][]tableRow{rfTableA, rfTableB} {
+	r.update32(R92C_APE_PLL_CTRL_EXT, 0xfff<<cfg.crystalShift, (cap|cap<<6)<<cfg.crystalShift)
+	for path, table := range cfg.radios {
 		s.apply(table, func(addr uint16, v uint32) {
 			if r.err != nil {
 				return

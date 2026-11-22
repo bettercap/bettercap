@@ -15,18 +15,20 @@ import (
 )
 
 func init() {
-	for _, id := range usbIDs {
-		usr.Register(usr.Device{VID: id.vid, PID: id.pid,
-			Info: usr.Info{Name: "Realtek RTL8812AU", Bands: []int{2, 5}, NeedsFirmware: true,
-				FirmwareName: firmwareName, ReceiveOnly: true, ActiveMonitor: usr.ActiveMonitorNone,
-				ConflictingModules: []string{"rtw88_8812au", "8812au", "88XXau", "rtl8812au"}},
-			New: func() usr.Driver { return &driver{openRX: bulkReceiver} },
-		})
+	for i, cfg := range chips {
+		for _, id := range cfg.ids {
+			usr.Register(usr.Device{VID: id.vid, PID: id.pid, InterfaceClass: cfg.interfaceClass,
+				Info: usr.Info{Name: "Realtek " + cfg.name, Bands: []int{2, 5}, NeedsFirmware: true, FirmwareName: cfg.firmwareName,
+					ReceiveOnly: true, ActiveMonitor: usr.ActiveMonitorNone, ConflictingModules: cfg.modules},
+				New: func() usr.Driver { return &driver{chip: chip(i), openRX: bulkReceiver} },
+			})
+		}
 	}
 }
 
 type bulkRead func(context.Context, []byte) (int, error)
 type driver struct {
+	chip   chip
 	mu     sync.Mutex
 	usb    *usr.USB
 	board  Board
@@ -40,7 +42,7 @@ type driver struct {
 
 func bulkReceiver(u *usr.USB) (bulkRead, error) {
 	if u.Intf == nil || u.In == nil {
-		return nil, errors.New("rtl8812au: receiver needs a claimed interface")
+		return nil, errors.New("usb: receiver needs a claimed interface")
 	}
 	for addr, ep := range u.Intf.Setting.Endpoints {
 		if addr&0x80 != 0 && ep.TransferType == gousb.TransferTypeBulk {
@@ -69,26 +71,26 @@ func bulkReceiver(u *usr.USB) (bulkRead, error) {
 			}, nil
 		}
 	}
-	return nil, errors.New("rtl8812au: missing bulk IN endpoint")
+	return nil, errors.New("usb: missing bulk IN endpoint")
 }
 
 func (d *driver) Prepare(ctx context.Context, u *usr.USB, progress usr.ProgressFunc) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.usb != nil {
-		return errors.New("rtl8812au: already prepared")
+		return fmt.Errorf("%s: already prepared", d.chip)
 	}
 	if u == nil || u.ControlIn == nil || u.ControlOut == nil {
-		return errors.New("rtl8812au: missing USB register access")
+		return fmt.Errorf("%s: missing USB register access", d.chip)
 	}
-	r := registerIO{ctx: ctx, usb: u}
+	r := registerIO{ctx: ctx, usb: u, chip: d.chip}
 	b := r.board()
 	if r.err != nil {
 		return r.err
 	}
 	d.board, d.usb = b, u
 	if progress != nil {
-		progress(1, fmt.Sprintf("RTL8812AU cut %d, RF front end %d, factory MAC %s", b.Cut, b.RFE, b.MAC))
+		progress(1, fmt.Sprintf("%s cut %d, factory MAC %s", d.chip, b.Cut, b.MAC))
 	}
 	return nil
 }
@@ -103,13 +105,13 @@ func (d *driver) Open(ctx context.Context) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.usb == nil || d.cancel != nil {
-		return errors.New("rtl8812au: prepare before opening the receiver")
+		return fmt.Errorf("%s: prepare before opening the receiver", d.chip)
 	}
-	fw, err := loadFirmware()
+	fw, err := d.chip.loadFirmware()
 	if err != nil {
 		return err
 	}
-	r := registerIO{ctx: ctx, usb: d.usb}
+	r := registerIO{ctx: ctx, usb: d.usb, chip: d.chip}
 	r.start(fw)
 	if r.err == nil {
 		d.board.initializeMonitor(&r)
@@ -139,16 +141,16 @@ func (d *driver) Open(ctx context.Context) error {
 
 func (d *driver) SetChannel(ch int, _ bool) error {
 	if !slices.Contains(channels, ch) {
-		return fmt.Errorf("rtl8812au: unsupported channel %d", ch)
+		return fmt.Errorf("%s: unsupported channel %d", d.chip, ch)
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.cancel == nil {
-		return errors.New("rtl8812au: receiver closed")
+		return fmt.Errorf("%s: receiver closed", d.chip)
 	}
 	select {
 	case <-d.done:
-		return errors.New("rtl8812au: receiver disconnected")
+		return fmt.Errorf("%s: receiver disconnected", d.chip)
 	default:
 	}
 	old := d.tuned.Load()
@@ -156,7 +158,7 @@ func (d *driver) SetChannel(ch int, _ bool) error {
 		return nil
 	}
 	d.tuned.Store(nil)
-	r := registerIO{ctx: d.ctx, usb: d.usb}
+	r := registerIO{ctx: d.ctx, usb: d.usb, chip: d.chip}
 	r.update8(R92C_CR, R92C_CR_MACTXEN|R92C_CR_MACRXEN, 0)
 	d.board.tune(&r, ch, old == nil || (*old > 14) != (ch > 14))
 	r.update8(R92C_CR, R92C_CR_MACTXEN, R92C_CR_MACRXEN)
@@ -170,11 +172,13 @@ func (d *driver) SetChannel(ch int, _ bool) error {
 
 func (d *driver) stop() error {
 	d.tuned.Store(nil)
-	r := registerIO{ctx: context.Background(), usb: d.usb}
+	r := registerIO{ctx: context.Background(), usb: d.usb, chip: d.chip}
 	r.stopMCU()
 	r.cleanup(func(c *registerIO) { c.update8(R92C_SYS_FUNC_EN, 3, 0) })
 	r.cleanup(func(c *registerIO) { c.write8(R92C_RF_CTRL, 0) })
-	r.cleanup(func(c *registerIO) { c.write8(R12A_RF_B_CTRL, 0) })
+	if d.chip == rtl8812 {
+		r.cleanup(func(c *registerIO) { c.write8(R12A_RF_B_CTRL, 0) })
+	}
 	return r.err
 }
 func (d *driver) Close() error {

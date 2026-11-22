@@ -15,6 +15,9 @@ import (
 //go:embed firmware/rtl8812au_fw.bin
 var nicImage []byte
 
+//go:embed firmware/rtl8821au_fw.bin
+var nicImage8821 []byte
+
 const firmwareName = "rtl8812au_fw.bin"
 
 type microcode struct {
@@ -22,21 +25,21 @@ type microcode struct {
 	body                []byte
 }
 
-func parseFirmware(data []byte) (microcode, error) {
+func (c chip) parseFirmware(data []byte) (microcode, error) {
 	const hdr = 32
 	if len(data) <= hdr || len(data)-hdr > R12A_MAX_FW_SIZE {
-		return microcode{}, fmt.Errorf("rtl8812au: invalid firmware size %d", len(data))
+		return microcode{}, fmt.Errorf("%s: invalid firmware size %d", c, len(data))
 	}
-	if sig := binary.LittleEndian.Uint16(data); sig>>4 != 0x950 {
-		return microcode{}, fmt.Errorf("rtl8812au: invalid firmware signature %#04x", sig)
+	if sig := binary.LittleEndian.Uint16(data); sig>>4 != chips[c].signature {
+		return microcode{}, fmt.Errorf("%s: invalid firmware signature %#04x", c, sig)
 	}
 	if n := int(binary.LittleEndian.Uint16(data[12:])); n != len(data)-hdr {
-		return microcode{}, fmt.Errorf("rtl8812au: firmware declares %d RAM bytes, contains %d", n, len(data)-hdr)
+		return microcode{}, fmt.Errorf("%s: firmware declares %d RAM bytes, contains %d", c, n, len(data)-hdr)
 	}
 	return microcode{binary.LittleEndian.Uint16(data[4:]), binary.LittleEndian.Uint16(data[6:]), data[hdr:]}, nil
 }
 
-func (r *registerIO) powerOn() {
+func (r *registerIO) powerOn8812() {
 	// Reset the two RF paths. A warm device may have been left on either band.
 	for _, reg := range []uint16{R92C_RF_CTRL, R12A_RF_B_CTRL} {
 		r.write8(reg, 5)
@@ -59,15 +62,26 @@ func (r *registerIO) powerOn() {
 	r.poll(R92C_APS_FSMCO+1, 1, 1, 0, time.Second)
 	r.update8(0x24, 2, 0)
 	r.update8(0x28, 8, 0)
+}
+
+func (r *registerIO) powerOn() {
+	if r.chip == rtl8821 {
+		r.powerOn8821()
+	} else {
+		r.powerOn8812()
+	}
 	const dma = R92C_CR_HCI_TXDMA_EN | R92C_CR_HCI_RXDMA_EN | R92C_CR_TXDMA_EN | R92C_CR_RXDMA_EN
 	r.write16(R92C_CR, 0)
 	r.write16(R92C_CR, dma|R92C_CR_PROTOCOL_EN|R92C_CR_SCHEDULE_EN|R92C_CR_ENSEC|R92C_CR_CALTMR_EN)
+	if r.chip == rtl8821 && r.read8(R92C_SYS_CFG+3)&1 != 0 {
+		r.update8(R92C_LDO_SWR_CTRL, 0, 0x40)
+	}
 }
 
 // Firmware uses separate linked lists for the reserved packet pages and the
 // circular public queue. A command is complete once the two operation bits clear.
 func (r *registerIO) initPages() {
-	const boundary = 0xf7
+	boundary := int(chips[r.chip].pageBoundary)
 	for page := 0; page < 256 && r.err == nil; page++ {
 		next := page + 1
 		switch page {
@@ -84,10 +98,10 @@ func (r *registerIO) initPages() {
 
 func (r *registerIO) resetMCU() {
 	r.update8(R92C_RSV_CTRL, R92C_RSV_CTRL_WLOCK_00, 0)
-	r.update8(R92C_RSV_CTRL+1, 8, 0)
+	r.update8(R92C_RSV_CTRL+1, chips[r.chip].mcuReset, 0)
 	r.update8(R92C_SYS_FUNC_EN+1, R92C_SYS_FUNC_EN_CPUEN>>8, 0)
 	r.update8(R92C_RSV_CTRL, R92C_RSV_CTRL_WLOCK_00, 0)
-	r.update8(R92C_RSV_CTRL+1, 0, 8)
+	r.update8(R92C_RSV_CTRL+1, 0, chips[r.chip].mcuReset)
 	r.update8(R92C_SYS_FUNC_EN+1, 0, R92C_SYS_FUNC_EN_CPUEN>>8)
 }
 
@@ -121,7 +135,7 @@ func (r *registerIO) download(fw microcode) {
 	// A short transfer makes the device's checksum accumulator unusable.
 	// Restart from page zero and clear the checksum for each transfer attempt.
 	for attempt := 0; attempt < 3; attempt++ {
-		trial := registerIO{ctx: r.ctx, usb: r.usb}
+		trial := registerIO{ctx: r.ctx, usb: r.usb, chip: r.chip}
 		trial.loadRAM(fw.body)
 		r.err = trial.err
 		if r.err == nil || r.ctx.Err() != nil {
@@ -135,12 +149,13 @@ func (r *registerIO) download(fw microcode) {
 	r.write8(R92C_HMETFR, 0x0f)
 }
 
-func loadFirmware() (microcode, error) {
-	img, err := firmware.Load(firmwareName, nicImage, "rtlwifi")
+func (c chip) loadFirmware() (microcode, error) {
+	cfg := &chips[c]
+	img, err := firmware.Load(cfg.firmwareName, cfg.image, "rtlwifi")
 	if err != nil {
 		return microcode{}, err
 	}
-	fw, err := parseFirmware(img.Data)
+	fw, err := c.parseFirmware(img.Data)
 	if err != nil {
 		return microcode{}, fmt.Errorf("%s: %w", img.Source, err)
 	}
@@ -165,7 +180,7 @@ func Boot(ctx context.Context, u *usr.USB) (Board, uint16, uint16, error) {
 	if u == nil || u.ControlIn == nil || u.ControlOut == nil {
 		return Board{}, 0, 0, errors.New("rtl8812au: missing USB control endpoint")
 	}
-	fw, err := loadFirmware()
+	fw, err := rtl8812.loadFirmware()
 	if err != nil {
 		return Board{}, 0, 0, err
 	}

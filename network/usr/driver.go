@@ -181,8 +181,10 @@ type AckInjector interface {
 // Device registers a VID:PID pair to a driver factory.
 type Device struct {
 	VID, PID uint16
-	Info     Info
-	New      func() Driver
+	// InterfaceClass selects the WLAN function on composite devices. Zero uses interface 0.
+	InterfaceClass gousb.Class
+	Info           Info
+	New            func() Driver
 }
 
 var registry []Device

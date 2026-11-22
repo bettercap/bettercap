@@ -23,12 +23,13 @@ type fake8812 struct {
 	expected              []byte
 	offset, attempts      int
 	interruptAt           int
+	resetMask             byte
 	checksum, initialized bool
 	cancel                context.CancelFunc
 }
 
 func new8812() *fake8812 {
-	f := &fake8812{expected: nicImage[32:], interruptAt: -1}
+	f := &fake8812{expected: nicImage[32:], interruptAt: -1, resetMask: 8}
 	for i := range f.fuse {
 		f.fuse[i] = 0xff
 	}
@@ -117,7 +118,7 @@ func (f *fake8812) write(req byte, reg, idx uint16, p []byte) error {
 			f.reg[0x80] &^= 4
 		}
 	case 0x03:
-		if old&4 == 0 && p[0]&4 != 0 && f.reg[0x80]&2 != 0 && f.reg[0x1d]&8 != 0 && f.initialized {
+		if old&4 == 0 && p[0]&4 != 0 && f.reg[0x80]&2 != 0 && f.reg[0x1d]&f.resetMask != 0 && f.initialized {
 			f.reg[0x80] |= 0xc0
 		}
 	}
@@ -201,7 +202,7 @@ func TestImage(t *testing.T) {
 		t.Fatalf("embedded image sha256 %s", hash)
 	}
 	for _, data := range [][]byte{nil, make([]byte, 33), nicImage[:100], make([]byte, 33+32768)} {
-		if _, err := parseFirmware(data); err == nil {
+		if _, err := rtl8812.parseFirmware(data); err == nil {
 			t.Errorf("accepted invalid %d byte image", len(data))
 		}
 	}

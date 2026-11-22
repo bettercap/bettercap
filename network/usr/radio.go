@@ -132,12 +132,12 @@ func (r *radio) Prepare() error {
 		}
 	}
 
-	intf, err := cfg.Interface(0, 0)
+	intf, err := profile.claimInterface(cfg)
 	if err != nil {
 		cfg.Close()
 		dev.Close()
 		ctx.Close()
-		return fmt.Errorf("usb: could not claim interface 0: %w", err)
+		return fmt.Errorf("usb: could not claim wireless interface: %w", err)
 	}
 
 	drv := profile.New()

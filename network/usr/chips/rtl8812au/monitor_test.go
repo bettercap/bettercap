@@ -270,14 +270,14 @@ func TestCalibrateAndRecover(t *testing.T) {
 func TestReceiveBounds(t *testing.T) {
 	valid := rxRecord(1, 0, false, 12)
 	for i := 0; i < len(valid); i++ {
-		if got := slices.Collect(decode(valid[:i], 1)); len(got) != 0 {
+		if got := slices.Collect(rtl8812.decode(valid[:i], 1)); len(got) != 0 {
 			t.Fatalf("accepted %d-byte truncated record", i)
 		}
 	}
 	last := append(bytes.Clone(valid), 0xaa)
 	binary.LittleEndian.PutUint32(last, binary.LittleEndian.Uint32(last)+1)
 	stream := slices.Concat(rxRecord(0, 1<<15, false, 0), last)
-	got := slices.Collect(decode(stream, 1))
+	got := slices.Collect(rtl8812.decode(stream, 1))
 	if len(got) != 1 || len(got[0].MPDU) != 11 || got[0].Rate != 0 {
 		t.Fatalf("unpadded final record %+v", got)
 	}

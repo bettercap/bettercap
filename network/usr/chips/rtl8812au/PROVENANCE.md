@@ -1,24 +1,31 @@
-# Realtek RTL8812AU
+# Realtek RTL8812AU and RTL8821AU
 
 The RTL8812AU uses endpoint zero for register access, eFuse reads and firmware download. The Go code follows the RTL8812A power and MCU protocols in FreeBSD rtwn. The eFuse map supplies the factory MAC, crystal trim and RF front-end selection. The register generator takes literals from the pinned FreeBSD headers and USB IDs from wifit3. [FreeBSD rtwn](https://github.com/freebsd/freebsd-src/tree/9dbdb1fb4f5a5f83e2163327280c0a6b76cb01fd/sys/dev/rtwn) · [wifit3 RTL8812AU](https://github.com/derv82/wifit3/tree/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8812au_dkms)
 
 The embedded NIC image is the 27,030-byte `rtl8812au_fw.bin` distributed with the upstream port, SHA-256 `abdcca4e8bf76ebfba23d433de310ffefebd0ff9d01990639d4cd9602b32b71a`. The driver validates the chip signature and RAM code length before USB setup and sends the payload in 4 KiB banks. A cold boot and a reload both require the device checksum and the firmware initialization acknowledgement. [Upstream firmware and notice](https://github.com/derv82/wifit3/tree/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8812au_dkms/assets) · [Realtek notice](firmware/LICENSE)
+
+RTL8821AU and RTL8811AU use a single RF chain. The WLAN driver selects the vendor-class USB interface with a bulk IN endpoint on composite Bluetooth adapters, reads the factory address at eFuse offset `0x107`, and selects the antenna switch and gain tables from that board's amplifier and Bluetooth settings. The 30,880-byte `rtl8821au_fw.bin` has SHA-256 `9fe1dc338df75253c434821033f66c32024da019e1fb64529e5b9bd1533e96db`. It uses the same Realtek distribution notice. [wifit3 RTL8821AU](https://github.com/derv82/wifit3/tree/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8821au_dkms) · [FreeBSD RTL8821A](https://github.com/freebsd/freebsd-src/tree/9dbdb1fb4f5a5f83e2163327280c0a6b76cb01fd/sys/dev/rtwn/rtl8821a) · [Realtek notice](firmware/LICENSE)
 
 Regenerate the checked-in definitions from the repository root with the FreeBSD tree at `9dbdb1fb4f5a5f83e2163327280c0a6b76cb01fd` and wifit3 at `2a2d91ed908867496c76c470ae143af864b07022`.
 
 ```sh
 python3 tools/regtable/gen_rtl8812au.py /path/to/freebsd/sys/dev/rtwn \
     /path/to/wifit3/src/wifit3/chips/rtl8812au_dkms/__init__.py \
+    /path/to/wifit3/src/wifit3/chips/rtl8821au_dkms/__init__.py \
     network/usr/chips/rtl8812au/regs_gen.go
 ```
 
 The five initialization tables in `tables_gen.go` come from the Linux rtw88 RTL8812A tables under their BSD-3-Clause option. These 1,537 address/value pairs include the board-condition records. Tests compare the selected writes against the pinned wifit3 table walker for four board configurations. The receiver uses the silicon-specific RF readback, 20 MHz PLL settings, USB DMA layout and RX descriptors documented by FreeBSD rtwn. [rtw88 RTL8812A tables](https://github.com/torvalds/linux/blob/7d0a66e4bb9081d75c82ec4957c50034cb0ea449/drivers/net/wireless/realtek/rtw88/rtw8812a_table.c) · [BSD-3-Clause notice](tables.LICENSE)
 
-Regenerate the tables with the source file from that revision.
+The four RTL8821A tables contain 1,389 address/value pairs. They use the same license and match the pinned wifit3 MAC, baseband, AGC and RF-A data. Tests compare resolved writes for bare, amplified and Bluetooth-equipped boards. [rtw88 RTL8821A tables](https://github.com/torvalds/linux/blob/7d0a66e4bb9081d75c82ec4957c50034cb0ea449/drivers/net/wireless/realtek/rtw88/rtw8821a_table.c) · [BSD-3-Clause notice](tables.LICENSE)
+
+Regenerate the tables with the source files from that revision.
 
 ```sh
 python3 tools/regtable/gen_rtl8812au_tables.py /path/to/rtw8812a_table.c \
     network/usr/chips/rtl8812au/tables_gen.go
+python3 tools/regtable/gen_rtl8812au_tables.py --model 8821 /path/to/rtw8821a_table.c \
+    network/usr/chips/rtl8812au/tables_8821_gen.go
 ```
 
 ## FreeBSD notices
@@ -45,7 +52,7 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-The RTL8812A register definitions, ROM layout, power and MCU setup appear in `rtl8812a/r12a.h`, `r12a_reg.h`, `r12a_rom_defs.h`, `r12a_rom_image.h`, `r12a_init.c` and `r12a_fw.c`. RF access, tuning, USB receive setup and descriptor fields also use `r12a_rf.c`, `r12a_chan.c`, `usb/r12au_init.c` and `r12a_rx_desc.h`.
+The RTL8812A register definitions, ROM layout, power and MCU setup appear in `rtl8812a/r12a.h`, `r12a_reg.h`, `r12a_rom_defs.h`, `r12a_rom_image.h`, `r12a_init.c` and `r12a_fw.c`. RF access, tuning, USB receive setup and descriptor fields also use `r12a_rf.c`, `r12a_chan.c`, `usb/r12au_init.c` and `r12a_rx_desc.h`. RTL8821A uses `rtl8821a/r21a_reg.h`, `r21a_init.c`, `r21a_rom.c`, `r21a_fw.c` and `r21a_chan.c` under the same notice.
 
 ```text
 Copyright (c) 2016 Andriy Voskoboinyk <avos@FreeBSD.org>

@@ -6,14 +6,22 @@ import (
 )
 
 func (b Board) configureMAC(r *registerIO) {
-	b.selector().apply(macTable, func(reg uint16, value uint32) { r.write8(reg, byte(value)) })
-	r.write8(R92C_RQPN_NPQ, 0)
-	r.write32(R92C_RQPN, 0x80d61010)
+	cfg := &chips[b.chip]
+	b.selector().apply(cfg.mac, func(reg uint16, value uint32) { r.write8(reg, byte(value)) })
+	if b.chip == rtl8821 {
+		r.write32(R92C_RQPN_NPQ, 4<<16)
+		r.write32(R92C_RQPN, 0x80e30808)
+	} else {
+		r.write8(R92C_RQPN_NPQ, 0)
+		r.write32(R92C_RQPN, 0x80d61010)
+	}
 	for _, reg := range []uint16{R92C_TXPKTBUF_BCNQ_BDNY, R92C_TXPKTBUF_MGQ_BDNY, R92C_TXPKTBUF_WMAC_LBK_BF_HD, R92C_TRXFF_BNDY, R92C_TDECTRL + 1} {
-		r.write8(reg, 0xf7)
+		r.write8(reg, cfg.pageBoundary)
 	}
 	r.write16(R92C_TRXFF_BNDY+2, 0x3e7f) // RX FIFO boundary, leaves space for firmware reports
-	r.write8(R92C_PBP, 0x30)
+	if b.chip == rtl8812 {
+		r.write8(R92C_PBP, 0x30)
+	}
 	r.write8(R92C_RX_DRVINFO_SZ, 4) // four eight-byte PHY status units
 	r.write32(0xb0, 0)
 	r.write32(0xb8, 0)
@@ -25,7 +33,7 @@ func (b Board) configureMAC(r *registerIO) {
 	r.write16(R92C_RXDMA_STATUS, 0x7400)
 	r.write8(R92C_RXDMA_STATUS+1, 0xf5)
 	var burst byte = 0x0e // SuperSpeed, 1024 bytes
-	if r.read8(R92C_TYPE_ID+3)&0x80 != 0 {
+	if b.chip == rtl8821 || r.read8(R92C_TYPE_ID+3)&0x80 != 0 {
 		burst = 0x1e // high speed, 512 bytes
 		if r.read8(0xfe17)&0x30 != 0 {
 			burst = 0x2e
@@ -39,10 +47,10 @@ func (b Board) configureMAC(r *registerIO) {
 }
 
 func (b Board) lna(r *registerIO, gain uint32) {
-	for path := range 2 {
+	for path := range chips[b.chip].radios {
 		b.updateRF(r, path, 0xef, 1<<19, 1<<19)
 		r.writeRF(path, 0x30, 0x18000)
-		r.writeRF(path, 0x31, 0x3f7ff)
+		r.writeRF(path, 0x31, chips[b.chip].lnaMode)
 		r.writeRF(path, 0x32, gain)
 		b.updateRF(r, path, 0xef, 1<<19, 0)
 	}
@@ -51,7 +59,7 @@ func (b Board) lna(r *registerIO, gain uint32) {
 // Search for the energy-detect threshold with both LNAs disabled. The
 // spectrum measurement comes from this board's live debug port at each boot.
 func (b Board) measureNoise(r *registerIO) int {
-	b.lna(r, 0xc22bf)
+	b.lna(r, chips[b.chip].lnaOff)
 	threshold := -23
 	setThreshold := func() {
 		r.update32(0x8a4, 0xffff, uint32(byte(threshold))|uint32(byte(threshold-7))<<8)
@@ -80,18 +88,20 @@ func (b Board) measureNoise(r *registerIO) int {
 		threshold++
 		setThreshold()
 	}
-	b.lna(r, 0xc26bf)
+	b.lna(r, chips[b.chip].lnaOn)
 	r.update32(0x8a4, 0xffff, 0x7f7f)
 	return threshold
 }
 
 func (b Board) initializeGain(r *registerIO) {
 	r.update8(R92C_GPIO_MUXCFG, 0x20, 0)
-	r.update32(0xa00, 1<<15, 0)
-	r.update32(0xa70, 1<<7, 0)
-	r.update32(0xa74, 1<<8, 0)
-	r.update32(0xa14, 1<<7, 0)
-	r.update32(0xa20, 0x30, 0x10)
+	if b.chip == rtl8812 {
+		r.update32(0xa00, 1<<15, 0)
+		r.update32(0xa70, 1<<7, 0)
+		r.update32(0xa74, 1<<8, 0)
+		r.update32(0xa14, 1<<7, 0)
+		r.update32(0xa20, 0x30, 0x10)
+	}
 	r.write8(0xa0a, 0x83)
 	// Seed the noise histogram from the AGC program's initial gain.
 	r.update32(0x994, 7, 0)
@@ -127,17 +137,21 @@ func (b Board) initializeMonitor(r *registerIO) {
 	r.write8(0x70, 0)
 	r.write8(0x3e, 0)
 	r.write8(0xfe58, 0) // awake
-	r.update32(R92C_FWHW_TXQ_CTRL, 1<<12, 1<<12)
-	r.write16(R92C_RXFLTMAP1, r.read16(R92C_RXFLTMAP1)|1<<8)
+	if b.chip == rtl8812 {
+		r.update32(R92C_FWHW_TXQ_CTRL, 1<<12, 1<<12)
+		r.write16(R92C_RXFLTMAP1, r.read16(R92C_RXFLTMAP1)|1<<8)
+	}
 	for i, v := range b.MAC {
 		r.write8(R92C_MACID0+uint16(i), v)
 	}
-	// Restore the RF/BB demodulator after the LNA and energy-detect search.
-	b.tune(r, 1, false)
-	r.update8(R92C_FWHW_TXQ_CTRL+2, 0x40, 0)
-	r.write8(R92C_TBTT_PROHIBIT+1, 0x64)
-	r.update8(R92C_TBTT_PROHIBIT+2, 0x0f, 0)
-	r.write8(0x550, 0x19)
+	if b.chip == rtl8812 {
+		// Restore the RF/BB demodulator after the LNA and energy-detect search.
+		b.tune(r, 1, false)
+		r.update8(R92C_FWHW_TXQ_CTRL+2, 0x40, 0)
+		r.write8(R92C_TBTT_PROHIBIT+1, 0x64)
+		r.update8(R92C_TBTT_PROHIBIT+2, 0x0f, 0)
+		r.write8(0x550, 0x19)
+	}
 	r.update8(R92C_MSR, 3, 0)
 	r.write32(R92C_RCR, 0x9000382f) // PHY status, FCS, all good frame classes
 	for _, reg := range []uint16{R92C_RXFLTMAP0, R92C_RXFLTMAP1, R92C_RXFLTMAP2} {

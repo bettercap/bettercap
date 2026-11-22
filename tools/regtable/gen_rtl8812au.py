@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Extract RTL8812AU hardware constants from FreeBSD rtwn and IDs from wifit3."""
+"""Extract RTL8812AU and RTL8821AU hardware constants from FreeBSD rtwn and IDs from wifit3."""
 import argparse
 import ast
 import re
@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 
-def generate(rtwn, profile):
+def generate(rtwn, profile, profile8821):
     headers = {
         "rtl8192c/r92c_reg.h": """
             R92C_SYS_FUNC_EN R92C_APS_FSMCO R92C_SYS_CLKR R92C_SPS0_CTRL R92C_RSV_CTRL
@@ -27,7 +27,8 @@ def generate(rtwn, profile):
             R92C_CR_MACTXEN R92C_CR_MACRXEN R92C_TRXDMA_CTRL_RXDMA_AGG_EN R92C_MSR
             R92C_TXPKTBUF_BCNQ_BDNY R92C_TXPKTBUF_MGQ_BDNY R92C_TXPKTBUF_WMAC_LBK_BF_HD
             R92C_RX_PKT_LIMIT R92C_MACID0 R92C_WMAC_TRXPTCL_CTL R92C_CAMCMD R92C_GPIO_MUXCFG
-            R92C_TYPE_ID R92C_APE_PLL_CTRL_EXT
+            R92C_TYPE_ID R92C_APE_PLL_CTRL_EXT R92C_SYS_ISO_CTRL R92C_AFE_MISC R92C_LDOA15_CTRL
+            R92C_GPIO_INTM R92C_LEDCFG0 R92C_LEDCFG3 R92C_HSIMR R92C_MULTI_FUNC_CTRL R92C_LDO_SWR_CTRL
         """,
         "if_rtwn_fw.h": "R92C_FW_START_ADDR R92C_FW_PAGE_SIZE R92C_FW_MAX_BLOCK_SIZE",
         "rtl8812a/r12a_reg.h": """
@@ -35,8 +36,9 @@ def generate(rtwn, profile):
             R12A_HT_SINGLE_AMPDU R12A_OFDMCCK_EN R12A_TX_PATH R12A_TXAGC_TABLE_SELECT
             R12A_PWED_TH R12A_BW_INDICATION R12A_CCA_ON_SEC R12A_L1_PEAK_TH R12A_FC_AREA
             R12A_RFMOD R12A_HSSI_PARAM2 R12A_ADC_BUF_CLK R12A_ANTSEL_SW R12A_CCK_RX_PATH
-            R12A_MAC_PHY_CRYSTALCAP_M
+            R12A_MAC_PHY_CRYSTALCAP_S R12A_MAC_PHY_CRYSTALCAP_M
         """,
+        "rtl8821a/r21a_reg.h": "R21A_MAC_PHY_CRYSTALCAP_S",
         "rtl8812a/r12a_rom_defs.h": "R12A_EFUSE_MAX_LEN R12A_EFUSE_MAP_LEN",
         "rtl8812a/r12a_rom_image.h": "R12A_ROM_CRYSTALCAP_DEF",
         "rtl8812a/r12a.h": "R12A_MAX_FW_SIZE",
@@ -51,24 +53,30 @@ def generate(rtwn, profile):
             if not match:
                 raise ValueError(f"missing literal for {name} in {source}")
             out.append(f"{name} = {match[1]}")
-    out.extend([")", "var usbIDs = [...]struct{ vid,pid uint16 }{"])
+    out.append(")")
+    for path, chip, name in ((profile, "RTL8812AU", "usbIDs"), (profile8821, "RTL8821AU", "usbIDs8821")):
+        out.append(f"var {name} = [...]usbID{{")
+        out.extend(usb_ids(path, chip))
+        out.append("}")
+    return subprocess.check_output(["gofmt"], input="\n".join(out).encode())
+
+
+def usb_ids(profile, expected_chip):
     assignment = next(node for node in ast.parse(profile.read_text()).body
                       if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
                       and node.targets[0].id == "_IDS")
     seen = set()
     for row in assignment.value.elts:
         vid, pid, chip = (ast.literal_eval(field) for field in row.elts[:3])
-        if chip != "RTL8812AU" or (vid, pid) in seen:
+        if chip != expected_chip or (vid, pid) in seen:
             raise ValueError(f"unexpected USB profile {vid:04x}:{pid:04x} {chip}")
         seen.add((vid, pid))
-        out.append(f"{{0x{vid:04x}, 0x{pid:04x}}},")
-    out.append("}")
-    return subprocess.check_output(["gofmt"], input="\n".join(out).encode())
+        yield f"{{0x{vid:04x}, 0x{pid:04x}}},"
 
 
 if __name__ == "__main__":
     args = argparse.ArgumentParser(description=__doc__)
-    for name in ("rtwn", "profile", "output"):
+    for name in ("rtwn", "profile", "profile8821", "output"):
         args.add_argument(name, type=Path)
     opts = args.parse_args()
-    opts.output.write_bytes(generate(opts.rtwn, opts.profile))
+    opts.output.write_bytes(generate(opts.rtwn, opts.profile, opts.profile8821))

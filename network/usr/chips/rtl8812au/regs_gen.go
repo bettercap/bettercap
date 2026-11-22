@@ -75,6 +75,15 @@ const (
 	R92C_GPIO_MUXCFG               = 0x040
 	R92C_TYPE_ID                   = 0x0fc
 	R92C_APE_PLL_CTRL_EXT          = 0x02c
+	R92C_SYS_ISO_CTRL              = 0x000
+	R92C_AFE_MISC                  = 0x010
+	R92C_LDOA15_CTRL               = 0x020
+	R92C_GPIO_INTM                 = 0x048
+	R92C_LEDCFG0                   = 0x04c
+	R92C_LEDCFG3                   = 0x04f
+	R92C_HSIMR                     = 0x058
+	R92C_MULTI_FUNC_CTRL           = 0x068
+	R92C_LDO_SWR_CTRL              = 0x07c
 	R92C_FW_START_ADDR             = 0x1000
 	R92C_FW_PAGE_SIZE              = 4096
 	R92C_FW_MAX_BLOCK_SIZE         = 196
@@ -96,14 +105,16 @@ const (
 	R12A_ADC_BUF_CLK               = 0x8c4
 	R12A_ANTSEL_SW                 = 0x900
 	R12A_CCK_RX_PATH               = 0xa04
+	R12A_MAC_PHY_CRYSTALCAP_S      = 19
 	R12A_MAC_PHY_CRYSTALCAP_M      = 0x7ff80000
+	R21A_MAC_PHY_CRYSTALCAP_S      = 12
 	R12A_EFUSE_MAX_LEN             = 512
 	R12A_EFUSE_MAP_LEN             = 512
 	R12A_ROM_CRYSTALCAP_DEF        = 0x20
 	R12A_MAX_FW_SIZE               = 0x8000
 )
 
-var usbIDs = [...]struct{ vid, pid uint16 }{
+var usbIDs = [...]usbID{
 	{0x0bda, 0x8812},
 	{0x0bda, 0x881a},
 	{0x0bda, 0x881b},
@@ -138,4 +149,32 @@ var usbIDs = [...]struct{ vid, pid uint16 }{
 	{0x2357, 0x0122},
 	{0x2604, 0x0012},
 	{0x7392, 0xa822},
+}
+var usbIDs8821 = [...]usbID{
+	{0x0bda, 0x0811},
+	{0x0bda, 0x0821},
+	{0x0bda, 0x8822},
+	{0x0bda, 0xa811},
+	{0x0bda, 0x0820},
+	{0x0bda, 0x0823},
+	{0x0411, 0x0242},
+	{0x0411, 0x029b},
+	{0x04bb, 0x0953},
+	{0x056e, 0x4007},
+	{0x056e, 0x400e},
+	{0x056e, 0x400f},
+	{0x056e, 0x4010},
+	{0x0846, 0x9052},
+	{0x0e66, 0x0023},
+	{0x2001, 0x3314},
+	{0x2001, 0x3318},
+	{0x2019, 0xab32},
+	{0x2357, 0x011e},
+	{0x2357, 0x011f},
+	{0x2357, 0x0120},
+	{0x3823, 0x6249},
+	{0x7392, 0xa811},
+	{0x7392, 0xa812},
+	{0x7392, 0xa813},
+	{0x7392, 0xb611},
 }

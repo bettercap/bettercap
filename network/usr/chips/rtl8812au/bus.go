@@ -1,4 +1,4 @@
-// Package rtl8812au drives the RTL8812AU dual-band USB monitor receiver.
+// Package rtl8812au drives the RTL8812AU and RTL8821AU dual-band USB monitor receivers.
 package rtl8812au
 
 import (
@@ -14,9 +14,10 @@ import (
 // registerIO owns one ordered sequence of EP0 transfers. A failed read stops
 // subsequent writes, including read-modify-write operations on power controls.
 type registerIO struct {
-	ctx context.Context
-	usb *usr.USB
-	err error
+	chip chip
+	ctx  context.Context
+	usb  *usr.USB
+	err  error
 }
 
 func (r *registerIO) transfer(write bool, reg uint16, data []byte) {
@@ -31,7 +32,7 @@ func (r *registerIO) transfer(write bool, reg uint16, data []byte) {
 		fn = r.usb.ControlOut
 	}
 	if err := fn(5, reg, 0, data); err != nil {
-		r.err = fmt.Errorf("rtl8812au: USB register %#04x: %w", reg, err)
+		r.err = fmt.Errorf("%s: USB register %#04x: %w", r.chip, reg, err)
 	}
 }
 
@@ -71,7 +72,7 @@ func (r *registerIO) poll(reg uint16, width int, mask, want uint32, timeout time
 			return
 		}
 		if time.Now().After(deadline) {
-			r.err = fmt.Errorf("rtl8812au: register %#04x timed out waiting for %#x under mask %#x", reg, want, mask)
+			r.err = fmt.Errorf("%s: register %#04x timed out waiting for %#x under mask %#x", r.chip, reg, want, mask)
 			return
 		}
 		time.Sleep(50 * time.Microsecond)
@@ -80,7 +81,7 @@ func (r *registerIO) poll(reg uint16, width int, mask, want uint32, timeout time
 
 // Closing a hardware gate must still run after cancellation or a short USB transfer.
 func (r *registerIO) cleanup(f func(*registerIO)) {
-	c := registerIO{ctx: context.Background(), usb: r.usb}
+	c := registerIO{ctx: context.Background(), usb: r.usb, chip: r.chip}
 	f(&c)
 	r.err = errors.Join(r.err, c.err)
 }

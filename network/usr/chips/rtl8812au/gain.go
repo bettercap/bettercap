@@ -28,7 +28,9 @@ func (r *registerIO) adjustGain() {
 	next = max(0x1c, min(next, 0x2a))
 	if next != gain {
 		r.update32(0xc50, 0x7f, uint32(next))
-		r.update32(0xe50, 0x7f, uint32(next))
+		if r.chip == rtl8812 {
+			r.update32(0xe50, 0x7f, uint32(next))
+		}
 	}
 }
 
@@ -45,7 +47,7 @@ func (d *driver) trackGain(done chan struct{}) {
 			if !d.mu.TryLock() {
 				continue
 			}
-			r := registerIO{ctx: d.ctx, usb: d.usb}
+			r := registerIO{ctx: d.ctx, usb: d.usb, chip: d.chip}
 			if d.tuned.Load() != nil {
 				r.adjustGain()
 			}

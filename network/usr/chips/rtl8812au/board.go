@@ -10,6 +10,8 @@ import (
 
 // Board holds factory settings used to select receive calibration and RF tables.
 type Board struct {
+	chip                     chip
+	btCoexist                bool
 	MAC                      net.HardwareAddr
 	SysConfig                uint32
 	Cut, CrystalCap, RFE     byte
@@ -27,7 +29,7 @@ func (r *registerIO) efuseByte(addr int) byte {
 		return 0
 	}
 	if addr >= R12A_EFUSE_MAX_LEN {
-		r.err = errors.New("rtl8812au: truncated physical eFuse")
+		r.err = fmt.Errorf("%s: truncated physical eFuse", r.chip)
 		return 0
 	}
 	r.write8(R92C_EFUSE_CTRL+1, byte(addr))
@@ -74,15 +76,19 @@ func (r *registerIO) logicalMap() []byte {
 }
 
 func (r *registerIO) board() (b Board) {
+	b.chip = r.chip
 	b.SysConfig = r.read32(R92C_SYS_CFG)
 	if r.err != nil {
 		return
 	}
 	if b.SysConfig == 0 || b.SysConfig == 0xffffffff {
-		r.err = fmt.Errorf("rtl8812au: invalid SYS_CFG %#08x", b.SysConfig)
+		r.err = fmt.Errorf("%s: invalid SYS_CFG %#08x", r.chip, b.SysConfig)
 		return
 	}
-	b.Cut = 1 + byte((b.SysConfig>>12)&15)
+	b.Cut = byte(b.SysConfig >> 12 & 15)
+	if r.chip == rtl8812 {
+		b.Cut++
+	}
 	autoload := r.read8(0x0a)&0x20 != 0
 	if r.err != nil {
 		return
@@ -101,14 +107,28 @@ func (r *registerIO) board() (b Board) {
 	if r.err != nil {
 		return
 	}
-	b.MAC = net.HardwareAddr(bytes.Clone(m[0xd7:0xdd]))
+	macOffset := 0xd7
+	if r.chip == rtl8821 {
+		if m[0] != 0x29 || m[1] != 0x81 {
+			r.err = errors.New("RTL8821AU: invalid factory eFuse ID")
+			return
+		}
+		macOffset = 0x107
+	}
+	b.MAC = net.HardwareAddr(bytes.Clone(m[macOffset : macOffset+6]))
 	if b.MAC[0]&1 != 0 || bytes.Equal(b.MAC, make([]byte, 6)) {
-		r.err = fmt.Errorf("rtl8812au: invalid factory MAC %s", b.MAC)
+		r.err = fmt.Errorf("%s: invalid factory MAC %s", r.chip, b.MAC)
 		return
 	}
 	b.CrystalCap = m[0xb9]
 	if b.CrystalCap == 0xff {
 		b.CrystalCap = R12A_ROM_CRYSTALCAP_DEF
+	}
+	if r.chip == rtl8821 {
+		b.btCoexist = r.read32(R92C_MULTI_FUNC_CTRL)&(1<<18) != 0
+		b.Amplifier2G = singlePathAmps(m[0xbc], m[0xbd], 0x10)
+		b.Amplifier5G = singlePathAmps(m[0xbc], m[0xbf], 1)
+		return
 	}
 	b.Amplifier2G = amplifiers(m[0xbc], m[0xbd], 0x30)
 	b.Amplifier5G = amplifiers(m[0xbc], m[0xbf], 0x03)
