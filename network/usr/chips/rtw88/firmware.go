@@ -1,0 +1,234 @@
+package rtw88
+
+import (
+	"context"
+	_ "embed"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"time"
+
+	"github.com/bettercap/bettercap/v2/network/usr"
+	"github.com/bettercap/bettercap/v2/network/usr/firmware"
+	"github.com/google/gousb"
+)
+
+//go:embed firmware/rtl8822bu_fw.bin
+var nic8822B []byte
+
+const fwDescSize = 48
+
+type segment struct {
+	addr uint32
+	data []byte
+}
+type microcode struct {
+	major, minor uint16
+	dmem, imem   segment
+}
+
+func parse8822B(b []byte) (microcode, error) {
+	var fw microcode
+	if len(b) < 64 || binary.LittleEndian.Uint16(b) != 0x8822 || b[24]&0x10 != 0 {
+		return fw, errors.New("expected a two-segment RTL8822B NIC firmware image")
+	}
+	size := func(off int) uint64 { return uint64(binary.LittleEndian.Uint32(b[off:])) + 8 }
+	address := func(off int) uint32 { return binary.LittleEndian.Uint32(b[off:]) &^ (1 << 31) }
+	d, i := size(36), size(48)
+	if d <= 8 || i <= 8 || 64+d+i != uint64(len(b)) || address(32) != 0x200000 || address(60) != 0 || i > 0x200000 || d > 0x200000 {
+		return fw, errors.New("invalid RTL8822B memory segment sizes or destinations")
+	}
+	fw.major = binary.LittleEndian.Uint16(b[4:])
+	fw.minor = binary.LittleEndian.Uint16(b[6:])
+	fw.dmem = segment{address(32), b[64 : 64+d]}
+	fw.imem = segment{address(60), b[64+d:]}
+	return fw, nil
+}
+
+// Firmware downloads use the internal reserved page. USB padding belongs to
+// that page's descriptor length and is excluded from the MCU DMA copy.
+func firmwarePage(data []byte) []byte {
+	n := fwDescSize + len(data)
+	if n%512 == 0 {
+		n++
+	}
+	pkt := make([]byte, n)
+	binary.LittleEndian.PutUint16(pkt, uint16(n-fwDescSize))
+	pkt[2], pkt[5] = fwDescSize, 0x10
+	checksum := uint16(0)
+	for off := 0; off < 32; off += 2 {
+		checksum ^= binary.LittleEndian.Uint16(pkt[off:])
+	}
+	binary.LittleEndian.PutUint16(pkt[28:], checksum)
+	copy(pkt[fwDescSize:], data)
+	return pkt
+}
+
+type sendFirmware func(context.Context, []byte) error
+
+func firmwarePipe(u *usr.USB) (sendFirmware, error) {
+	if u == nil || u.Intf == nil || u.Out == nil {
+		return nil, errors.New("RTL8822BU firmware requires a claimed WLAN interface")
+	}
+	ep, ok := u.Intf.Setting.Endpoints[5]
+	if !ok || ep.TransferType != gousb.TransferTypeBulk {
+		return nil, errors.New("RTL8822BU firmware bulk OUT endpoint 5 is missing")
+	}
+	out, err := u.Out(5)
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context, data []byte) error {
+		ctx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		n, err := out.WriteContext(ctx, data)
+		if err == nil && n != len(data) {
+			return io.ErrShortWrite
+		}
+		return err
+	}, nil
+}
+
+func (r *registers) cpu(on bool) {
+	if on {
+		r.update(reg_rsv_ctrl+1, 1, 1, 1)
+		r.update(reg_sys_func_en+1, 1, 4, 4)
+	} else {
+		r.update(reg_sys_func_en+1, 1, 4, 0)
+		r.update(reg_rsv_ctrl+1, 1, 1, 0)
+	}
+}
+
+func (r *registers) copyFirmware(send sendFirmware, s segment) {
+	const own = 1 << 31
+	r.update(reg_ddma_ch0ctrl, 4, 1<<25, 1<<25)
+	for offset := 0; offset < len(s.data) && r.err == nil; offset += 4096 {
+		block := s.data[offset:min(offset+4096, len(s.data))]
+		r.write(reg_fifopage_ctrl_2, 2, 1<<15)
+		cr := r.read(reg_cr+1, 1)
+		r.write(reg_cr+1, 1, cr|1)
+		queue := r.read(reg_fwhw_txq_ctrl+2, 1)
+		r.write(reg_fwhw_txq_ctrl+2, 1, queue&^0x40)
+		if r.err != nil {
+			return
+		}
+		if err := send(r.ctx, firmwarePage(block)); err != nil {
+			r.err = fmt.Errorf("RTL8822BU firmware page at %#x: %w", s.addr+uint32(offset), err)
+			return
+		}
+		r.poll(reg_fifopage_ctrl_2+1, 1, 0x80, 0x80, 500*time.Millisecond)
+		r.write(reg_fifopage_ctrl_2, 2, 1<<15)
+		r.write(reg_fwhw_txq_ctrl+2, 1, queue)
+		r.write(reg_cr+1, 1, cr)
+
+		r.poll(reg_ddma_ch0ctrl, 4, own, 0, 500*time.Millisecond)
+		r.write(reg_ddma_ch0sa, 4, 0x18780000+fwDescSize)
+		r.write(reg_ddma_ch0da, 4, s.addr+uint32(offset))
+		control := uint32(own|1<<29) | uint32(len(block))
+		if offset != 0 {
+			control |= 1 << 24
+		}
+		r.write(reg_ddma_ch0ctrl, 4, control)
+		r.poll(reg_ddma_ch0ctrl, 4, own, 0, 500*time.Millisecond)
+	}
+	status := r.read(reg_ddma_ch0ctrl, 4)
+	if r.err != nil {
+		return
+	}
+	if status&(1<<27) != 0 {
+		r.err = fmt.Errorf("RTL8822BU MCU checksum failed at %#x", s.addr)
+		return
+	}
+	ok := uint32(0x18)
+	if s.addr >= 0x200000 {
+		ok = 0x60
+	}
+	r.update(reg_mcufw_ctrl, 1, ok, ok)
+}
+
+func (r *registers) download(fw microcode, send sendFirmware) {
+	const coex = 0x1700
+	for range 10 {
+		r.poll(reg_txpkt_empty, 1, 0xff, 0xff, 100*time.Millisecond)
+		r.poll(reg_txpkt_empty+1, 1, 6, 6, 100*time.Millisecond)
+	}
+	r.poll(coex+3, 1, 0x20, 0x20, 100*time.Millisecond)
+	r.write(coex, 4, 0x800f0038)
+	lte := r.read(reg_ltecoex_read_data, 4)
+	r.cpu(false)
+	queue := r.read(reg_txdma_pq_map+1, 1)
+	r.write(reg_txdma_pq_map+1, 1, 0xc0)
+	cr := r.read(reg_cr, 1)
+	r.write(reg_cr, 1, 5)
+	r.write(reg_h2cq_csr, 4, 1<<31)
+	pages := r.read(reg_fifopage_info_1, 2)
+	rqpn := r.read(reg_rqpn_ctrl_2, 4) | 1<<31
+	r.write(reg_fifopage_info_1, 2, 0x200)
+	r.write(reg_rqpn_ctrl_2, 4, rqpn)
+	beacon := r.read(reg_bcn_ctrl, 1)
+	r.write(reg_bcn_ctrl, 1, (beacon&^8)|16)
+	r.update(reg_cpu_dmem_con+2, 1, 1, 0)
+	r.update(reg_sys_clk_ctrl+1, 1, 0x40, 0)
+	r.update(reg_cpu_dmem_con+2, 1, 1, 1)
+	r.update(reg_sys_clk_ctrl+1, 1, 0x40, 0x40)
+	r.write(reg_mcufw_ctrl, 2, r.read(reg_mcufw_ctrl, 2)&0x3800|1)
+	r.copyFirmware(send, fw.dmem)
+	r.copyFirmware(send, fw.imem)
+
+	r.write(reg_txdma_pq_map+1, 1, queue)
+	r.write(reg_cr, 1, cr)
+	r.write(reg_h2cq_csr, 4, 1<<31)
+	r.write(reg_fifopage_info_1, 2, pages)
+	r.write(reg_rqpn_ctrl_2, 4, rqpn)
+	r.write(reg_bcn_ctrl, 1, beacon)
+	r.write(reg_txdma_status, 4, 4)
+	ctrl := r.read(reg_mcufw_ctrl, 2)
+	if r.err != nil {
+		return
+	}
+	if ctrl&0x50 != 0x50 {
+		r.err = errors.New("RTL8822BU MCU did not accept both firmware segments")
+		return
+	}
+	r.write(reg_mcufw_ctrl, 2, (ctrl|1<<14)&^1)
+	r.cpu(true)
+	r.poll(reg_mcufw_ctrl, 2, 0xffff, 0xc078, time.Second)
+	r.poll(coex+3, 1, 0x20, 0x20, 100*time.Millisecond)
+	r.write(reg_ltecoex_write_data, 4, lte)
+	r.write(coex, 4, 0xc00f0038)
+}
+
+func boot8822B(ctx context.Context, u *usr.USB, fw microcode, send sendFirmware) (Board, error) {
+	b, err := Inspect8822BU(ctx, u)
+	if err != nil {
+		return Board{}, err
+	}
+	r := registers{ctx: ctx, usb: u}
+	r.powerOn(b.Cut)
+	r.write(reg_c2hevt_msg_normal, 1, 0xfd)
+	r.download(fw, send)
+	// Leave the card in its disabled state, including after a failed transfer.
+	cleanup := registers{ctx: context.Background(), usb: u}
+	cleanup.powerOff(b.Cut)
+	return b, errors.Join(r.err, cleanup.err)
+}
+
+// CheckFirmware8822BU powers the card, verifies both firmware segments and
+// waits for MCU ready. It powers down before releasing the claimed interface.
+func CheckFirmware8822BU(ctx context.Context, u *usr.USB) (Board, uint16, uint16, error) {
+	img, err := firmware.Load("rtl8822bu_fw.bin", nic8822B, "rtw88")
+	if err != nil {
+		return Board{}, 0, 0, err
+	}
+	fw, err := parse8822B(img.Data)
+	if err != nil {
+		return Board{}, 0, 0, err
+	}
+	send, err := firmwarePipe(u)
+	if err != nil {
+		return Board{}, 0, 0, err
+	}
+	b, err := boot8822B(ctx, u, fw, send)
+	return b, fw.major, fw.minor, err
+}

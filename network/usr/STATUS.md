@@ -44,6 +44,7 @@ modules/wifi            existing module, unchanged commands/events/REST/caplets
                  ├─ rt2500usb/       firmware-free Ralink RT2570
                  ├─ rtl8187/         firmware-free Realtek RTL8187L/B
                  ├─ rtl8812au/       Realtek 8812AU/8821AU, 8188EUS, 8188FTV, 8192CU, 8192EU and 8192FU family receivers
+                 ├─ rtw88/           RTL8822BU board, firmware and monitor diagnostics
                  └─ all/             blank imports, compiled by default
 cmd/wifiprobe           bring-up/validation tool (prepare, RX, TX counter)
 tools/regtable/         C header -> Go register/table generators
@@ -75,7 +76,8 @@ adding a chip does not touch discovery, handshakes, state, events or REST.
 | Realtek RTL8192FU | `chips/rtl8812au` | 6 USB IDs, embedded firmware, factory gain trim and dual-chain 20 MHz capture on channels 1–14 | emulated D-Link RFE 5 and external-PA RFE 7, cold and warm opens, channel hopping, receive gain and disconnect. Physical check pending |
 | Realtek RTL8812AU | `chips/rtl8812au` | 34 USB IDs, board-specific RF programs and receive-only 20 MHz capture on 39 channels | emulated cold boot, both RF paths, aggregate RX, hopping and warm reopen. Physical check pending |
 | Realtek RTL8821AU (RTL8811AU) | `chips/rtl8812au` | 26 USB IDs, vendor-class WLAN interface selection and receive-only 20 MHz capture on 39 channels | emulated power-on, one-chain tuning, capture, failed setup, unplug and warm reopen. Physical check pending |
-| Realtek RTL8814AU, RTL8821CU, RTL8822BU/CU, RTL8922AU | — | pending | — |
+| Realtek RTL8822BU | `chips/rtw88` | 36 diagnostic USB IDs, factory eFuse, firmware boot and sampling an already running monitor. Cold monitor setup and channel tuning pending | emulated cold and warm boot, both firmware segments, failed transfers and aggregate decoding. Physical check pending |
+| Realtek RTL8814AU, RTL8821CU, RTL8822CU, RTL8922AU | — | pending | — |
 
 The parity baseline is the 25 chip packages with a `driver.py` in
 [wifit3 at 2a2d91e](https://github.com/derv82/wifit3/tree/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips).
@@ -108,6 +110,7 @@ Per-family decision:
   redistribution with the notice; `chips/run/firmware/LICENSE` must stay with
   it.
 - **Realtek RTL8812AU and RTL8821AU** (`rtl8812au_fw.bin` and `rtl8821au_fw.bin`) embed the unmodified NIC images with the accompanying Realtek notice in `chips/rtl8812au/firmware/LICENSE`.
+- **Realtek RTL8822BU** embeds the unmodified 30.20 NIC image with the Realtek notice in `chips/rtw88/firmware/LICENSE`.
 - **MediaTek** (`mt7601u.bin`, `mt7610e.bin`, `mt7610u.bin`): **not** embedded. MediaTek forbids distribution
   "in any form which would require these files themselves to be covered by the
   GNU GPL" and bettercap is GPL-3.0. It has to come from the distro or the user.
@@ -177,6 +180,8 @@ Cross-cutting work after the cards exist:
   5 GHz; the module-side channel list comes from the RF table).
 - **Windows/macOS CI matrix** for the driver packages once a second platform is
   exercised on hardware.
+
+For RTL8822BU, `wifiprobe -list-rtl8822bu` lists attached addresses. Use `-inspect-rtl8822bu BUS:ADDRESS` to read the factory settings, or `-boot-rtl8822bu BUS:ADDRESS` to verify firmware startup and return the card to its powered-down state. With a previously configured monitor, `-inspect-rtl8822bu BUS:ADDRESS -timeout 3s` samples the current channel.
 
 ## Porting checklist (one card, one commit)
 

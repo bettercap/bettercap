@@ -1,0 +1,97 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"time"
+
+	"github.com/bettercap/bettercap/v2/network/usr"
+	"github.com/bettercap/bettercap/v2/network/usr/chips/rtw88"
+)
+
+type options8822BU struct {
+	list          bool
+	inspect, boot string
+}
+
+func add8822BUFlags(fs *flag.FlagSet) *options8822BU {
+	o := new(options8822BU)
+	fs.BoolVar(&o.list, "list-rtl8822bu", false, "list attached RTL8822BU USB addresses")
+	fs.StringVar(&o.inspect, "inspect-rtl8822bu", "", "read RTL8822BU factory settings at decimal BUS:ADDRESS (add -timeout to sample an active monitor)")
+	fs.StringVar(&o.boot, "boot-rtl8822bu", "", "verify RTL8822BU firmware boot at decimal BUS:ADDRESS and power down")
+	return o
+}
+
+func (o *options8822BU) run(fs *flag.FlagSet, duration time.Duration) (bool, error) {
+	var inspect, boot, sample bool
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "inspect-rtl8822bu":
+			inspect = true
+		case "boot-rtl8822bu":
+			boot = true
+		case "timeout":
+			sample = true
+		}
+	})
+	if !o.list && !inspect && !boot {
+		return false, nil
+	}
+	n := 1
+	if inspect && sample {
+		n++
+	}
+	if fs.NFlag() != n || fs.NArg() != 0 {
+		return true, errors.New("use one RTL8822BU diagnostic; -timeout requires -inspect-rtl8822bu")
+	}
+	if sample && duration <= 0 {
+		return true, errors.New("RTL8822BU sample duration must be positive")
+	}
+	if o.list {
+		return true, listAdapters("RTL8822BU", rtw88.Matches8822BU)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	address := o.inspect
+	if boot {
+		address = o.boot
+	}
+	return true, withAdapter(address, "RTL8822BU", rtw88.Matches8822BU, func(u *usr.USB) error {
+		var board rtw88.Board
+		var err error
+		if boot {
+			var major, minor uint16
+			board, major, minor, err = rtw88.CheckFirmware8822BU(ctx, u)
+			if err == nil {
+				fmt.Printf("Firmware %d.%d reached MCU ready, card powered down\n", major, minor)
+			}
+		} else {
+			board, err = rtw88.Inspect8822BU(ctx, u)
+		}
+		if err != nil {
+			return err
+		}
+		fmt.Printf("USB %s  RTL8822BU cut %d  ROM %d  RFE %d  crystal %#02x  MAC %s\n", address, board.Cut, board.ROM, board.RFE, board.CrystalCap, board.MAC)
+		if !sample {
+			return nil
+		}
+		window, cancel := context.WithTimeout(ctx, duration)
+		defer cancel()
+		count := 0
+		err = rtw88.Sample8822BU(window, u, func(f usr.Frame) {
+			if count == 0 {
+				fmt.Printf("First monitor frame  %d MHz  %d dBm  %d bytes\n", f.Freq, f.RSSI, len(f.MPDU))
+			}
+			count++
+		})
+		if errors.Is(err, context.DeadlineExceeded) && window.Err() == context.DeadlineExceeded {
+			fmt.Printf("%d monitor frames in %s\n", count, duration)
+			return nil
+		}
+		return err
+	})
+}
