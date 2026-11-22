@@ -20,7 +20,11 @@ func Matches8822CU(desc *gousb.DeviceDesc) bool {
 		return true
 	}
 	cfg, ok := desc.Configs[1]
-	if !ok || usr.HasBulkEndpoint(cfg, 0x85) {
+	return ok && config8822CU(cfg)
+}
+
+func config8822CU(cfg gousb.ConfigDesc) bool {
+	if usr.HasBulkEndpoint(cfg, 0x85) {
 		return false
 	}
 	for _, intf := range cfg.Interfaces {
@@ -46,6 +50,7 @@ type Board8822CU struct {
 	PathBitmap                                 byte
 	PackageType, HardwareSubtype, AntennaCount byte
 	useTSSI                                    bool
+	thermalTrim                                [2]byte
 }
 
 func Inspect8822CU(ctx context.Context, u *usr.USB) (Board8822CU, error) {
@@ -60,6 +65,7 @@ func Inspect8822CU(ctx context.Context, u *usr.USB) (Board8822CU, error) {
 		return Board8822CU{}, errors.New("RTL8822CU factory RFE type is unprogrammed")
 	}
 	b := Board8822CU{Board: f.Board, Autoload: f.boot&0x20 != 0, Bluetooth: f.logical[0xc1]>>5 == 1, TwoChains: f.sysConfig&(1<<27) != 0}
+	b.thermalTrim = [2]byte{f.physical[0x1ef], f.physical[0x1b0]}
 	mode := f.logical[0xc8] >> 4
 	b.useTSSI = mode >= 4 && mode <= 7
 	if paths := f.logical[0xc9]; slices.Contains([]byte{0x33, 0x13, 0x23, 0x11, 0x22}, paths) {

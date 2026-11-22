@@ -4,7 +4,7 @@ Hand-off document for `feature/radio`. It describes what exists, what was
 verified on hardware, what is still missing, and how to add the next card
 without re-deriving any of it.
 
-Last updated after the RTL8814AU dual-band monitor port.
+Last updated after the RTL8822CU dual-band monitor port.
 
 ## Scope of the branch
 
@@ -44,7 +44,7 @@ modules/wifi            existing module, unchanged commands/events/REST/caplets
                  ├─ rt2500usb/       firmware-free Ralink RT2570
                  ├─ rtl8187/         firmware-free Realtek RTL8187L/B
                  ├─ rtl8812au/       Realtek 8812AU/8821AU, 8188EUS, 8188FTV, 8192CU, 8192EU and 8192FU family receivers
-                 ├─ rtw88/           RTL8822BU dual-band monitor receiver
+                 ├─ rtw88/           RTL8822BU, RTL8821CU and RTL8822CU monitor receivers
                  └─ all/             blank imports, compiled by default
 cmd/wifiprobe           bring-up/validation tool (prepare, RX, TX counter)
 tools/regtable/         C header -> Go register/table generators
@@ -79,12 +79,12 @@ adding a chip does not touch discovery, handshakes, state, events or REST.
 | Realtek RTL8822BU | `chips/rtw88` | 36 USB IDs, three-bulk-OUT boards, cold firmware boot, dual-chain calibration and 20 MHz monitor capture on 39 channels | emulated firmware startup, receiver calibration, hopping, unplug and reopen. Radio programs match all 20 RF front ends across six cuts. Types 12, 18 and 19 use an external calibration asset. Physical capture pending |
 | Realtek RTL8814AU | `chips/rtl8812au` | 14 USB IDs, cold firmware boot, four-path RF calibration and 20 MHz monitor capture on 39 channels | emulated eFuse, USB 2 and SuperSpeed antenna configurations, firmware DMA, PHY program selection, dual-band capture, hopping, disconnect and warm reopen. Physical verification pending |
 | Realtek RTL8821CU | `chips/rtw88` | 14 USB IDs, vendor-class WLAN selection, firmware 24.8 and single-chain 20 MHz monitor capture on 39 channels | emulated cold boot, antenna switching, hopping, capture, unplug and reopen. PHY programs match 4,096 cut and factory RFE combinations. Physical capture pending |
-| Realtek RTL8822CU | `chips/rtw88` | 7 diagnostic USB IDs, factory settings, firmware 9.17 boot, antenna report, both RF programs, 39-channel tuning and sampling on a running monitor. Monitor startup pending | emulated eFuse, shared TP-Link USB descriptor, both firmware boots, 24 acknowledged PHY batches and failure recovery. All five program tables match the reference. Physical verification pending |
+| Realtek RTL8822CU | `chips/rtw88` | 7 USB IDs, firmware 9.17, dual-chain 20 MHz monitor capture on 39 channels, board-selected antennas and adaptive gain | emulated cold capture, failed startup and retune, unplug and reopen. All five program tables match the reference. Physical verification pending |
 | Realtek RTL8922AU | — | pending | — |
 
 The parity baseline is the 25 chip packages with a `driver.py` in
 [wifit3 at 2a2d91e](https://github.com/derv82/wifit3/tree/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips).
-Twenty-one have Go monitor implementations. Only the RT3070 has a local
+Twenty-two have Go monitor implementations. Only the RT3070 has a local
 end-to-end hardware capture. USB IDs within a family are counted separately
 from chip packages.
 

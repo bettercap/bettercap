@@ -6,9 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"slices"
-	"sync"
-	"time"
 
 	"github.com/bettercap/bettercap/v2/network/usr"
 	"github.com/google/gousb"
@@ -19,26 +16,16 @@ func init() {
 		usr.Register(usr.Device{VID: id[0], PID: id[1], InterfaceClass: gousb.ClassVendorSpec, Info: usr.Info{
 			Name: "Realtek RTL8821CU", Bands: []int{2, 5}, NeedsFirmware: true, FirmwareName: "rtl8821cu_fw_nic.bin",
 			ReceiveOnly: true, ActiveMonitor: usr.ActiveMonitorNone, ConflictingModules: []string{"rtw88_8821cu", "8821cu"},
-		}, New: func() usr.Driver { return &driver8821C{firmwarePipe: firmwarePipe, receiver: openRX} }})
+		}, New: func() usr.Driver { return &driver8821C{monitorC: newMonitorC("RTL8821CU")} }})
 	}
 }
 
 type driver8821C struct {
-	mu           sync.Mutex
-	ioMu         sync.Mutex // serializes bulk IN with tuning and register access
-	firmwarePipe func(*usr.USB) (sendFirmware, error)
-	receiver     func(*usr.USB) (readUSB, error)
-	usb          *usr.USB
-	board        Board8821CU
-	ctx          context.Context
-	cancel       context.CancelFunc
-	frames       chan usr.Frame
-	done         chan struct{}
-	channel      int
-	filter       cckFilter8821C
-	signal       cck8821C
-	coex         coex8821C
-	gain         gain8821C
+	monitorC
+	board  Board8821CU
+	filter cckFilter8821C
+	coex   coex8821C
+	gain   gain8821C
 }
 
 func (d *driver8821C) Prepare(ctx context.Context, u *usr.USB, progress usr.ProgressFunc) error {
@@ -60,12 +47,7 @@ func (d *driver8821C) Prepare(ctx context.Context, u *usr.USB, progress usr.Prog
 	}
 	return nil
 }
-func (d *driver8821C) MAC() net.HardwareAddr         { return bytes.Clone(d.board.MAC) }
-func (d *driver8821C) Channels() []int               { return slices.Clone(channels8822B[:]) }
-func (d *driver8821C) Frames() <-chan usr.Frame      { return d.frames }
-func (d *driver8821C) Disconnected() <-chan struct{} { return d.done }
-func (d *driver8821C) InjectFrame([]byte) error      { return errors.ErrUnsupported }
-
+func (d *driver8821C) MAC() net.HardwareAddr { return bytes.Clone(d.board.MAC) }
 func (d *driver8821C) Open(ctx context.Context) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -102,7 +84,7 @@ func (d *driver8821C) Open(ctx context.Context) error {
 		return errors.Join(r.err, d.powerDown())
 	}
 	d.filter = r.cckFilter8821C()
-	d.signal = cck8821C{newAGC: r.read(0xa9c, 4)&(1<<17) != 0, btg: d.board.frontEnd().btg}
+	d.rssi = cck8821C{newAGC: r.read(0xa9c, 4)&(1<<17) != 0, btg: d.board.frontEnd().btg}.signal
 	d.gain.initialize(&r)
 	d.coex.setup(&r, d.board)
 	r.monitorFilters()
@@ -112,25 +94,10 @@ func (d *driver8821C) Open(ctx context.Context) error {
 	if r.err != nil {
 		return errors.Join(r.err, d.powerDown())
 	}
-	read, err := d.receiver(d.usb)
-	if err != nil {
+	d.monitorC.tune = d.tune
+	d.adapt = d.gain.sample
+	if err := d.start(ctx, &r); err != nil {
 		return errors.Join(err, d.powerDown())
-	}
-	d.ctx, d.cancel = context.WithCancel(ctx)
-	d.frames, d.done = make(chan usr.Frame, 64), make(chan struct{})
-	d.channel = 1
-	// openRX has already submitted one transfer. Finish opening the gate
-	// before the reader begins its first timed wait, then let it own ioMu
-	// before releasing the control lock to the first channel change.
-	r.update(reg_cr, 1, macGates, macRX)
-	started := make(chan struct{})
-	go d.receive(read, started)
-	<-started
-	if r.err != nil {
-		d.cancel()
-		<-d.done
-		d.cancel = nil
-		return errors.Join(r.err, d.powerDown())
 	}
 	return nil
 }
@@ -140,92 +107,6 @@ func (d *driver8821C) tune(r *registers, ch, previous int) {
 		d.coex.route(r, d.board, ch > 14)
 	}
 	r.tune8821C(d.board, d.filter, ch, previous)
-}
-
-func (d *driver8821C) receive(read readUSB, started chan struct{}) {
-	defer close(d.done)
-	defer close(d.frames)
-	buf := make([]byte, 32768)
-	nextGain := time.Now().Add(2 * time.Second)
-	for {
-		d.ioMu.Lock()
-		if started != nil {
-			close(started)
-			started = nil
-		}
-		if time.Now().After(nextGain) && d.channel != 0 {
-			r := registers{ctx: d.ctx, usb: d.usb}
-			d.gain.sample(&r)
-			nextGain = time.Now().Add(2 * time.Second)
-			if r.err != nil {
-				d.ioMu.Unlock()
-				return
-			}
-		}
-		// Bound the time a hop waits for an idle USB pipe to drain.
-		window, cancel := context.WithTimeout(d.ctx, 100*time.Millisecond)
-		n, err := read(window, buf)
-		timedOut := errors.Is(window.Err(), context.DeadlineExceeded)
-		cancel()
-		if err == nil && n > 0 && d.channel != 0 && d.ctx.Err() == nil {
-			for f := range decodeAggregate(buf[:n], usr.ChannelFreq(d.channel), d.signal.signal) {
-				select {
-				case d.frames <- f:
-				default:
-				}
-			}
-		}
-		d.ioMu.Unlock()
-		if d.ctx.Err() != nil {
-			return
-		}
-		if err != nil {
-			if timedOut && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, gousb.TransferCancelled)) {
-				continue
-			}
-			if !errors.Is(err, gousb.TransferTimedOut) && !errors.Is(err, gousb.ErrorTimeout) {
-				return
-			}
-		}
-	}
-}
-
-func (d *driver8821C) SetChannel(ch int, _ bool) error {
-	if !slices.Contains(channels8822B[:], ch) {
-		return fmt.Errorf("RTL8821CU unsupported channel %d", ch)
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.cancel == nil {
-		return errors.New("RTL8821CU monitor closed")
-	}
-	d.ioMu.Lock()
-	defer d.ioMu.Unlock()
-	select {
-	case <-d.done:
-		return errors.New("RTL8821CU disconnected")
-	default:
-	}
-	if err := d.ctx.Err(); err != nil {
-		return err
-	}
-	if ch == d.channel {
-		return nil
-	}
-	previous := d.channel
-	d.channel = 0
-	r := registers{ctx: d.ctx, usb: d.usb}
-	r.update(reg_cr, 1, macGates, 0)
-	d.tune(&r, ch, previous)
-	r.update(reg_cr, 1, macGates, macRX)
-	if r.err != nil {
-		// The last USB request may have reached the radio before it failed.
-		quiet := registers{ctx: context.Background(), usb: d.usb}
-		quiet.update(reg_cr, 1, macGates, 0)
-		return errors.Join(r.err, quiet.err)
-	}
-	d.channel = ch
-	return nil
 }
 
 func (d *driver8821C) powerDown() error {
@@ -240,16 +121,4 @@ func (d *driver8821C) powerDown() error {
 	return errors.Join(r.err, off.err)
 }
 
-func (d *driver8821C) Close() error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	var err error
-	if d.cancel != nil {
-		d.cancel()
-		<-d.done
-		err = d.powerDown()
-		d.cancel = nil
-	}
-	d.usb = nil
-	return err
-}
+func (d *driver8821C) Close() error { return d.closeWith(d.powerDown) }

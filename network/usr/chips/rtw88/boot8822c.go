@@ -68,6 +68,10 @@ func boot8822C(ctx context.Context, u *usr.USB, fw microcode, send sendFirmware)
 	if err != nil {
 		return b, err
 	}
+	return report8822C(ctx, u, b, fw, send)
+}
+
+func report8822C(ctx context.Context, u *usr.USB, b Board8822CU, fw microcode, send sendFirmware) (Board8822CU, error) {
 	if err := ctx.Err(); err != nil {
 		return b, err
 	}
@@ -145,6 +149,11 @@ func checkReceiver8822C(ctx context.Context, u *usr.USB, b Board8822CU, fw micro
 		return err
 	}
 	r := registers{ctx: ctx, usb: u}
+	r.startReceiver8822C(b, fw, send, read, programs)
+	return errors.Join(r.err, shutdown8822C(u))
+}
+
+func (r *registers) startReceiver8822C(b Board8822CU, fw microcode, send sendFirmware, read readUSB, programs programs8822C) {
 	r.write(reg_rpwm, 1, 0)
 	r.powerOn8822C(b.Cut)
 	r.cycle8822C(b.Board, fw, send, fifo8822C.boundary(), b.radioInfo())
@@ -153,6 +162,11 @@ func checkReceiver8822C(ctx context.Context, u *usr.USB, b Board8822CU, fw micro
 		r.paths8822C(b)
 		r.calibrateConverters8822C()
 		r.receiverCalibration8822C()
+		if b.thermalTrim[0] != 0xff {
+			for path, raw := range b.thermalTrim {
+				r.bb(uint16(0x3c00+path*0x1000+0x43*4), 0xf0000, uint32((raw&1)<<3|raw>>1&7))
+			}
+		}
 		floors := agcBoundsFor8822C(programs[1])
 		r.frontEnd8822C(b, 36)
 		r.tune8822C(floors, 36)
@@ -161,5 +175,4 @@ func checkReceiver8822C(ctx context.Context, u *usr.USB, b Board8822CU, fw micro
 			r.tune8822C(floors, 1)
 		}
 	}
-	return errors.Join(r.err, shutdown8822C(u))
 }
