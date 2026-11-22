@@ -8,6 +8,8 @@ The firmware parser selects a WLAN image by silicon cut, walks the separately al
 
 The USB power sequence, eFuse read controller, DMA queue quotas and processor boot logic use the [Realtek rtw89 sources at f2ce66e](https://github.com/morrownr/rtw89/tree/f2ce66eda6277e5505d5914a8a08454440518702) under their BSD-3-Clause option. See [LICENSE.rtw89](LICENSE.rtw89) for the notice. The USB reader recovers endpoint order from the active configuration descriptor. The ROM gets the WLAN image first for factory configuration access. The second power cycle loads WLAN and baseband. The boot probe checks the signing selector before submitting firmware and reports ROM checksum, signature and cut errors.
 
+The operational MAC, PHY table selector, HWSI and baseband initialization follow `mac_be.c`, `phy.c` and `rtw8922a.c` in the same BSD-licensed Realtek driver. Both MAC register banks, firmware queue state and command streams are checked against wifit3 with two distinct initial register patterns. The PHY test compares every register write and firmware packet on a dual-PHY board. The embedded firmware has programs for front-end types 1 through 4. An unmatched front end returns an error before the PHY program runs.
+
 Regenerate the constants with:
 
 ```sh

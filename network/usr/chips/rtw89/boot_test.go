@@ -152,7 +152,7 @@ func TestColdAndWarmBoot(t *testing.T) {
 		copy(b.fuse[4:], []byte{2, 1, 0x7e, 0x09, 0x29, 2, 1, 0x9d, 0x12, 0x66, 2, 1, 0xac, 0x81, 0x23, 0x83, 0x21, 4, 1, 0x9d, 0, 0, 0xff})
 		b.fuse[PHYCAP_ADDR], b.fuse[paBiasOffsets[0]], b.fuse[padBiasOffsets[1]] = 0, 23, 42
 		r := registers{ctx: context.Background(), u: &b.u}
-		f, err := r.boot(Board{Cut: 1}, b.bulk)
+		f, err := r.bootCheck(Board{Cut: 1}, b.bulk, false)
 		if err != nil {
 			t.Fatal(state, err)
 		}
@@ -171,16 +171,16 @@ func TestColdAndWarmBoot(t *testing.T) {
 func TestBootFailures(t *testing.T) {
 	b := newROM(MAC_AX_MAC_ON)
 	r := registers{ctx: context.Background(), u: &b.u}
-	_, err := r.boot(Board{Cut: 2}, func(ctx context.Context, p []byte) (int, error) { return len(p) - 1, nil })
+	_, err := r.bootCheck(Board{Cut: 2}, func(ctx context.Context, p []byte) (int, error) { return len(p) - 1, nil }, false)
 	if !errors.Is(err, io.ErrShortWrite) || b.mem[R_BE_SCOREBOARD+3] != MAC_AX_NOTIFY_PWR_MAJOR {
 		t.Fatal(err)
 	}
 	b.fuse[EFUSE_SB_CRYP_SEL_ADDR] = 0x80
 	r.err = nil
-	_, err = r.boot(Board{Cut: 2}, func(context.Context, []byte) (int, error) {
+	_, err = r.bootCheck(Board{Cut: 2}, func(context.Context, []byte) (int, error) {
 		t.Fatal("download on unsupported signing selector")
 		return 0, nil
-	})
+	}, false)
 	if err == nil || b.mem[R_BE_SCOREBOARD+3] != MAC_AX_NOTIFY_PWR_MAJOR {
 		t.Fatal(err)
 	}

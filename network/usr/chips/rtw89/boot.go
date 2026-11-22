@@ -61,21 +61,7 @@ func (r *registers) prepareDownload(baseband bool) {
 	r.update(R_BE_HAXI_INIT_CFG1, 4, B_BE_DMA_MODE_MASK|B_BE_STOP_AXI_MST, field(B_BE_DMA_MODE_MASK, S_BE_DMA_MOD_USB)|B_BE_TXDMA_EN|B_BE_RXDMA_EN)
 	r.clear(R_BE_HAXI_DMA_STOP1, B_BE_TX_STOP1_MASK)
 	r.set(R_BE_DMAC_TABLE_CTRL, B_BE_DMAC_ADDR_MODE)
-	r.clear(R_BE_DMAC_FUNC_EN, B_BE_DLE_WDE_EN|B_BE_DLE_PLE_EN)
-	r.set(R_BE_DMAC_CLK_EN, B_BE_DLE_WDE_CLK_EN|B_BE_DLE_PLE_CLK_EN)
-	r.update(R_BE_WDE_PKTBUF_CFG, 4, B_BE_WDE_PAGE_SEL_MASK|B_BE_WDE_START_BOUND_MASK|B_BE_WDE_FREE_PAGE_NUM_MASK,
-		field(B_BE_WDE_PAGE_SEL_MASK, S_AX_WDE_PAGE_SEL_64)|field(B_BE_WDE_START_BOUND_MASK, WDE_SIZE3_SRT_OFST/DLE_BOUND_UNIT)|field(B_BE_WDE_FREE_PAGE_NUM_MASK, WDE_SIZE3_LNK_PGE_NUM))
-	r.update(R_BE_PLE_PKTBUF_CFG, 4, B_BE_PLE_PAGE_SEL_MASK|B_BE_PLE_START_BOUND_MASK|B_BE_PLE_FREE_PAGE_NUM_MASK,
-		field(B_BE_PLE_PAGE_SEL_MASK, S_AX_PLE_PAGE_SEL_128)|field(B_BE_PLE_START_BOUND_MASK, PLE_SIZE3_SRT_OFST/DLE_BOUND_UNIT)|field(B_BE_PLE_FREE_PAGE_NUM_MASK, PLE_SIZE3_LNK_PGE_NUM))
-	for i, n := range [...]uint32{0, EXT_WDE_MIN_QT_WCPU, 0, 0, 0} {
-		r.write(R_BE_WDE_QTA0_CFG+4*uint32(i), 4, field(B_BE_QTA_MIN_SIZE_MASK, n)|field(B_BE_QTA_MAX_SIZE_MASK, n))
-	}
-	for i, n := range downloadQuota {
-		r.write(R_BE_PLE_QTA0_CFG+4*uint32(i), 4, field(B_BE_QTA_MIN_SIZE_MASK, n)|field(B_BE_QTA_MAX_SIZE_MASK, n))
-	}
-	r.set(R_BE_DMAC_FUNC_EN, B_BE_DLE_WDE_EN|B_BE_DLE_PLE_EN)
-	r.poll(R_AX_WDE_INI_STATUS, 4, WDE_MGN_INI_RDY, WDE_MGN_INI_RDY, time.Microsecond, 2*time.Millisecond)
-	r.poll(R_AX_PLE_INI_STATUS, 4, PLE_MGN_INI_RDY, PLE_MGN_INI_RDY, time.Microsecond, 2*time.Millisecond)
+	r.queueMemory(false)
 	r.clear(R_BE_HCI_FC_CTRL, B_BE_HCI_FC_EN|B_BE_HCI_FC_CH12_EN)
 	r.write(R_BE_CH_PAGE_CTRL, 4, field(B_BE_PREC_PAGE_CH12_V1_MASK, HFC_H2C_PREC))
 	r.update(R_BE_HCI_FC_CTRL, 4, B_BE_HCI_FC_EN, B_BE_HCI_FC_CH12_EN)
@@ -144,6 +130,23 @@ func (r *registers) firmwareReady(processor uint32) {
 
 type writeFirmware func(context.Context, []byte) (int, error)
 
+func (r *registers) bulkFirmware(write writeFirmware, packet []byte) {
+	if r.err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.ctx, time.Second)
+	n, err := write(ctx, packet)
+	cancel()
+	if err == nil && n != len(packet) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		r.err = fmt.Errorf("RTL8922AU firmware transfer: %w", err)
+		return
+	}
+
+}
+
 func (r *registers) downloadImage(image suit, cpu uint32, write writeFirmware) {
 	if cpu == B_BE_WLANCPU_FWDL_EN {
 		r.write(R_BE_SECURE_BOOT_MALLOC_INFO, 4, SECURE_BOOT_MALLOC_VALUE)
@@ -154,14 +157,8 @@ func (r *registers) downloadImage(image suit, cpu uint32, write writeFirmware) {
 		if r.err != nil {
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.ctx, time.Second)
-		n, err := write(ctx, packet)
-		cancel()
-		if err == nil && n != len(packet) {
-			err = io.ErrShortWrite
-		}
-		if err != nil {
-			r.err = fmt.Errorf("RTL8922AU firmware transfer: %w", err)
+		r.bulkFirmware(write, packet)
+		if r.err != nil {
 			return
 		}
 		if header {
@@ -193,37 +190,85 @@ func (r *registers) shutdown() error {
 	return clean.err
 }
 
-func (r *registers) boot(board Board, write writeFirmware) (factory Factory, err error) {
-	defer func() { err = errors.Join(err, r.shutdown()) }()
+type radioState struct {
+	cut      byte
+	board    Board
+	factory  Factory
+	firmware bundle
+	commands firmwareCommands
+	tables   phyTables
+}
+
+func (r *registers) start(board Board, write writeFirmware) (*radioState, error) {
+	s := &radioState{board: board, commands: firmwareCommands{r: r, write: write}}
 	r.powerOn(board.Cut)
-	cut := r.firmwareCut(board.Cut)
+	s.cut = r.firmwareCut(board.Cut)
 	if r.err != nil {
-		return factory, r.err
+		return nil, r.err
 	}
-	fw, err := loadBundle(cut)
+	var err error
+	s.firmware, err = loadBundle(s.cut)
 	if err != nil {
-		return factory, err
+		return nil, err
 	}
 	r.write(R_BE_SCOREBOARD+3, 1, MAC_AX_NOTIFY_TP_MAJOR)
-	r.startFirmware(fw, false, write)
-	factory, err = r.factory(cut)
+	r.startFirmware(s.firmware, false, write)
+	s.factory, err = r.factory(s.cut)
 	if err != nil {
-		return factory, err
+		return nil, err
 	}
 	r.powerOff()
 	if r.err != nil {
-		return factory, r.err
+		return nil, r.err
 	}
-	r.powerOn(cut)
+	r.powerOn(s.cut)
 	r.write(R_BE_SCOREBOARD+3, 1, MAC_AX_NOTIFY_TP_MAJOR)
 	r.powerCMACs()
-	r.startFirmware(fw, true, write)
-	return factory, r.err
+	r.startFirmware(s.firmware, true, write)
+	if r.err != nil {
+		return nil, r.err
+	}
+	return s, nil
+}
+
+func (s *radioState) programPHY() error {
+	var err error
+	s.tables, err = s.firmware.phyTables(s.factory.RFE, s.cut, s.board.AnalogID)
+	if err != nil {
+		return err
+	}
+	h := &s.commands
+	r := h.r
+	h.initMAC(s.cut)
+	r.baseband(s.tables.bb, 0)
+	r.baseband(s.tables.bb, 1)
+	r.basebandPostInit()
+	h.radioTables(&s.tables)
+	r.nctl(s.tables.nctl)
+	return r.err
+}
+
+func (r *registers) bootCheck(board Board, write writeFirmware, includePHY bool) (factory Factory, err error) {
+	defer func() { err = errors.Join(err, r.shutdown()) }()
+	s, err := r.start(board, write)
+	if err != nil {
+		return factory, err
+	}
+	if includePHY {
+		err = s.programPHY()
+	}
+	return s.factory, err
 }
 
 // Boot initializes the WLAN processor, reads factory calibration, then checks a
 // fresh operational download with both processors. It powers down on return.
-func Boot(ctx context.Context, u *usr.USB) (Factory, error) {
+func Boot(ctx context.Context, u *usr.USB) (Factory, error) { return diagnostic(ctx, u, false) }
+
+// BootPHY also programs the MACs and both RF paths with the factory-selected
+// register tables and transfers their shadow copies to firmware.
+func BootPHY(ctx context.Context, u *usr.USB) (Factory, error) { return diagnostic(ctx, u, true) }
+
+func diagnostic(ctx context.Context, u *usr.USB, includePHY bool) (Factory, error) {
 	b, err := Inspect(ctx, u)
 	if err != nil {
 		return Factory{}, err
@@ -240,5 +285,5 @@ func Boot(ctx context.Context, u *usr.USB) (Factory, error) {
 		return Factory{}, err
 	}
 	r := registers{ctx: ctx, u: u}
-	return r.boot(b, ep.WriteContext)
+	return r.bootCheck(b, ep.WriteContext, includePHY)
 }
