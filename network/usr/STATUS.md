@@ -4,7 +4,7 @@ Hand-off document for `feature/radio`. It describes what exists, what was
 verified on hardware, what is still missing, and how to add the next card
 without re-deriving any of it.
 
-Last updated after registering the RTL8922AU monitor driver.
+Last updated after the RTL8922AU monitor port and the USB registry comparison.
 
 ## Scope of the branch
 
@@ -59,13 +59,13 @@ adding a chip does not touch discovery, handshakes, state, events or REST.
 
 | Card | Package | Status | Verified on hardware |
 |---|---|---|---|
-| Ralink RT2870/RT3070 | `chips/run` | **complete**: firmware embedded, RX, TX, hopping | **yes** — RT3070 `148f:3070` |
+| Ralink RT2870/RT3070 | `chips/run` | Firmware embedded, RX, TX and hopping on the reference adapter. The two D-Link RT3070/3072 IDs support receive-only capture | **yes** — RT3070 `148f:3070` |
 | Ralink RT3572 | `chips/run` | ported (dual-band, PLL/LDO, 5GHz tuning) | no device |
-| MediaTek MT7601U | `chips/mt76` | **complete**: transport, firmware, init, calibration, RX, TX | no device |
-| MediaTek MT7610U | `chips/mt76` | 21 standalone USB IDs, 20 MHz RX and hopping on board-supported bands, factory-address diagnostic probe | pending — fake USB tests include Archer T1U 5 GHz startup |
-| MediaTek MT7612U | `chips/mt76` | 9 USB IDs, external two-stage firmware, receive-only monitor and 20 MHz tuning on board-supported bands | emulated cold start, dual-band capture path and single-band warm reopen. Physical check pending |
+| MediaTek MT7601U | `chips/mt76` | 17 USB IDs, 2.4 GHz monitor capture. The 15 additional IDs use receive-only profiles | emulated cold firmware upload, warm startup and shared-ID silicon selection. Physical check pending |
+| MediaTek MT7610U | `chips/mt76` | 24 USB IDs, including MT7630/7650 composite boards and one shared ID. 20 MHz capture on board-supported bands | emulated Archer T1U 5 GHz startup and MT7630 2.4 GHz tuning. Physical check pending |
+| MediaTek MT7612U | `chips/mt76` | 15 USB IDs, external two-stage firmware, receive-only monitor and 20 MHz tuning on board-supported bands | emulated cold start, dual-band capture path and single-band warm reopen. Physical check pending |
 | Ralink RT5370 | `chips/run` | `148f:5370` with RT5390 silicon and RF5370, receive-only monitor, channels 1–14 | emulated firmware boot, RF tuning and RX. Physical check pending |
-| Ralink RT5372 | `chips/run` | `148f:5372` with RT5392 silicon and RF5372, receive-only monitor, channels 1–14 | emulated dual-chain eFUSE board, tuning and RX. Physical check pending |
+| Ralink RT5372 | `chips/run` | 4 USB IDs with RT5392 silicon and RF5372, receive-only monitor, channels 1–14 | emulated dual-chain eFUSE board, tuning and RX. Physical check pending |
 | Ralink RT5572 | `chips/run` | `148f:5572` with RT5592 silicon, 20 MHz receive on 38 primary channels across 2.4 and 5 GHz | emulated 20/40 MHz crystal boards, single/dual-chain gain, channel hopping and 24-byte RXWI. Physical check pending |
 | Ralink RT2500USB (RT2570) | `chips/rt2500usb` | 29 USB IDs, six RF variants, firmware-free receive and hopping on channels 1–14 | emulated Buffalo/Nintendo board, cold open, hop, capture, disconnect and warm reopen. Physical check pending |
 | MediaTek MT7921AU | `chips/mt792x` | five USB IDs, external MT7961 firmware, factory-selected receiver paths, 20 MHz capture on board-supported 2.4 and 5 GHz channels | emulated firmware startup, all 39 tunes, capture, failed retune, unplug and warm reopen. Physical verification pending |
@@ -87,9 +87,11 @@ adding a chip does not touch discovery, handshakes, state, events or REST.
 
 The parity baseline is the 25 chip packages with a `driver.py` in
 [wifit3 at 2a2d91e](https://github.com/derv82/wifit3/tree/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips).
-All 25 have Go monitor implementations. Only the RT3070 has a local
-end-to-end hardware capture. USB IDs within a family are counted separately
-from chip packages.
+All 25 have Go monitor implementations. The default bettercap build registers
+all 388 distinct WLAN VID/PID pairs from their `SUPPORTED_IDS` tables.
+The [registry test](chips/all/all_test.go) checks every pair against its expected
+chip family. Only RT3070 has an end-to-end capture on local hardware.
+For a connected adapter, run `wifi.radio.show` before starting `wifi.recon`.
 
 The RT3070 was validated end to end: firmware upload, MAC/BBP/RF init, filter
 calibration, channel hopping (1/2/6/9/11 seen concurrently), `wifi.show` with

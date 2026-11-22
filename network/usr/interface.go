@@ -16,12 +16,12 @@ func (d Device) ClaimWLANInterface(cfg *gousb.Config) (*gousb.Interface, error) 
 }
 
 func (d Device) wlanInterface(desc gousb.ConfigDesc) (int, int, error) {
-	if d.InterfaceClass == 0 {
+	if d.InterfaceClass == 0 && d.MatchInterface == nil {
 		return 0, 0, nil
 	}
 	for _, intf := range desc.Interfaces {
 		for _, alt := range intf.AltSettings {
-			if alt.Class != d.InterfaceClass {
+			if (d.InterfaceClass != 0 && alt.Class != d.InterfaceClass) || (d.MatchInterface != nil && !d.MatchInterface(alt)) {
 				continue
 			}
 			for addr, ep := range alt.Endpoints {

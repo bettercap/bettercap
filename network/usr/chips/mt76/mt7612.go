@@ -33,8 +33,10 @@ type mt7612 struct {
 }
 
 func init() {
-	// Standalone WLAN adapters shared by the wifit3 and Linux USB tables.
+	// WLAN adapters shared by the wifit3 and Linux USB tables.
 	for _, id := range [][2]uint16{
+		{0x0e8d, 0x7632}, {0x0471, 0x2126}, {0x0471, 0x7600},
+		{0x0846, 0x9014}, {0x045e, 0x02e6}, {0x045e, 0x02fe},
 		{0x0e8d, 0x7612},                                     // reference design, Alfa AWUS036ACM
 		{0x0b05, 0x1833}, {0x0b05, 0x17eb}, {0x0b05, 0x180b}, // ASUS AC54, AC55, N53 B1
 		{0x057c, 0x8503}, {0x7392, 0xb711}, // AVM AC860, Edimax EW-7722UAC

@@ -3,17 +3,23 @@ package mt76
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 
 	"github.com/bettercap/bettercap/v2/network/usr"
 )
 
 func init() {
-	// MT7601U. 148f:7601 is the reference design, 760b a common variant.
-	for _, pid := range []uint16{0x7601, 0x760b} {
+	// The shared 148f:760a ID is registered in shared760a.go.
+	for _, id := range [][2]uint16{
+		{0x148f, 0x7601}, {0x148f, 0x760b}, {0x0b05, 0x17d3}, {0x0e8d, 0x760a}, {0x0e8d, 0x760b},
+		{0x13d3, 0x3431}, {0x13d3, 0x3434}, {0x148f, 0x760c}, {0x148f, 0x760d}, {0x2001, 0x3d04},
+		{0x2717, 0x4106}, {0x2955, 0x0001}, {0x2955, 0x1001}, {0x2955, 0x1003}, {0x2a5f, 0x1000}, {0x7392, 0x7710},
+	} {
+		passive := id != [2]uint16{0x148f, 0x7601} && id != [2]uint16{0x148f, 0x760b}
 		usr.Register(usr.Device{
-			VID: 0x148f,
-			PID: pid,
+			VID: id[0],
+			PID: id[1],
 			Info: usr.Info{
 				Name:               "MediaTek MT7601U",
 				Bands:              []int{2},
@@ -21,8 +27,9 @@ func init() {
 				NeedsFirmware:      true,
 				FirmwareName:       "mediatek/mt7601u.bin",
 				ActiveMonitor:      usr.ActiveMonitorNone,
+				ReceiveOnly:        passive,
 			},
-			New: func() usr.Driver { return &Driver{} },
+			New: func() usr.Driver { return &Driver{receiveOnly: passive, chanGroup: -1} },
 		})
 	}
 }
@@ -30,12 +37,22 @@ func init() {
 var _ usr.Driver = (*Driver)(nil)
 
 // Prepare claims the bus, identifies the chip, loads firmware and reads the ROM.
-func (d *Driver) Prepare(ctx context.Context, usb *usr.USB, progress usr.ProgressFunc) error {
-	b, err := newUSBBus(usb)
+func (d *Driver) Prepare(ctx context.Context, usb *usr.USB, progress usr.ProgressFunc) (err error) {
+	b, err := newUSBBus(usb, d.receiveOnly)
 	if err != nil {
 		return err
 	}
 	d.bus = b
+	if d.receiveOnly {
+		defer func() {
+			if err != nil {
+				err = errors.Join(err, d.stopMonitor())
+			}
+		}()
+	}
+	if progress == nil {
+		progress = func(float64, string) {}
+	}
 	d.progress = progress
 
 	progress(0.1, "enabling WLAN core")
@@ -44,7 +61,16 @@ func (d *Driver) Prepare(ctx context.Context, usb *usr.USB, progress usr.Progres
 	}
 
 	progress(0.3, "uploading firmware")
-	if err := d.loadFirmware(); err != nil {
+	if d.receiveOnly {
+		err = b.startMonitorFirmware(ctx)
+		if err == nil {
+			d.monitorMCU = &mt76x02USB{USB: usb, response: b.response, command: b.fw}
+			_, err = d.monitorMCU.mcu(ctx, 1, mcuPair(1, 1), false)
+		}
+	} else {
+		err = d.loadFirmware()
+	}
+	if err != nil {
 		return err
 	}
 
@@ -61,11 +87,11 @@ func (d *Driver) Prepare(ctx context.Context, usb *usr.USB, progress usr.Progres
 
 // Open runs the init sequence and starts the RX loop.
 func (d *Driver) Open(ctx context.Context) error {
+	d.ctx, d.cancel = context.WithCancel(ctx)
 	if err := d.initChip(); err != nil {
+		d.cancel()
 		return err
 	}
-
-	d.ctx, d.cancel = context.WithCancel(ctx)
 	d.frames = make(chan usr.Frame, 64)
 	d.done = make(chan struct{})
 	go d.rxLoop()
@@ -76,6 +102,8 @@ func (d *Driver) Open(ctx context.Context) error {
 // Frames implements usr.Driver.
 func (d *Driver) Frames() <-chan usr.Frame { return d.frames }
 
+func (d *Driver) Disconnected() <-chan struct{} { return d.done }
+
 // SetChannel implements usr.Driver.
 func (d *Driver) SetChannel(channel int, scan bool) error {
 	d.mu.Lock()
@@ -85,6 +113,9 @@ func (d *Driver) SetChannel(channel int, scan bool) error {
 
 // InjectFrame implements usr.Driver.
 func (d *Driver) InjectFrame(mpdu []byte) error {
+	if d.receiveOnly {
+		return errors.ErrUnsupported
+	}
 	if err := checkTXFrame(mpdu); err != nil {
 		return err
 	}
@@ -105,7 +136,19 @@ func (d *Driver) Close() error {
 	if d.done != nil {
 		<-d.done
 	}
+	if d.receiveOnly {
+		return d.stopMonitor()
+	}
 	return nil
+}
+
+func (d *Driver) stopMonitor() error {
+	if d.bus == nil {
+		return nil
+	}
+	err := errors.Join(d.write(MTW_MAC_SYS_CTRL, 0), d.write(MTW_USB_DMA_CFG, 0), d.wlanEnable(false))
+	d.monitorMCU, d.bus = nil, nil
+	return err
 }
 
 // rxLoop reads bulk transfers and decodes them into frames.
@@ -130,11 +173,10 @@ func (d *Driver) rxLoop() {
 				continue
 			}
 
-			chain := d.maxRSSIChain(f.RSSI)
 			frame := usr.Frame{
 				MPDU:  f.MPDU,
 				Freq:  usr.ChannelFreq(int(d.channel.Load())),
-				RSSI:  d.RSSIToDBM(f.RSSI[chain], chain),
+				RSSI:  d.signal7601(f),
 				Rate:  phyRate(f.Phy),
 				L2Pad: f.L2Pad,
 			}

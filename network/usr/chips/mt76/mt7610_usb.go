@@ -42,8 +42,12 @@ type usb7610 struct {
 	probe bulkWriter
 }
 
-func open7610USB(u *usr.USB) (*usb7610, error) {
-	for _, addr := range []gousb.EndpointAddress{ep7610RX, ep7610Response, ep7610Command, ep7610Probe} {
+func open7610USB(u *usr.USB, receiveOnly bool) (*usb7610, error) {
+	endpoints := []gousb.EndpointAddress{ep7610RX, ep7610Response, ep7610Command}
+	if !receiveOnly {
+		endpoints = append(endpoints, ep7610Probe)
+	}
+	for _, addr := range endpoints {
 		ep, ok := u.Intf.Setting.Endpoints[addr]
 		if !ok || ep.TransferType != gousb.TransferTypeBulk {
 			return nil, fmt.Errorf("mt7610: missing bulk endpoint %#02x", addr)
@@ -59,6 +63,9 @@ func open7610USB(u *usr.USB) (*usb7610, error) {
 	}
 	if b.command, err = u.Out(ep7610Command); err != nil {
 		return nil, err
+	}
+	if receiveOnly {
+		return b, nil
 	}
 	if b.probe, err = u.Out(ep7610Probe); err != nil {
 		return nil, err

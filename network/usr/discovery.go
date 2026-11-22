@@ -103,6 +103,11 @@ func lookupAttached(desc *gousb.DeviceDesc) (Device, bool) {
 		if p.VID != uint16(desc.Vendor) || p.PID != uint16(desc.Product) {
 			continue
 		}
+		if p.MatchInterface != nil {
+			if _, _, err := p.wlanInterface(desc.Configs[1]); err != nil {
+				continue
+			}
+		}
 		if p.MatchConfig != nil {
 			cfg, ok := desc.Configs[1]
 			if !ok || !p.MatchConfig(cfg) {

@@ -14,11 +14,17 @@ import (
 )
 
 func init() {
-	for _, chip := range []struct{ pid, mac uint16 }{{0x5370, 0x5390}, {0x5372, 0x5392}} {
+	for _, chip := range []struct{ vid, pid, mac uint16 }{
+		{vendorRalink, 0x5370, 0x5390}, {vendorRalink, 0x5372, 0x5392},
+		{0x0b05, 0x17e8, 0x5392}, {0x2001, 0x3317, 0x5392}, {0x2001, 0x3c15, 0x5392},
+	} {
 		info := deviceInfo
-		info.Name = fmt.Sprintf("Ralink RT%04X", chip.pid)
+		info.Name = "Ralink RT5372"
+		if chip.mac == 0x5390 {
+			info.Name = "Ralink RT5370"
+		}
 		info.ReceiveOnly = true
-		usr.Register(usr.Device{VID: vendorRalink, PID: chip.pid, Info: info, New: func() usr.Driver { return &Driver{monitorMAC: chip.mac} }})
+		usr.Register(usr.Device{VID: chip.vid, PID: chip.pid, Info: info, New: func() usr.Driver { return &Driver{monitorMAC: chip.mac} }})
 	}
 }
 

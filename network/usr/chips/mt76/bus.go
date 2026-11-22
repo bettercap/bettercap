@@ -197,6 +197,10 @@ func (d *Driver) rfWrite(bank, reg, val uint8) error {
 // mcuCmd ports mtw_mcu_cmd(): the command travels as a firmware DMA frame on
 // the MCU bulk endpoint, with the 4-byte descriptor prepended.
 func (d *Driver) mcuCmd(cmd uint8, payload []byte) error {
+	if d.monitorMCU != nil {
+		_, err := d.monitorMCU.mcu(d.ctx, cmd, payload, cmd == 31)
+		return err
+	}
 	frame := make([]byte, 4+len(payload))
 	binary.LittleEndian.PutUint16(frame[0:2], uint16(len(payload)+8))
 	flags := uint16(MTW_TXD_CMD | MTW_TXD_MCU | (uint16(cmd)&0x1f)<<MTW_TXD_CMD_SHIFT)

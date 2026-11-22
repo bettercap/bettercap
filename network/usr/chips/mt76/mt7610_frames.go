@@ -142,6 +142,9 @@ func (d *mt7610) probePacket(ch int) []byte {
 }
 
 func (d *mt7610) SendDiagnosticProbe() error {
+	if d.receiveOnly {
+		return errors.ErrUnsupported
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	ch := int(d.channel.Load())

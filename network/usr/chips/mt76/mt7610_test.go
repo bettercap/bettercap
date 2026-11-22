@@ -143,11 +143,16 @@ func Test7610EndpointRoles(t *testing.T) {
 	var opened []int
 	u.In = func(n int) (*gousb.InEndpoint, error) { opened = append(opened, n|0x80); return nil, nil }
 	u.Out = func(n int) (*gousb.OutEndpoint, error) { opened = append(opened, n); return nil, nil }
-	if _, err := open7610USB(u); err != nil || !slices.Equal(opened, []int{0x84, 0x85, 8, 9}) {
+	if _, err := open7610USB(u, false); err != nil || !slices.Equal(opened, []int{0x84, 0x85, 8, 9}) {
 		t.Fatalf("opened %v: %v", opened, err)
 	}
+	delete(eps, ep7610Probe)
+	opened = nil
+	if _, err := open7610USB(u, true); err != nil || !slices.Equal(opened, []int{0x84, 0x85, 8}) {
+		t.Fatalf("receive-only pipes %v: %v", opened, err)
+	}
 	delete(eps, 0x85)
-	if _, err := open7610USB(u); err == nil {
+	if _, err := open7610USB(u, false); err == nil {
 		t.Fatal("accepted missing response endpoint")
 	}
 }

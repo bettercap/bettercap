@@ -29,7 +29,7 @@ func ReadMT7612Board(u *usr.USB) (MT7612Board, error) {
 		return MT7612Board{}, fmt.Errorf("mt7612: reading ASIC version: %w", err)
 	}
 	chip := binary.LittleEndian.Uint16(asic[2:])
-	if chip != 0x7612 && chip != 0x7662 {
+	if chip != 0x7612 && chip != 0x7662 && chip != 0x7632 {
 		return MT7612Board{}, fmt.Errorf("mt7612: unexpected ASIC %#04x", chip)
 	}
 
@@ -44,7 +44,7 @@ func ReadMT7612Board(u *usr.USB) (MT7612Board, error) {
 	if id == 0 {
 		id = binary.LittleEndian.Uint16(header[10:])
 	}
-	if id != 0x7612 && id != 0x7662 {
+	if id != 0x7612 && id != 0x7662 && id != 0x7632 {
 		return MT7612Board{}, fmt.Errorf("MT%04X: unexpected EEPROM chip ID %#04x", chip, id)
 	}
 	mac := net.HardwareAddr(header[4:10])

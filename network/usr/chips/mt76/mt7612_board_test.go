@@ -17,6 +17,7 @@ func TestMT7612BoardProbe(t *testing.T) {
 		twoGHz  bool
 		fiveGHz bool
 	}{
+		{"MT7632 combo", 0x76320044, 0x7632, 0x0022, true, true},
 		{"dual band", 0x76120044, 0x7612, 0x0022, true, true},
 		{"alternate chip ID", 0x76623022, 0, 0x1012, true, false},
 		{"5 GHz board", 0x76120044, 0x7662, 0x2021, false, true},

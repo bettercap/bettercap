@@ -35,7 +35,11 @@ endpoints), firmware resolution and upload, the init sequence
 (`mtw_init_locked` monitor subset: MAC defaults, MAC address, DMA, TX power,
 radio enable, RF/BBP init), the calibration sequence (`mt7601_rf_setup`,
 `mt7601_rxdc_cal`), `mtw_txrx_enable`, RX loop and TX injection, and
-registration for 148f:7601 / 148f:760b.
+registration for the reference IDs 148f:7601 and 148f:760b. The other 15 USB
+IDs have receive-only profiles. Their in-band firmware and packet queues are
+selected in USB descriptor order. Cold boot writes ILM and DLM separately,
+checks that each DMA block was consumed, transfers the IVB and waits for the
+MCU. Warm startup reuses the running firmware. [Linux MT7601U USB ID table](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt7601u/usb.c) · [MT7601U firmware protocol](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt7601u/mcu.c)
 
 Not ported: STA/AP state machines, aggregation, crypto/key tables, rate control,
 LEDs, 802.11n MCS rates, MT7610U/MT7612U specifics. The MT7601U path is
@@ -90,10 +94,11 @@ silicon identification, firmware selection and receive gain on the reference
 adapter. The test firmware and USB transactions used by the Go tests are synthetic.
 [wifit3 reference adapter notes](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/mt76x0u/MT76X0U.md)
 
-The standalone retail USB IDs are common to the Python and Linux device
-tables. The Archer T1U USB ID restricts the radio to 5 GHz in addition to
-the eFUSE board settings. Composite IDs requiring a particular interface and
-ambiguous IDs shared across families are omitted.
+The 24 USB IDs include the 5 GHz Archer T1U and two composite adapters.
+MT7630/7650 require WLAN interface class/subclass/protocol ff/02/ff.
+The MT7630 strap selects the 2.4 GHz RF table and bypasses standalone-radio
+calibration. For 148f:760a a read of the ASIC version selects the MT7601U or
+MT76x0 receive driver before any firmware transfer.
 [wifit3 USB IDs](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/mt76x0u/constants.py)
 [Linux mt76x0 USB table](https://github.com/torvalds/linux/blob/f802b6558eb81bd5888d761a0cdc8afe5fd8c941/drivers/net/wireless/mediatek/mt76/mt76x0/usb.c)
 
@@ -127,7 +132,7 @@ strips the patch and main image headers before transfer.
 python3 tools/regtable/gen_mt7612.py --src /path/to/wifit3/src/wifit3/chips/mt76x2u/constants.py --out network/usr/chips/mt76/mt7612_regs_gen.go
 ```
 
-The receive driver registers the reference ID and eight retail WLAN adapters.
+The receive driver registers all 15 reference and retail WLAN IDs, including MT7632/7662 combo boards.
 It reads the board EEPROM, applies crystal trim, selects RF/BBP tables and
 calibrates the receiver before enabling the MAC. It exposes the primary
 20 MHz channels in the Python port, filtered by the board's band mask. USB

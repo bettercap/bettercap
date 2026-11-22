@@ -9,8 +9,11 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/bettercap/bettercap/v2/network/usr"
 	"github.com/bettercap/bettercap/v2/network/usr/firmware"
 )
+
+func isMT76x0(chip uint16) bool { return chip == 0x7610 || chip == 0x7630 || chip == 0x7650 }
 
 func (b *usb7610) powerOn(ctx context.Context) (uint16, error) {
 	v, err := b.read(MTW_WLAN_CTRL)
@@ -40,7 +43,7 @@ func (b *usb7610) powerOn(ctx context.Context) (uint16, error) {
 		return 0, err
 	}
 	chip := uint16(id >> 16)
-	if chip != 0x7650 && chip != 0x7610 {
+	if !isMT76x0(chip) {
 		return 0, fmt.Errorf("unexpected MAC silicon %#08x", id)
 	}
 	return chip, nil
@@ -113,13 +116,8 @@ func (b *mt76x02USB) uploadSection(ctx context.Context, addr uint32, data []byte
 		}
 		n := min(len(data), maxTransfer-8)
 		aligned := uint32(n+3) &^ 3
-		for _, p := range []regValue{{MTW_MCU_DMA_ADDR, addr}, {MTW_MCU_DMA_LEN, aligned << 16}} {
-			if err := b.ControlOut(0x42, uint16(p.val), uint16(p.reg), nil); err != nil {
-				return err
-			}
-			if err := b.ControlOut(0x42, uint16(p.val>>16), uint16(p.reg+2), nil); err != nil {
-				return err
-			}
+		if err := setFirmwareDMA(b.USB, addr, aligned); err != nil {
+			return err
 		}
 		if err := writeBulk(ctx, b.command, mcuPacket(0, data[:n])); err != nil {
 			return err
@@ -134,6 +132,18 @@ func (b *mt76x02USB) uploadSection(ctx context.Context, addr uint32, data []byte
 		data = data[n:]
 		addr += uint32(n)
 		time.Sleep(5 * time.Millisecond)
+	}
+	return nil
+}
+
+func setFirmwareDMA(u *usr.USB, addr, size uint32) error {
+	for _, p := range [...]regValue{{MTW_MCU_DMA_ADDR, addr}, {MTW_MCU_DMA_LEN, size << 16}} {
+		if err := u.ControlOut(0x42, uint16(p.val), uint16(p.reg), nil); err != nil {
+			return err
+		}
+		if err := u.ControlOut(0x42, uint16(p.val>>16), uint16(p.reg+2), nil); err != nil {
+			return err
+		}
 	}
 	return nil
 }

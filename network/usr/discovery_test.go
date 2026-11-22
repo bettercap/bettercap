@@ -22,6 +22,30 @@ func (s *descriptorScan) OpenDevices(open func(*gousb.DeviceDesc) bool) ([]*gous
 	return nil, s.err
 }
 
+func TestCompositeWLANSelection(t *testing.T) {
+	saved := registry
+	t.Cleanup(func() { registry = saved })
+	p := Device{VID: 0xf10f, PID: 1, InterfaceClass: gousb.ClassVendorSpec, MatchInterface: func(a gousb.InterfaceSetting) bool { return a.SubClass == 2 && a.Protocol == 0xff }}
+	Register(p)
+	bulk := map[gousb.EndpointAddress]gousb.EndpointDesc{0x84: {TransferType: gousb.TransferTypeBulk}}
+	wrong := gousb.InterfaceDesc{Number: 0, AltSettings: []gousb.InterfaceSetting{{Class: gousb.ClassVendorSpec, SubClass: 1, Protocol: 0xff, Endpoints: bulk}}}
+	wlan := gousb.InterfaceDesc{Number: 2, AltSettings: []gousb.InterfaceSetting{{Alternate: 1, Class: gousb.ClassVendorSpec, SubClass: 2, Protocol: 0xff, Endpoints: bulk}}}
+	cfg := gousb.ConfigDesc{Interfaces: []gousb.InterfaceDesc{wrong}}
+	desc := gousb.DeviceDesc{Vendor: 0xf10f, Product: 1, Configs: map[int]gousb.ConfigDesc{1: cfg}}
+	if _, ok := lookupAttached(&desc); ok {
+		t.Fatal("advertised an unrelated USB function")
+	}
+	cfg.Interfaces = append(cfg.Interfaces, wlan)
+	desc.Configs[1] = cfg
+	profile, ok := lookupAttached(&desc)
+	if !ok {
+		t.Fatal("missing WLAN interface")
+	}
+	if n, alt, err := profile.wlanInterface(cfg); err != nil || n != 2 || alt != 1 {
+		t.Fatal(n, alt, err)
+	}
+}
+
 func TestAttachedRadiosAndSelectors(t *testing.T) {
 	saved := registry
 	t.Cleanup(func() { registry = saved })

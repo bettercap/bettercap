@@ -19,6 +19,20 @@ type channel7610 struct {
 	r37, r36, r35, r34, r33, r32, r31, r30, r29, r28, r27, r26, r24 uint32
 }
 
+func (d *mt7610) rf2GHzTable() []regValue {
+	if !d.combo7630 {
+		return rf2G
+	}
+	table := slices.Clone(rf2G)
+	for i, p := range table {
+		if p.reg == 0x50002 { // RF bank 5, register 2
+			table[i].val = 0x1d
+			break
+		}
+	}
+	return table
+}
+
 func (d *mt7610) initRadio(ctx context.Context) error {
 	channels := d.Channels()
 	if len(channels) == 0 {
@@ -59,7 +73,7 @@ func (d *mt7610) initRadio(ctx context.Context) error {
 	if err := d.selectAntenna(); err != nil {
 		return err
 	}
-	for _, table := range [][]regValue{rfCentral, rf2G, rf5G, rfVGA} {
+	for _, table := range [][]regValue{rfCentral, d.rf2GHzTable(), rf5G, rfVGA} {
 		if err := d.writeRegs(ctx, mcuRF, table); err != nil {
 			return err
 		}
@@ -117,6 +131,9 @@ func (d *mt7610) initRadio(ctx context.Context) error {
 		return err
 	}
 	ch := channels[0]
+	if d.combo7630 {
+		return d.tune(ctx, ch)
+	}
 	if _, err := d.mcu(ctx, 31, mcuPair(1, 0), true); err != nil {
 		return err
 	} // resistor calibration
@@ -178,7 +195,7 @@ func (d *mt7610) tune(ctx context.Context, ch int) error {
 	c := channels7610[idx]
 	// Until the entire sequence succeeds the synthesizer can be between channels.
 	d.channel.Store(0)
-	bandTable := rf2G
+	bandTable := d.rf2GHzTable()
 	band := uint32(MTW_TX_BAND_SEL_2G)
 	path5, path6 := uint32(0x45), uint32(0x44)
 	vga, gain := uint32(0x50007), uint32(0x003e0002)
@@ -294,6 +311,9 @@ func (d *mt7610) tune(ctx context.Context, ch int) error {
 }
 
 func (d *mt7610) calibrate(ctx context.Context, ch int) (err error) {
+	if d.combo7630 {
+		return nil
+	}
 	// Preserve the factory power and I/Q imbalance settings across calibration.
 	alc, err := d.read(MTW_TX_ALC_CFG0)
 	if err != nil {

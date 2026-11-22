@@ -20,18 +20,19 @@ const (
 
 // rxFrame is one decoded record.
 type rxFrame struct {
-	MPDU    []byte
-	Flags   uint32
-	Phy     uint16
-	RSSI    [4]uint8
-	L2Pad   bool
-	BadCRC  bool
-	BadICV  bool
-	BadMIC  bool
-	Seq     uint16
-	WCID    uint8
-	KeyIdx  uint8
-	FromTap bool
+	MPDU          []byte
+	Flags         uint32
+	Phy           uint16
+	Antenna, Gain uint8
+	RSSI          [4]uint8
+	L2Pad         bool
+	BadCRC        bool
+	BadICV        bool
+	BadMIC        bool
+	Seq           uint16
+	WCID          uint8
+	KeyIdx        uint8
+	FromTap       bool
 }
 
 // parseRX decodes every record in a USB RX buffer. It is a pure function so
@@ -65,11 +66,13 @@ func parseRecord(record, _ []byte) (rxFrame, bool) {
 
 	rxwi := record[:rxwiSize]
 	f := rxFrame{
-		Flags:  binary.LittleEndian.Uint32(rxwi[0:4]),
-		WCID:   rxwi[4],
-		KeyIdx: rxwi[5],
-		Seq:    binary.LittleEndian.Uint16(rxwi[8:10]),
-		Phy:    binary.LittleEndian.Uint16(rxwi[10:12]),
+		Flags:   binary.LittleEndian.Uint32(rxwi[0:4]),
+		Antenna: rxwi[17],
+		Gain:    rxwi[18],
+		WCID:    rxwi[4],
+		KeyIdx:  rxwi[5],
+		Seq:     binary.LittleEndian.Uint16(rxwi[8:10]),
+		Phy:     binary.LittleEndian.Uint16(rxwi[10:12]),
 	}
 	copy(f.RSSI[:], rxwi[12:16])
 
@@ -131,16 +134,13 @@ func phyRate(phy uint16) uint8 {
 	return 2
 }
 
-// maxRSSIChain ports mtw_maxrssi_chain().
-func (d *Driver) maxRSSIChain(rssi [4]uint8) int {
-	chain := 0
-	if d.nrxchains > 1 && rssi[1] > rssi[chain] {
-		chain = 1
-	}
-	if d.nrxchains > 2 && rssi[2] > rssi[chain] {
-		chain = 2
-	}
-	return chain
+// MT7601U reports the VGA value and LNA stage in gain, and the selected
+// auxiliary amplifier in the antenna byte. The factory offsets are signed.
+func (d *Driver) signal7601(f rxFrame) int8 {
+	compensation := [2][2][3]int{{{-2, 15, 33}, {0, 16, 34}}, {{-2, 15, 33}, {-2, 16, 34}}}
+	stage := max(int(f.Gain>>6)-1, 0)
+	dbm := 8 - compensation[f.Antenna>>7][f.Phy>>7&1][stage] - int(f.Gain&63) - int(int8(d.lna[0])) - int(d.rssi2ghz[0])
+	return int8(max(-128, min(dbm, 127)))
 }
 
 // RSSIToDBM mirrors mtw_rssi2dbm() for the 2.4GHz band this port supports.

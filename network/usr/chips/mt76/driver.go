@@ -24,7 +24,9 @@ import (
 
 // Driver is one MT76 USB device.
 type Driver struct {
-	bus bus
+	bus         bus
+	monitorMCU  *mt76x02USB
+	receiveOnly bool
 
 	asicVer uint16
 	asicRev uint16
@@ -84,7 +86,7 @@ func (d *Driver) readChipID() error {
 	d.asicRev = uint16(ver & 0xffff)
 
 	if d.asicVer != 0x7601 {
-		return fmt.Errorf("mt76: ASIC revision 0x%04x is not supported yet (MT7601U only)", d.asicRev)
+		return fmt.Errorf("mt76: ASIC revision 0x%04x is not supported yet (MT7601U only)", d.asicVer)
 	}
 
 	tmp, err := d.read(MTW_MAC_VER_ID)

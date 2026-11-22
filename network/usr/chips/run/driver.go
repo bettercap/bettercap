@@ -40,6 +40,11 @@ func init() {
 	// Only the MAC revisions this port actually implements. A device that
 	// reports a different revision fails in Prepare with a clear message
 	// instead of half-working.
+	info := deviceInfo
+	info.ReceiveOnly = true
+	for _, pid := range []uint16{0x3c16, 0x3c0a} { // D-Link DWA-125 A2 and DWA-140 B2
+		usr.Register(usr.Device{VID: 0x07d1, PID: pid, Info: info, New: func() usr.Driver { return &Driver{receiveOnly: true} }})
+	}
 	for _, pid := range []uint16{0x3070, 0x3071, 0x3072, 0x3572} {
 		usr.Register(usr.Device{
 			VID:  vendorRalink,
@@ -54,11 +59,12 @@ func init() {
 type Driver struct {
 	usb *usr.USB
 
-	monitorMAC uint16 // expected MAC silicon for receive-only profiles
-	macVer     uint16
-	macRev     uint16
-	rfRev      uint16
-	mac        net.HardwareAddr
+	receiveOnly bool   // passive RT30xx profiles
+	monitorMAC  uint16 // expected MAC silicon for receive-only profiles
+	macVer      uint16
+	macRev      uint16
+	rfRev       uint16
+	mac         net.HardwareAddr
 
 	iqControl uint16 // EEPROM bytes for RF I/Q compensation
 	freq      uint8
@@ -233,7 +239,7 @@ func (d *Driver) openReceiver(ctx context.Context, openRX func() (readBulk, erro
 		return errors.New("run: already open")
 	}
 
-	if d.monitorMAC != 0 {
+	if d.monitorMAC != 0 || d.receiveOnly {
 		defer func() {
 			if err != nil {
 				err = errors.Join(err, d.stopMonitor53xx())
@@ -321,7 +327,7 @@ func (d *Driver) Close() error {
 	if d.done != nil {
 		<-d.done
 	}
-	if d.monitorMAC != 0 && d.open.Load() {
+	if (d.monitorMAC != 0 || d.receiveOnly) && d.open.Load() {
 		d.txMu.Lock()
 		defer d.txMu.Unlock()
 		return d.stopMonitor53xx()

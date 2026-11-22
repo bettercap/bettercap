@@ -13,25 +13,27 @@ import (
 	"time"
 
 	"github.com/bettercap/bettercap/v2/network/usr"
+	"github.com/google/gousb"
 )
 
 type mt7610 struct {
 	*usb7610
-	rom      [512]byte
-	no2GHz   bool // USB board restriction in addition to the eFUSE band mask
-	channel  atomic.Int32
-	mu       sync.Mutex // serializes register sequences, MCU replies and shutdown
-	ctx      context.Context
-	cancel   context.CancelFunc
-	done     chan struct{}
-	frames   chan usr.Frame
-	txTotal  uint64
-	probeSeq uint16
+	rom         [512]byte
+	combo7630   bool // 2.4 GHz WLAN plus Bluetooth silicon
+	receiveOnly bool
+	no2GHz      bool // USB board restriction in addition to the eFUSE band mask
+	channel     atomic.Int32
+	mu          sync.Mutex // serializes register sequences, MCU replies and shutdown
+	ctx         context.Context
+	cancel      context.CancelFunc
+	done        chan struct{}
+	frames      chan usr.Frame
+	txTotal     uint64
+	probeSeq    uint16
 }
 
 func init() {
-	// Only standalone WLAN IDs. Some composite and cross-family IDs also
-	// need interface matching or silicon dispatch before they can be claimed.
+	// The shared 148f:760a ID is registered in shared760a.go.
 	for _, id := range []struct{ vid, pid uint16 }{
 		{0x0e8d, 0x7610}, {0x148f, 0x7610}, // reference designs
 		{0x13b1, 0x003e},                   // Linksys AE6000
@@ -44,23 +46,34 @@ func init() {
 		{0x04bb, 0x0951}, {0x057c, 0x8502}, // I-O DATA WN-AC433UK, AVM AC 430
 		{0x293c, 0x5702}, {0x20f4, 0x806b}, // Comcast KXW02AAA, TRENDnet TEW-806UBH
 		{0x2357, 0x0123}, {0x2357, 0x010b}, // TP-Link Archer T2UHP v1
-		{0x2357, 0x0105}, // TP-Link Archer T1U
+		{0x2357, 0x0105},                   // TP-Link Archer T1U
+		{0x0e8d, 0x7630}, {0x0e8d, 0x7650}, // composite WLAN/Bluetooth boards
 	} {
 		no2GHz := id.vid == 0x2357 && id.pid == 0x0105
 		bands := []int{2, 5}
 		if no2GHz {
 			bands = []int{5}
 		}
-		usr.Register(usr.Device{VID: id.vid, PID: id.pid, Info: usr.Info{
+		composite := id.vid == 0x0e8d && (id.pid == 0x7630 || id.pid == 0x7650)
+		combo7630 := composite && id.pid == 0x7630
+		if combo7630 {
+			bands = []int{2}
+		}
+		p := usr.Device{VID: id.vid, PID: id.pid, Info: usr.Info{
 			Name: "MediaTek MT7610U", Bands: bands, ConflictingModules: []string{"mt76x0u"},
 			NeedsFirmware: true, FirmwareName: "mediatek/mt7610e.bin or mediatek/mt7610u.bin",
-			ActiveMonitor: usr.ActiveMonitorNone, ProbeRequestsOnly: true,
-		}, New: func() usr.Driver { return &mt7610{no2GHz: no2GHz} }})
+			ActiveMonitor: usr.ActiveMonitorNone, ProbeRequestsOnly: !composite, ReceiveOnly: composite,
+		}, New: func() usr.Driver { return &mt7610{no2GHz: no2GHz, combo7630: combo7630, receiveOnly: composite} }}
+		if composite {
+			p.InterfaceClass = gousb.ClassVendorSpec
+			p.MatchInterface = func(alt gousb.InterfaceSetting) bool { return alt.SubClass == 2 && alt.Protocol == 0xff }
+		}
+		usr.Register(p)
 	}
 }
 
 func (d *mt7610) Prepare(ctx context.Context, u *usr.USB, progress usr.ProgressFunc) (err error) {
-	d.usb7610, err = open7610USB(u)
+	d.usb7610, err = open7610USB(u, d.receiveOnly)
 	if err != nil {
 		return err
 	}
@@ -69,10 +82,25 @@ func (d *mt7610) Prepare(ctx context.Context, u *usr.USB, progress usr.ProgressF
 			_ = d.shutdown()
 		}
 	}()
+	if progress == nil {
+		progress = func(float64, string) {}
+	}
 	progress(0.1, "identifying MT7610U")
 	chip, err := d.powerOn(ctx)
 	if err != nil {
 		return fmt.Errorf("mt7610: power on: %w", err)
+	}
+	asic, err := d.read(MTW_ASIC_VER)
+	if err != nil {
+		return fmt.Errorf("mt7610: ASIC strap: %w", err)
+	}
+	if strap := uint16(asic >> 16); strap != 0 && strap != 0xffff {
+		if !isMT76x0(strap) {
+			return fmt.Errorf("mt7610: unexpected ASIC %#04x", strap)
+		}
+		d.combo7630 = strap == 0x7630
+	} else if chip == 0x7630 {
+		d.combo7630 = true
 	}
 	progress(0.25, "starting firmware")
 	if err := d.startFirmware(ctx); err != nil {
@@ -134,7 +162,7 @@ func (d *mt7610) readROM(ctx context.Context) error {
 	if id == 0 {
 		id = d.word(0xa)
 	}
-	if id != 0x7610 && id != 0x7650 {
+	if !isMT76x0(id) {
 		return fmt.Errorf("unexpected eFUSE ID %#04x", id)
 	}
 	mac := d.MAC()
@@ -148,7 +176,7 @@ func (d *mt7610) word(off int) uint16   { return binary.LittleEndian.Uint16(d.ro
 func (d *mt7610) MAC() net.HardwareAddr { return net.HardwareAddr(bytes.Clone(d.rom[4:10])) }
 func (d *mt7610) bands() (twoGHz, fiveGHz bool) {
 	board := d.word(0x34) >> 12 & 3
-	return !d.no2GHz && board != 2, board != 1
+	return !d.no2GHz && board != 2, !d.combo7630 && board != 1
 }
 
 func (d *mt7610) Channels() []int {

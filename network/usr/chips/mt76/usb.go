@@ -13,14 +13,33 @@ import (
 // windows use the MTW_READ_REGION_1 / MTW_WRITE_2 vendor requests; the MCU and
 // data paths use bulk endpoints.
 type usbBus struct {
-	usb *usr.USB
-	tx  *gousb.OutEndpoint
-	fw  *gousb.OutEndpoint
-	rx  *gousb.InEndpoint
+	usb      *usr.USB
+	tx       *gousb.OutEndpoint
+	fw       *gousb.OutEndpoint
+	response *gousb.InEndpoint
+	rx       *gousb.InEndpoint
 }
 
-func newUSBBus(u *usr.USB) (*usbBus, error) {
+func newUSBBus(u *usr.USB, receiveOnly bool) (*usbBus, error) {
 	b := &usbBus{usb: u}
+
+	if receiveOnly {
+		in, out, err := u.BulkEndpoints()
+		if err != nil {
+			return nil, err
+		}
+		if len(in) != 2 || len(out) != 6 {
+			return nil, fmt.Errorf("mt7601: expected 2 bulk IN and 6 bulk OUT endpoints, got %d/%d", len(in), len(out))
+		}
+		if b.rx, err = u.In(in[0]); err != nil {
+			return nil, err
+		}
+		if b.response, err = u.In(in[1]); err != nil {
+			return nil, err
+		}
+		b.fw, err = u.Out(out[0]) // MT_EP_OUT_INBAND_CMD
+		return b, err
+	}
 
 	var outs []int
 	var ins []int

@@ -209,6 +209,10 @@ func (d *Driver) initChip() error {
 		return err
 	}
 
+	if d.receiveOnly {
+		return d.enableMonitor53xx()
+	}
+
 	if err := d.write(RT2860_AUTO_RSP_CFG,
 		RT2860_AUTO_RSP_EN|RT2860_BAC_ACKPOLICY_EN|RT2860_CTS_40M_MODE_EN); err != nil {
 		return err
