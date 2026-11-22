@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"time"
 
 	"github.com/bettercap/bettercap/v2/network/usr"
 	"github.com/bettercap/bettercap/v2/network/usr/chips/rtw88"
@@ -22,7 +23,7 @@ func add8821CUFlags(fs *flag.FlagSet) *options8821CU {
 	o := new(options8821CU)
 	fs.BoolVar(&o.list, "list-rtl8821cu", false, "list attached RTL8821CU WLAN USB addresses")
 	for _, d := range []struct{ mode, description string }{
-		{"inspect", "read factory settings from the WLAN interface"},
+		{"inspect", "read factory settings from WLAN (add -timeout to sample an active monitor)"},
 		{"boot", "boot firmware and read the package report"},
 		{"phy", "initialize the receiver and verify RF path A"},
 	} {
@@ -34,12 +35,22 @@ func add8821CUFlags(fs *flag.FlagSet) *options8821CU {
 	return o
 }
 
-func (o *options8821CU) run(fs *flag.FlagSet) (bool, error) {
+func (o *options8821CU) run(fs *flag.FlagSet, duration time.Duration) (bool, error) {
 	if !o.list && o.mode == "" {
 		return false, nil
 	}
-	if fs.NFlag() != 1 || fs.NArg() != 0 {
-		return true, errors.New("choose one standalone RTL8821CU diagnostic")
+	sample := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "timeout" {
+			sample = true
+		}
+	})
+	allowed := 1
+	if sample && o.mode == "inspect" && duration > 0 {
+		allowed++
+	}
+	if fs.NFlag() != allowed || fs.NArg() != 0 {
+		return true, errors.New("choose one RTL8821CU diagnostic, with an optional positive -timeout for inspection")
 	}
 	if o.list {
 		return true, listAdapters("RTL8821CU", rtw88.Matches8821CU)
@@ -70,6 +81,11 @@ func (o *options8821CU) run(fs *flag.FlagSet) (bool, error) {
 			return err
 		}
 		fmt.Printf("USB %s  RTL8821CU cut %d  ROM %d  RFE %d  crystal %#02x  thermal offset %+d  BT coexistence %t  antennas %d  single antenna path %c  MAC %s\n", addr, b.Cut, b.ROM, b.RFE, b.CrystalCap, b.ThermalOffset, b.Bluetooth, b.Antennas, 'A'+b.SingleAntennaPath, b.MAC)
+		if sample {
+			return sampleRTWMonitor(ctx, duration, func(window context.Context, onFrame func(usr.Frame)) error {
+				return rtw88.Sample8821CU(window, u, b, onFrame)
+			})
+		}
 		return nil
 	})
 }

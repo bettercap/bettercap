@@ -183,7 +183,7 @@ Cross-cutting work after the cards exist:
 - **Windows/macOS CI matrix** for the driver packages once a second platform is
   exercised on hardware.
 
-For RTL8821CU, run `wifiprobe -list-rtl8821cu` and `wifiprobe -inspect-rtl8821cu BUS:ADDRESS`. The probe selects the WLAN interface on composite USB devices. Run `wifiprobe -boot-rtl8821cu BUS:ADDRESS` to boot the embedded firmware, read the package report and power down WLAN. `wifiprobe -phy-rtl8821cu BUS:ADDRESS` also loads the receive-chain programs and checks the channel synthesizer.
+For RTL8821CU, run `wifiprobe -list-rtl8821cu` and `wifiprobe -inspect-rtl8821cu BUS:ADDRESS`. The probe selects the WLAN interface on composite USB devices. Run `wifiprobe -boot-rtl8821cu BUS:ADDRESS` to boot the embedded firmware, read the package report and power down WLAN. `wifiprobe -phy-rtl8821cu BUS:ADDRESS` also loads the receive-chain programs and checks the channel synthesizer. For a card already in monitor mode, `wifiprobe -inspect-rtl8821cu BUS:ADDRESS -timeout 5s` samples received frames on its current channel.
 
 For RTL8814AU, select the adapter listed by `wifi.radio.show` for `wifi.recon`. The ALFA AWUS1900 can also be selected with `wifiprobe -iface usb:0bda:8813 -channel 36 -timeout 3s`. For standalone diagnostics, use `wifiprobe -list-rtl8814au` to find the USB address, then `-inspect-rtl8814au BUS:ADDRESS` for the factory configuration. Add `-timeout 3s` to sample a monitor already running on a fixed channel. `-boot-rtl8814au BUS:ADDRESS` checks firmware startup and powers down the card. `-phy-rtl8814au BUS:ADDRESS` also programs the MAC, baseband and four RF paths, then verifies synthesizer and oscillator-trim readback.
 

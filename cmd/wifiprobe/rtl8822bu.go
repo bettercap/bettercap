@@ -91,19 +91,25 @@ func (o *options8822BU) run(fs *flag.FlagSet, duration time.Duration) (bool, err
 		if !sample {
 			return nil
 		}
-		window, cancel := context.WithTimeout(ctx, duration)
-		defer cancel()
-		count := 0
-		err = rtw88.Sample8822BU(window, u, func(f usr.Frame) {
-			if count == 0 {
-				fmt.Printf("First monitor frame  %d MHz  %d dBm  %d bytes\n", f.Freq, f.RSSI, len(f.MPDU))
-			}
-			count++
+		return sampleRTWMonitor(ctx, duration, func(window context.Context, onFrame func(usr.Frame)) error {
+			return rtw88.Sample8822BU(window, u, onFrame)
 		})
-		if errors.Is(err, context.DeadlineExceeded) && window.Err() == context.DeadlineExceeded {
-			fmt.Printf("%d monitor frames in %s\n", count, duration)
-			return nil
-		}
-		return err
 	})
+}
+
+func sampleRTWMonitor(ctx context.Context, duration time.Duration, sample func(context.Context, func(usr.Frame)) error) error {
+	window, cancel := context.WithTimeout(ctx, duration)
+	defer cancel()
+	count := 0
+	err := sample(window, func(f usr.Frame) {
+		if count == 0 {
+			fmt.Printf("First monitor frame  %d MHz  %d dBm  %d bytes\n", f.Freq, f.RSSI, len(f.MPDU))
+		}
+		count++
+	})
+	if errors.Is(err, context.DeadlineExceeded) && window.Err() == context.DeadlineExceeded {
+		fmt.Printf("%d monitor frames in %s\n", count, duration)
+		return nil
+	}
+	return err
 }

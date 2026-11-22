@@ -44,7 +44,12 @@ func signal8822B(p []byte) int8 {
 
 // decode8822B walks one bulk transfer. Every emitted MPDU owns its storage.
 func decode8822B(data []byte, freq int) iter.Seq[usr.Frame] {
+	return decodeAggregate(data, freq, signal8822B)
+}
+
+func decodeAggregate(transfer []byte, freq int, signal func([]byte) int8) iter.Seq[usr.Frame] {
 	return func(yield func(usr.Frame) bool) {
+		data := transfer
 		const hdr = 24
 		rates := [...]byte{2, 4, 11, 22, 12, 18, 24, 36, 48, 72, 96, 108}
 		for len(data) >= hdr {
@@ -59,7 +64,7 @@ func decode8822B(data []byte, freq int) iter.Seq[usr.Frame] {
 			if length > 4 && w&0xc000 == 0 && data[11]&0x10 == 0 {
 				f := usr.Frame{MPDU: bytes.Clone(data[start : end-4]), Freq: freq, RSSI: -128}
 				if w&(1<<26) != 0 {
-					f.RSSI = signal8822B(data[hdr:phyEnd])
+					f.RSSI = signal(data[hdr:phyEnd])
 				}
 				if rate := int(data[12] & 0x7f); rate < len(rates) {
 					f.Rate = rates[rate]
@@ -75,8 +80,21 @@ func decode8822B(data []byte, freq int) iter.Seq[usr.Frame] {
 
 // Sample8822BU reads a previously initialized monitor on its current channel.
 func Sample8822BU(ctx context.Context, u *usr.USB, onFrame func(usr.Frame)) error {
+	return sampleMonitor(ctx, u, 0xa, false, onFrame)
+}
+
+// Sample8821CU reads a monitor previously configured on the WLAN interface.
+// Board wiring and the live AGC latch select the appropriate CCK gain table.
+func Sample8821CU(ctx context.Context, u *usr.USB, b Board8821CU, onFrame func(usr.Frame)) error {
+	if u == nil || u.Intf == nil || u.Intf.Setting.Class != gousb.ClassVendorSpec {
+		return errors.New("RTL8821CU requires its WLAN interface")
+	}
+	return sampleMonitor(ctx, u, 9, b.frontEnd().btg, onFrame)
+}
+
+func sampleMonitor(ctx context.Context, u *usr.USB, chip byte, btg bool, onFrame func(usr.Frame)) error {
 	if u == nil || u.ControlIn == nil || u.ControlOut == nil || u.In == nil || u.Intf == nil || onFrame == nil {
-		return errors.New("RTL8822BU monitor requires a claimed WLAN interface and a frame consumer")
+		return errors.New("rtw88 monitor requires a claimed WLAN interface and a frame consumer")
 	}
 	r := registers{ctx: ctx, usb: u}
 	id := r.read(reg_sys_cfg2, 1)
@@ -87,16 +105,27 @@ func Sample8822BU(ctx context.Context, u *usr.USB, onFrame func(usr.Frame)) erro
 	if r.err != nil {
 		return r.err
 	}
-	if id != 0xa || ready != 0xc078 || control&macRX == 0 || rcr&0x90000001 != 0x90000001 {
-		return errors.New("RTL8822BU requires running firmware with monitor reception enabled")
+	if id != uint32(chip) || ready != 0xc078 || control&macRX == 0 || rcr&0x90000001 != 0x90000001 {
+		return errors.New("rtw88 requires running firmware with monitor reception enabled")
+	}
+	signal := signal8822B
+	if chip == 9 {
+		newAGC := r.read(0xa9c, 4)&(1<<17) != 0
+		if r.err != nil {
+			return r.err
+		}
+		signal = cck8821C{newAGC: newAGC, btg: btg}.signal
 	}
 	channel := int(rf & 0xff)
 	if channel == 0 || channel > 177 || (channel > 14 && channel < 36) {
-		return fmt.Errorf("unexpected RTL8822BU RF channel %d", channel)
+		return fmt.Errorf("unexpected rtw88 RF channel %d", channel)
+	}
+	if chip == 9 && (rf&(1<<16) != 0) != (channel > 14) {
+		return fmt.Errorf("RTL8821CU synthesizer band disagrees with channel %d", channel)
 	}
 	ep, ok := u.Intf.Setting.Endpoints[0x84]
 	if !ok || ep.TransferType != gousb.TransferTypeBulk {
-		return errors.New("RTL8822BU monitor bulk IN endpoint 4 is missing")
+		return errors.New("rtw88 monitor bulk IN endpoint 4 is missing")
 	}
 	input, err := u.In(4)
 	if err != nil {
@@ -105,7 +134,7 @@ func Sample8822BU(ctx context.Context, u *usr.USB, onFrame func(usr.Frame)) erro
 	buf := make([]byte, 32768)
 	for ctx.Err() == nil {
 		n, err := input.ReadContext(ctx, buf)
-		for f := range decode8822B(buf[:n], usr.ChannelFreq(channel)) {
+		for f := range decodeAggregate(buf[:n], usr.ChannelFreq(channel), signal) {
 			onFrame(f)
 		}
 		if err != nil {

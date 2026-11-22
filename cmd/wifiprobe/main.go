@@ -59,7 +59,7 @@ func run() error {
 	if handled, err := ar9271Options.run(flag.CommandLine, *timeout, *channel); handled {
 		return err
 	}
-	if handled, err := rtl8821cuOptions.run(flag.CommandLine); handled {
+	if handled, err := rtl8821cuOptions.run(flag.CommandLine, *timeout); handled {
 		return err
 	}
 	if *list8812 {
