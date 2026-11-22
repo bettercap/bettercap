@@ -15,13 +15,13 @@ func (b Board) iqTone92E(r *registerIO, path int, receiver bool) {
 		tone += 4
 	}
 	for chain := range 2 {
-		b.rf92E(r, chain, 0xef, 0x800a0)
-		b.rf92E(r, chain, 0x30, 0x30000)
-		b.rf92E(r, chain, 0x31, 15)
-		b.rf92E(r, chain, 0x32, mixer)
+		b.writeRFSerial(r, chain, 0xef, 0x800a0)
+		b.writeRFSerial(r, chain, 0x30, 0x30000)
+		b.writeRFSerial(r, chain, 0x31, 15)
+		b.writeRFSerial(r, chain, 0x32, mixer)
 	}
-	b.rf92E(r, path, 0xdf, 0x980)
-	b.rf92E(r, path, 0x56, gain)
+	b.writeRFSerial(r, path, 0xdf, 0x980)
+	b.writeRFSerial(r, path, 0x56, gain)
 	r.write32(0xe28, 0x80800000)
 	r.write32(0xe44, 0x01004800)
 	for _, reg := range []uint16{0xe30, 0xe34, 0xe50, 0xe54} {
@@ -52,7 +52,7 @@ func (b Board) sample92E(r *registerIO, path int) iq92C {
 	}
 	defer r.cleanup(func(c *registerIO) {
 		c.write32(0xe28, 0)
-		b.rf92E(c, path, 0xdf, 0x180)
+		b.writeRFSerial(c, path, 0xdf, 0x180)
 	})
 	offset := uint16(32 * path)
 	b.iqTone92E(r, path, false)
@@ -78,9 +78,9 @@ func (b Board) calibrate92E(r *registerIO) {
 	}
 	r.write8(R92C_TXPAUSE, 0xff)
 	defer r.cleanup(func(c *registerIO) { c.write8(R92C_TXPAUSE, pause) })
-	b.rf92E(r, 0, 0x18, channel|1<<15)
+	b.writeRFSerial(r, 0, 0x18, channel|1<<15)
 	r.delay(100 * time.Millisecond)
-	r.cleanup(func(c *registerIO) { b.rf92E(c, 0, 0x18, channel) })
+	r.cleanup(func(c *registerIO) { b.writeRFSerial(c, 0, 0x18, channel) })
 	// Disable beacon timing and GPIO antenna switching during loopback.
 	for _, pin := range []struct {
 		reg  uint16
@@ -125,7 +125,7 @@ func (b Board) measure92E(r *registerIO, chosen *[2]iq92C) {
 		r.cleanup(func(c *registerIO) { c.write32(0xe28, 0) })
 		for path := range 2 {
 			for i, reg := range rfRegs {
-				r.cleanup(func(c *registerIO) { b.rf92E(c, path, reg, savedRF[path][i]) })
+				r.cleanup(func(c *registerIO) { b.writeRFSerial(c, path, reg, savedRF[path][i]) })
 			}
 		}
 		for i, reg := range regs {
@@ -154,7 +154,7 @@ func (b Board) measure92E(r *registerIO, chosen *[2]iq92C) {
 	for path := range 2 {
 		if path == 1 {
 			r.write32(0xe28, 0)
-			b.rf92E(r, 0, 0, 0x10000)
+			b.writeRFSerial(r, 0, 0, 0x10000)
 		}
 		var prior [2]iq92C
 		for n := 0; n < 3 && r.err == nil; n++ {

@@ -129,6 +129,8 @@ func (r *registerIO) applyRXIQ(path int, q iq92C) {
 	r.update32(uint16(0xc14+8*path), 0xffff, uint32(q.x|(q.y&63)<<10))
 	if path == 0 {
 		r.update32(0xca0, 0xf0000000, uint32(q.y>>6)<<28)
+	} else if r.chip == rtl8192fu {
+		r.update32(0xca8, 0xf0, uint32(q.y>>6)<<4)
 	} else {
 		r.update32(0xc78, 0xf000, uint32(q.y>>6)<<12)
 	}

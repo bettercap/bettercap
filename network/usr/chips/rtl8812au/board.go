@@ -13,6 +13,7 @@ type Board struct {
 	chip                     chip
 	cu                       board92C
 	eu                       board92E
+	fu                       board92F
 	btCoexist                bool
 	MAC                      net.HardwareAddr
 	SysConfig                uint32
@@ -37,11 +38,11 @@ func (r *registerIO) efuseByte(addr int) byte {
 	r.write8(R92C_EFUSE_CTRL+1, byte(addr))
 	r.update8(R92C_EFUSE_CTRL+2, 3, byte(addr>>8))
 	r.update8(R92C_EFUSE_CTRL+3, 0x80, 0)
-	if r.chip == rtl8192eu {
+	if r.chip.is92EF() {
 		r.read32(R92C_EFUSE_CTRL) // prime the read latch before polling VALID
 	}
 	r.poll(R92C_EFUSE_CTRL, 4, R92C_EFUSE_CTRL_VALID, R92C_EFUSE_CTRL_VALID, 100*time.Millisecond)
-	if (r.chip == rtl8192cu || r.chip == rtl8192eu) && r.err == nil {
+	if (r.chip == rtl8192cu || r.chip.is92EF()) && r.err == nil {
 		time.Sleep(50 * time.Microsecond)
 	}
 	return byte(r.read32(R92C_EFUSE_CTRL))
@@ -71,7 +72,7 @@ func (r *registerIO) logicalMap(limit int, read func(int) byte) []byte {
 		if h&31 == 15 {
 			ext := next()
 			if ext == 0xff {
-				if r.chip == rtl8188ftv || r.chip == rtl8192eu {
+				if r.chip == rtl8188ftv || r.chip.is92EF() {
 					continue // empty extended record, next byte is a new header
 				}
 				break
@@ -88,8 +89,8 @@ func (r *registerIO) logicalMap(limit int, read func(int) byte) []byte {
 			// A reserved section still consumes its physical words.
 			if off+1 < len(image) {
 				image[off], image[off+1] = lo, hi
-			} else if r.chip == rtl8192eu && r.err == nil {
-				r.err = fmt.Errorf("RTL8192EU: eFuse section %d exceeds the logical map", section)
+			} else if r.chip.is92EF() && r.err == nil {
+				r.err = fmt.Errorf("%s: eFuse section %d exceeds the logical map", r.chip, section)
 			}
 			if r.err != nil {
 				return nil
@@ -105,7 +106,7 @@ func (r *registerIO) board() (b Board) {
 	if r.err != nil {
 		return
 	}
-	if (b.SysConfig == 0 && r.chip != rtl8188ftv && r.chip != rtl8192eu) || b.SysConfig == 0xffffffff {
+	if (b.SysConfig == 0 && r.chip != rtl8188ftv && !r.chip.is92EF()) || b.SysConfig == 0xffffffff {
 		r.err = fmt.Errorf("%s: invalid SYS_CFG %#08x", r.chip, b.SysConfig)
 		return
 	}
@@ -122,12 +123,16 @@ func (r *registerIO) board() (b Board) {
 		r.err = fmt.Errorf("%s: factory eFuse autoload failed", r.chip)
 		return
 	}
-	if r.chip == rtl8192eu {
+	if r.chip.is92EF() {
 		if b.SysConfig&R92C_SYS_CFG_TRP_VAUX_EN != 0 {
-			r.err = errors.New("RTL8192EU: unsupported prototype silicon")
+			r.err = fmt.Errorf("%s: unsupported prototype silicon", r.chip)
 			return
 		}
-		b.eu.bonded1T = r.read32(R92C_HPON_FSM)>>22&3 == 1
+		if r.chip == rtl8192fu {
+			r.update32(0x34, 0x300, 0) // select Wi-Fi eFuse on multifunction silicon
+		} else {
+			b.eu.bonded1T = r.read32(R92C_HPON_FSM)>>22&3 == 1
+		}
 	}
 	if r.chip == rtl8192cu {
 		if boot&0x10 != 0 || b.SysConfig&R92C_SYS_CFG_TRP_VAUX_EN != 0 {
@@ -150,7 +155,7 @@ func (r *registerIO) board() (b Board) {
 	}
 	r.write8(R92C_EFUSE_ACCESS, R92C_EFUSE_ACCESS_ON)
 	defer r.cleanup(func(c *registerIO) { c.write8(R92C_EFUSE_ACCESS, 0) })
-	if r.chip == rtl8192eu {
+	if r.chip.is92EF() {
 		r.write16(R92C_SYS_ISO_CTRL, r.read16(R92C_SYS_ISO_CTRL)|1<<15)
 	}
 	en := r.read16(R92C_SYS_FUNC_EN)
@@ -180,7 +185,7 @@ func (r *registerIO) board() (b Board) {
 		r.err = fmt.Errorf("%s: invalid factory eFuse ID", r.chip)
 		return
 	}
-	if r.chip == rtl8821 {
+	if r.chip == rtl8821 || r.chip == rtl8192fu {
 		macOffset = 0x107
 	} else if r.chip == rtl8192cu {
 		macOffset = 0x16
@@ -196,7 +201,13 @@ func (r *registerIO) board() (b Board) {
 		return
 	}
 	b.CrystalCap = m[0xb9]
-	if r.chip == rtl8192eu {
+	if r.chip.is92EF() {
+		if r.chip == rtl8192fu {
+			b.RFE = m[0xca] & 31
+			for i, addr := range []int{0x1ec, 0x1ee, 0x1ea} {
+				b.fu.trim[i] = r.efuseByte(addr)
+			}
+		}
 		b.CrystalCap &= 63
 		return
 	}

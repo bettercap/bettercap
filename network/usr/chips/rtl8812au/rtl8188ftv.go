@@ -2,7 +2,6 @@ package rtl8812au
 
 import (
 	_ "embed"
-	"errors"
 	"fmt"
 	"time"
 
@@ -52,12 +51,11 @@ func (r *registerIO) powerOff88F() {
 	})
 }
 
-func (r *registerIO) setupQueues88F() {
+func (r *registerIO) bulkLayout(maxOut int) (count, packetSize int) {
 	if r.usb.Intf == nil {
-		r.err = errors.New("RTL8188FTV: missing USB interface")
+		r.err = fmt.Errorf("%s: missing USB interface", r.chip)
 		return
 	}
-	var count, packetSize int
 	for addr, ep := range r.usb.Intf.Setting.Endpoints {
 		if ep.TransferType != gousb.TransferTypeBulk {
 			continue
@@ -68,8 +66,15 @@ func (r *registerIO) setupQueues88F() {
 			count++
 		}
 	}
-	if count < 1 || count > 3 || (packetSize != 512 && packetSize != 64) {
-		r.err = fmt.Errorf("RTL8188FTV: unexpected USB layout (%d bulk OUT, %d-byte bulk IN)", count, packetSize)
+	if count < 1 || count > maxOut || (packetSize != 512 && packetSize != 64) {
+		r.err = fmt.Errorf("%s: unexpected USB layout (%d bulk OUT, %d-byte bulk IN)", r.chip, count, packetSize)
+	}
+	return
+}
+
+func (r *registerIO) setupQueues88F() {
+	count, packetSize := r.bulkLayout(3)
+	if r.err != nil {
 		return
 	}
 	normal, low := byte(0), byte(0)

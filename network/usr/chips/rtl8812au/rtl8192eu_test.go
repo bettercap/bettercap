@@ -15,7 +15,9 @@ import (
 	"github.com/google/gousb"
 )
 
-func fixture92E(bonded bool) *receiverFixture {
+func fixture92E(bonded bool) *receiverFixture { return fixture92EF(rtl8192eu, bonded) }
+
+func fixture92EF(model chip, bonded bool) *receiverFixture {
 	f := monitorFixture()
 	f.expected, f.blockSize, f.resetMask = nicImage92E[32:], 128, 1
 	f.reg[0xfe66] = 0x21 // high and normal queues
@@ -35,7 +37,7 @@ func fixture92E(bonded bool) *receiverFixture {
 			return err
 		}
 		switch {
-		case reg >= 0x1000 && reg < 0x2000:
+		case reg >= f.fwBase && reg < f.fwBase+4096:
 			f.reg[0x80] &^= 4 // checksum becomes visible after the word-sized gate closes
 		case reg == 0x80 && len(p) == 2 && gate&1 != 0 && p[0]&1 == 0:
 			if f.checksum && bytes.Equal(f.expected, f.ram[:f.offset]) {
@@ -50,13 +52,13 @@ func fixture92E(bonded bool) *receiverFixture {
 		case reg == 5:
 			f.reg[5] &^= 2
 		case reg == 0x224 && len(p) == 4:
-			if f.reg[0x80]&0x40 == 0 || f.reg[0x114] != 0xf4 {
+			if f.reg[0x80]&0x40 == 0 || f.reg[0x114] != chips[model].pageBoundary {
 				return errors.New("LLT before firmware or page boundary")
 			}
 			f.reg[0x226] &^= 1
 		case (reg == 0x840 || reg == 0x844) && len(p) == 4:
 			v := binary.LittleEndian.Uint32(p)
-			if v>>20 != 0 && !bonded && f.reg[0x81a]&2 != 0 {
+			if v>>20 != 0 && model == rtl8192eu && !bonded && f.reg[0x81a]&2 != 0 {
 				return errors.New("RF serial write with clocks gated")
 			}
 			f.rf[(reg-0x840)/4][byte(v>>20)] = v & 0xfffff
@@ -67,7 +69,7 @@ func fixture92E(bonded bool) *receiverFixture {
 				binary.LittleEndian.PutUint32(f.reg[0x8a0+4*path:], v)
 				binary.LittleEndian.PutUint32(f.reg[0x8b8+4*path:], v)
 			}
-		case reg == 0xe48 && len(p) == 4 && (p[3] == 0xf9 || p[3] == 0xfa):
+		case model == rtl8192eu && reg == 0xe48 && len(p) == 4 && (p[3] == 0xf9 || p[3] == 0xfa):
 			path := int(p[3] - 0xf9)
 			// A separate internal reference and receiver measurement per chain.
 			if binary.LittleEndian.Uint32(f.reg[0xe4c:]) == 0x0046a911 {

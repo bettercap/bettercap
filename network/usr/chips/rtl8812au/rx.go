@@ -35,7 +35,7 @@ func (b Board) decode(buf []byte, ch int) iter.Seq[usr.Frame] {
 			}
 			phyOffset := descriptor
 			errorMask := uint32(0xc000)
-			if b.chip == rtl8192eu {
+			if b.chip.is92EF() {
 				errorMask = 1 << 14 // ICV errors belong to the encrypted payload
 			}
 			if b.chip == rtl8192cu {
@@ -52,7 +52,9 @@ func (b Board) decode(buf []byte, ch int) iter.Seq[usr.Frame] {
 				}
 				if flags&(1<<26) != 0 && phyLen >= 8 {
 					phy := buf[phyOffset : phyOffset+phyLen]
-					if rate <= 3 {
+					if b.chip == rtl8192fu {
+						f.RSSI = b.signal92F(phy)
+					} else if rate <= 3 {
 						f.RSSI = b.cckRSSI(phy[5])
 					} else {
 						f.RSSI = int8(int(phy[4]>>1) - 110)

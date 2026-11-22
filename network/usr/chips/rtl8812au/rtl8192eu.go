@@ -58,32 +58,41 @@ func (r *registerIO) powerOff92E() {
 	r.cleanup(func(c *registerIO) { c.update8(R92C_APS_FSMCO+1, 0x18, 8) })
 }
 
-func (r *registerIO) resetMCU92E() {
+func (r *registerIO) resetMCU92EF() {
+	if r.chip == rtl8192fu {
+		r.update8(R92C_RSV_CTRL, 2, 0)
+	}
 	r.update8(R92C_RSV_CTRL+1, 1, 0)
 	sys := r.read16(R92C_SYS_FUNC_EN)
 	r.write16(R92C_SYS_FUNC_EN, sys&^R92C_SYS_FUNC_EN_CPUEN)
+	if r.chip == rtl8192fu {
+		r.update8(R92C_RSV_CTRL, 2, 0)
+	}
 	r.update8(R92C_RSV_CTRL+1, 0, 1)
 	r.write16(R92C_SYS_FUNC_EN, sys|R92C_SYS_FUNC_EN_CPUEN)
 }
 
-// The 92E ROM accepts 128-byte blocks and a final partial block. Close the
-// download window before polling its checksum. After a failed transfer the
-// ROM must recompute the checksum from page zero.
-func (r *registerIO) download92E(fw microcode) {
+// Each page ends with one partial USB write when needed. Close the window
+// before polling the checksum. A failed transfer restarts at page zero.
+func (r *registerIO) download92EF(fw microcode) {
 	r.update8(R92C_SYS_FUNC_EN+1, 0, 4)
 	if r.read8(R92C_MCUFWDL)&R92C_MCUFWDL_RAM_DL_SEL != 0 {
 		r.write8(R92C_MCUFWDL, 0)
-		r.resetMCU92E()
+		r.resetMCU92EF()
 	}
 	if r.err != nil {
 		return
+	}
+	block := 128
+	if r.chip == rtl8192fu {
+		block = 254
 	}
 	for attempt := 0; attempt < 6; attempt++ {
 		trial := registerIO{ctx: r.ctx, usb: r.usb, chip: r.chip}
 		trial.update8(R92C_MCUFWDL, 0, R92C_MCUFWDL_EN)
 		trial.update8(R92C_MCUFWDL+2, 8, 0)
 		trial.update8(R92C_MCUFWDL, 0, R92C_MCUFWDL_CHKSUM_RPT)
-		trial.writeFirmwarePages(fw.body, 128)
+		trial.writeFirmwarePages(fw.body, block)
 		trial.cleanup(func(c *registerIO) {
 			c.write16(R92C_MCUFWDL, c.read16(R92C_MCUFWDL)&^(R92C_MCUFWDL_EN|R92C_MCUFWDL_CHKSUM_RPT))
 		})
@@ -94,8 +103,11 @@ func (r *registerIO) download92E(fw microcode) {
 	}
 	r.poll(R92C_MCUFWDL, 4, R92C_MCUFWDL_CHKSUM_RPT, R92C_MCUFWDL_CHKSUM_RPT, 100*time.Millisecond)
 	r.update32(R92C_MCUFWDL, R92C_MCUFWDL_WINTINI_RDY|R92C_MCUFWDL_RDY|R92C_MCUFWDL_CHKSUM_RPT, R92C_MCUFWDL_RDY)
-	r.resetMCU92E()
+	r.resetMCU92EF()
 	r.poll(R92C_MCUFWDL, 4, R92C_MCUFWDL_WINTINI_RDY, R92C_MCUFWDL_WINTINI_RDY, 500*time.Millisecond)
+	if r.chip == rtl8192fu {
+		r.write8(R92C_HMETFR, 0x0f)
+	}
 }
 
 func (r *registerIO) setupQueues92E() {
@@ -133,23 +145,23 @@ func (r *registerIO) setupQueues92E() {
 	r.write16(R92C_TRXFF_BNDY+2, 0x3cff)
 }
 
-func (b Board) rf92E(r *registerIO, path int, reg byte, v uint32) {
+func (b Board) writeRFSerial(r *registerIO, path int, reg byte, v uint32) {
 	if r.err != nil {
 		return
 	}
-	if !b.eu.bonded1T {
+	if b.chip == rtl8192eu && !b.eu.bonded1T {
 		r.update32(0x818, 1<<17, 0)
 		if r.err != nil {
 			return
 		}
 	}
 	r.write32(0x840+uint16(4*path), uint32(reg)<<20|v&0xfffff)
-	if !b.eu.bonded1T {
+	if b.chip == rtl8192eu && !b.eu.bonded1T {
 		r.cleanup(func(c *registerIO) { c.update32(0x818, 1<<17, 1<<17) })
 	}
 }
 
-func (b Board) configurePath92E(r *registerIO, path int, program []tableRow) {
+func (b Board) configureRFSerial(r *registerIO, path int, program []tableRow) {
 	mask := uint32(0x10) << (16 * path)
 	env := r.read32(0x870)
 	if r.err != nil {
@@ -174,7 +186,7 @@ func (b Board) configurePath92E(r *registerIO, path int, program []tableRow) {
 			r.delay(50 * time.Millisecond)
 			continue
 		}
-		b.rf92E(r, path, byte(row.reg), row.value)
+		b.writeRFSerial(r, path, byte(row.reg), row.value)
 		r.delay(time.Microsecond)
 	}
 }
@@ -185,7 +197,7 @@ func (b Board) tune92E(r *registerIO, ch int) {
 	r.update32(0xce4, 3<<30, 0)
 	for path := range 2 {
 		mode := r.readRFSerial(path, 0x18)
-		b.rf92E(r, path, 0x18, mode&^0x3ff|uint32(ch))
+		b.writeRFSerial(r, path, 0x18, mode&^0x3ff|uint32(ch))
 	}
 	r.write16(R92C_WMAC_TRXPTCL_CTL, r.read16(R92C_WMAC_TRXPTCL_CTL)&^0x180)
 	r.write8(0x483, 0)
@@ -194,7 +206,7 @@ func (b Board) tune92E(r *registerIO, ch int) {
 	r.write16(0x63c, 0x0808)
 	r.write16(0x63e, 0x0a0a)
 	for path := range 2 {
-		b.rf92E(r, path, 0x18, r.readRFSerial(path, 0x18)|0xc00)
+		b.writeRFSerial(r, path, 0x18, r.readRFSerial(path, 0x18)|0xc00)
 	}
 }
 
@@ -231,8 +243,8 @@ func (b *Board) initialize92E(r *registerIO) {
 	if !b.eu.bonded1T {
 		r.write32(R92C_AFE_XTAL_CTRL, 0xf81fb)
 	}
-	b.configurePath92E(r, 0, rfA92E[:])
-	b.configurePath92E(r, 1, rfB92E[:])
+	b.configureRFSerial(r, 0, rfA92E[:])
+	b.configureRFSerial(r, 1, rfB92E[:])
 	r.write32(0x870, 0x07000760)
 	if b.eu.bonded1T {
 		r.write32(0x804, 3)
@@ -260,7 +272,7 @@ func (b *Board) initialize92E(r *registerIO) {
 	r.write32(R92C_CAMCMD, 0xc0000000)
 	b.tune92E(r, 1)
 	b.calibrate92E(r)
-	b.rf92E(r, 0, 0x42, 0x37cf8) // enable the RF thermal meter
+	b.writeRFSerial(r, 0, 0x42, 0x37cf8) // enable the RF thermal meter
 	if !b.eu.bonded1T {
 		r.write8(0xfe58, 0)
 		r.write8(0x14, 0x75)

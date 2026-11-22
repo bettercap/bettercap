@@ -23,6 +23,7 @@ type fake8812 struct {
 	expected              []byte
 	offset, attempts      int
 	blockSize             int
+	fwBase                uint16
 	interruptAt           int
 	resetMask             byte
 	checksum, initialized bool
@@ -30,7 +31,7 @@ type fake8812 struct {
 }
 
 func new8812() *fake8812 {
-	f := &fake8812{expected: nicImage[32:], interruptAt: -1, resetMask: 8, blockSize: 196}
+	f := &fake8812{expected: nicImage[32:], interruptAt: -1, resetMask: 8, blockSize: 196, fwBase: 0x1000}
 	for i := range f.fuse {
 		f.fuse[i] = 0xff
 	}
@@ -63,16 +64,16 @@ func (f *fake8812) write(req byte, reg, idx uint16, p []byte) error {
 	if req != 5 || idx != 0 {
 		return fmt.Errorf("bad write request %d page %d", req, idx)
 	}
-	if reg >= 0x1000 && reg < 0x2000 {
+	if reg >= f.fwBase && reg < f.fwBase+4096 {
 		if f.reg[0x80]&1 == 0 {
 			return errors.New("firmware bank closed")
 		}
-		off := int(f.reg[0x82]&7)*4096 + int(reg) - 0x1000
+		off := int(f.reg[0x82]&7)*4096 + int(reg-f.fwBase)
 		validWidth := len(p) == 1 || len(p) == 8 || len(p) == f.blockSize
-		if f.blockSize == 128 {
-			validWidth = len(p) == min(f.blockSize, len(f.expected)-off)
+		if f.blockSize == 128 || f.blockSize == 254 {
+			validWidth = len(p) == min(f.blockSize, 4096-off%4096, len(f.expected)-off)
 		}
-		if off != f.offset || int(reg)+len(p) > 0x2000 || !validWidth {
+		if off != f.offset || int(reg-f.fwBase)+len(p) > 4096 || !validWidth {
 			return fmt.Errorf("bad chunk at %d/%d size %d", off, f.offset, len(p))
 		}
 		if off == f.interruptAt {

@@ -129,6 +129,10 @@ func (b Board) initializeGain(r *registerIO) {
 }
 
 func (b *Board) initializeMonitor(r *registerIO) {
+	if b.chip == rtl8192fu {
+		b.initialize92F(r)
+		return
+	}
 	if b.chip == rtl8192eu {
 		b.initialize92E(r)
 		return

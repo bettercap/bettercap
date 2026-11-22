@@ -12,6 +12,7 @@ const (
 	rtl8192cu
 	rtl8188ftv
 	rtl8192eu
+	rtl8192fu
 )
 
 type chipConfig struct {
@@ -52,6 +53,10 @@ var chips = [...]chipConfig{
 		bands: []int{2}, name: "RTL8188FTV", firmwareName: "rtl8188fufw.bin", image: nicImage88F, signature: 0x88f,
 		pageBoundary: 0xf8, mcuReset: 1, ids: usbIDs88F[:], modules: []string{"rtl8xxxu", "rtl8188fu"},
 	},
+	rtl8192fu: {
+		bands: []int{2}, name: "RTL8192FU", firmwareName: "rtl8192fufw.bin", image: nicImage92F, signature: 0x92f,
+		pageBoundary: 0xf8, mcuReset: 1, ids: usbIDs92F[:], modules: []string{"rtl8xxxu", "rtl8192fu"},
+	},
 	rtl8192eu: {
 		bands: []int{2}, name: "RTL8192EU/RTL8191EU", firmwareName: "rtl8192eu_nic.bin", image: nicImage92E, signature: 0x92e,
 		pageBoundary: 0xf4, mcuReset: 1, ids: usbIDs92E[:], modules: []string{"rtl8xxxu", "8192eu"},
@@ -61,5 +66,7 @@ var chips = [...]chipConfig{
 		pageBoundary: 0xf9, ids: usbIDs92C[:], modules: []string{"rtl8192cu", "rtl8xxxu"},
 	},
 }
+
+func (c chip) is92EF() bool { return c == rtl8192eu || c == rtl8192fu }
 
 func (c chip) String() string { return chips[c].name }

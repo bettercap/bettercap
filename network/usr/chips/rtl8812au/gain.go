@@ -56,7 +56,7 @@ func (r *registerIO) adjustGain() {
 
 func (d *driver) trackGain(done chan struct{}) {
 	defer close(done)
-	if d.chip == rtl8192cu || d.chip == rtl8192eu {
+	if d.chip == rtl8192cu || d.chip.is92EF() {
 		return // these unassociated receivers use the factory gain program
 	}
 	tick := time.NewTicker(2 * time.Second)
