@@ -130,7 +130,7 @@ func TestBoot8821CU(t *testing.T) {
 			if fault == "cancel" {
 				send = func(context.Context, []byte) error { cancel(); return ctx.Err() }
 			}
-			b, err := boot8821C(ctx, f.usb, f.fw, send)
+			b, err := boot8821C(ctx, f.usb, f.fw, send, false)
 			if f.powerDown != 1 || f.confirm || f.regs[0x100] != 0xea || binary.LittleEndian.Uint16(f.regs[0xaa:]) != 0x8000 || f.regs[0xcb4] != 0x77 || f.regs[0xcb7]&0x30 != 0x20 || f.regs[0xfe08] != 0 {
 				t.Fatalf("power/antenna cleanup failed, error %v", err)
 			}

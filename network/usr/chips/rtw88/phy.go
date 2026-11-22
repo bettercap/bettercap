@@ -56,12 +56,19 @@ func (b Board) radioTables() (radioTables, error) {
 // The predicates in Realtek's tables select the silicon cut, package, bus and
 // RF front end. Each IF/ELSEIF selector precedes a separate evaluation word.
 func (b Board) program(words []phyWord) iter.Seq[phyWord] {
+	return b.programForPackage(words, 7)
+}
+
+func (b Board) programForPackage(words []phyWord, pkg byte) iter.Seq[phyWord] {
+	if pkg == 0 {
+		pkg = 15
+	}
 	return func(yield func(phyWord) bool) {
 		cut := uint32(b.Cut)
 		if cut == 0 {
 			cut = 15
 		}
-		board := cut<<24 | 7<<12 | 2<<8 | uint32(b.RFE)
+		board := cut<<24 | uint32(pkg)<<12 | 2<<8 | uint32(b.RFE)
 		active, taken := true, false
 		var selector uint32
 		for _, row := range words {
@@ -120,28 +127,31 @@ func (r *registers) initPHY(b Board, tables radioTables) {
 	r.update(0x24, 4, 0x7e000000, crystal<<25)
 	r.update(0x28, 4, 0x7e, crystal<<1)
 	for path, table := range tables[1:] {
-		var synth uint32
-		for row := range b.program(table) {
-			switch row.addr {
-			case 0xfe:
-				r.delay(100 * time.Microsecond)
-			case 0xffe:
-				r.delay(50 * time.Millisecond)
-			default:
-				r.write(uint16(0xc90+path*0x200), 4, row.addr<<20|row.value&0xfffff)
-				if row.addr == 0x18 {
-					synth = row.value
-				}
-				// A USB register transfer itself takes longer than the SIPI 1 us setup.
-			}
-			if r.err != nil {
-				return
-			}
-		}
-		// RF18 exposes the programmed channel and bandwidth in the direct read
-		// window. A missing second RF chain must fail the diagnostic.
-		const channelAndBW = 0xcff
-		r.poll(uint16(0x2800+path*0x400+0x18*4), 4, channelAndBW, synth&channelAndBW, 100*time.Millisecond)
+		r.loadRF(path, b.program(table), 0xcff)
 	}
 	r.update(0x808, 4, 3<<28, 3<<28)
+}
+
+func (r *registers) loadRF(path int, program iter.Seq[phyWord], verifyMask uint32) {
+	var synth uint32
+	for row := range program {
+		switch row.addr {
+		case 0xfe:
+			r.delay(100 * time.Microsecond)
+		case 0xffe:
+			r.delay(50 * time.Millisecond)
+		default:
+			r.rfWrite(path, byte(row.addr), row.value)
+			if row.addr == 0x18 {
+				synth = row.value
+			}
+			// A USB register transfer itself takes longer than the SIPI 1 us setup.
+		}
+		if r.err != nil {
+			return
+		}
+	}
+	// RF18 exposes the programmed channel and bandwidth in the direct read
+	// window. A missing second RF chain must fail the diagnostic.
+	r.poll(uint16(0x2800+path*0x400+0x18*4), 4, verifyMask, synth&verifyMask, 100*time.Millisecond)
 }

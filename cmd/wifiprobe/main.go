@@ -19,7 +19,6 @@ import (
 	"github.com/bettercap/bettercap/v2/network"
 	"github.com/bettercap/bettercap/v2/network/usr"
 	_ "github.com/bettercap/bettercap/v2/network/usr/chips/all"
-	"github.com/bettercap/bettercap/v2/network/usr/chips/rtw88"
 	"github.com/bettercap/bettercap/v2/packets"
 )
 
@@ -39,10 +38,7 @@ func run() error {
 	ar9271Options := addAR9271Flags(flag.CommandLine)
 	rtl8822buOptions := add8822BUFlags(flag.CommandLine)
 	rtl8814auOptions := add8814AUFlags(flag.CommandLine)
-	list8821cu := flag.Bool("list-rtl8821cu", false, "list attached RTL8821CU WLAN USB addresses")
-	var inspect8821cu, boot8821cu *string
-	flag.Func("boot-rtl8821cu", "boot RTL8821CU firmware, read the package report at decimal BUS:ADDRESS, then power down", func(addr string) error { boot8821cu = &addr; return nil })
-	flag.Func("inspect-rtl8821cu", "read factory settings from one RTL8821CU WLAN interface at decimal BUS:ADDRESS", func(addr string) error { inspect8821cu = &addr; return nil })
+	rtl8821cuOptions := add8821CUFlags(flag.CommandLine)
 	list8812 := flag.Bool("list-rtl8812", false, "list connected RTL8812AU USB addresses for firmware bring-up")
 	var boot8812 *string
 	flag.Func("boot-rtl8812", "boot firmware on one RTL8812AU at decimal USB BUS:ADDRESS", func(address string) error {
@@ -63,19 +59,8 @@ func run() error {
 	if handled, err := ar9271Options.run(flag.CommandLine, *timeout, *channel); handled {
 		return err
 	}
-	if *list8821cu || inspect8821cu != nil || boot8821cu != nil {
-		if flag.NFlag() != 1 || flag.NArg() != 0 {
-			return errors.New("choose a standalone RTL8821CU diagnostic")
-		}
-		if *list8821cu {
-			return listAdapters("RTL8821CU", rtw88.Matches8821CU)
-		}
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-		defer stop()
-		if boot8821cu != nil {
-			return probe8821CU(ctx, *boot8821cu, true)
-		}
-		return probe8821CU(ctx, *inspect8821cu, false)
+	if handled, err := rtl8821cuOptions.run(flag.CommandLine); handled {
+		return err
 	}
 	if *list8812 {
 		if flag.NFlag() != 1 || flag.NArg() != 0 {

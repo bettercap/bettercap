@@ -77,7 +77,7 @@ func (r *registers) readPackage8821C(b Board8821CU, fw microcode, send sendFirmw
 	return report[4] >> 4 & 7
 }
 
-func boot8821C(ctx context.Context, u *usr.USB, fw microcode, send sendFirmware) (Board8821CU, error) {
+func boot8821C(ctx context.Context, u *usr.USB, fw microcode, send sendFirmware, checkPHY bool) (Board8821CU, error) {
 	b, err := Inspect8821CU(ctx, u)
 	if err != nil {
 		return b, err
@@ -87,6 +87,9 @@ func boot8821C(ctx context.Context, u *usr.USB, fw microcode, send sendFirmware)
 	}
 	r := registers{ctx: ctx, usb: u}
 	b.PackageType = r.readPackage8821C(b, fw, send)
+	if checkPHY {
+		r.initPHY8821C(b)
+	}
 	cleanup := registers{ctx: context.Background(), usb: u}
 	cleanup.powerOff8821C(b)
 	return b, errors.Join(r.err, cleanup.err)
@@ -95,6 +98,15 @@ func boot8821C(ctx context.Context, u *usr.USB, fw microcode, send sendFirmware)
 // CheckFirmware8821CU downloads the three NIC memory segments, waits for the
 // capability report and powers down the WLAN side of the USB device.
 func CheckFirmware8821CU(ctx context.Context, u *usr.USB) (Board8821CU, uint16, uint16, error) {
+	return check8821CU(ctx, u, false)
+}
+
+// CheckPHY8821CU also initializes the single receive chain and checks RF18.
+func CheckPHY8821CU(ctx context.Context, u *usr.USB) (Board8821CU, uint16, uint16, error) {
+	return check8821CU(ctx, u, true)
+}
+
+func check8821CU(ctx context.Context, u *usr.USB, checkPHY bool) (Board8821CU, uint16, uint16, error) {
 	if err := checkLayout(u); err != nil {
 		return Board8821CU{}, 0, 0, err
 	}
@@ -110,6 +122,6 @@ func CheckFirmware8821CU(ctx context.Context, u *usr.USB) (Board8821CU, uint16, 
 	if err != nil {
 		return Board8821CU{}, 0, 0, err
 	}
-	b, err := boot8821C(ctx, u, fw, send)
+	b, err := boot8821C(ctx, u, fw, send, checkPHY)
 	return b, fw.major, fw.minor, err
 }

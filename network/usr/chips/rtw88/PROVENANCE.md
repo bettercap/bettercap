@@ -41,4 +41,8 @@ The 14 USB IDs cover adapters enumerated in Wi-Fi mode. The reference composite 
 
 ```sh
 python3 tools/regtable/gen_rtl8821cu.py /path/to/wifit3/src/wifit3/chips/rtl8821cu_dkms network/usr/chips/rtw88/regs_8821c_gen.go
+python3 tools/regtable/gen_rtl8821cu_tables.py /path/to/linux/drivers/net/wireless/realtek/rtw88/rtw8821c_table.c \
+    /path/to/wifit3/src/wifit3/chips/rtl8821cu_dkms network/usr/chips/rtw88/phy_8821c_gen.go
 ```
+
+The PHY diagnostic selects the antenna switch, gain and RF programs from the factory RFE byte and silicon cut. The baseband uses the package group derived from the RFE. The probe reports the separate package type returned by firmware. The Go register programs match wifit3 across 16 cuts and 256 factory RFE values, including the differential gain table for the shared Bluetooth front end. [Realtek PHY tables](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/realtek/rtw88/rtw8821c_table.c) · [Upstream front-end selection](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8821cu_dkms/phy.py)

@@ -16,8 +16,8 @@ TABLES = [
 ]
 
 
-def read_linux(source, symbol):
-    body = source.split(f"rtw8822b_{symbol}[] = {{", 1)[1].split("};", 1)[0]
+def read_linux(source, symbol, chip="rtw8822b"):
+    body = source.split(f"{chip}_{symbol}[] = {{", 1)[1].split("};", 1)[0]
     tokens = [s.strip() for s in body.split(",") if s.strip()]
     words = [int(s, 16) for s in tokens]
     return list(zip(words[::2], words[1::2], strict=True))
@@ -29,7 +29,7 @@ def read_profile(path):
                 if isinstance(s, ast.Assign) and isinstance(s.value, ast.List))
 
 
-def selected_indices(rows, cut, rfe):
+def selected_indices(rows, cut, rfe, package=7):
     """Resolve the PHYDM IF, ELSEIF, ELSE and ENDIF records for this USB board."""
     active, taken, cond = True, False, 0
     for index, (reg, _) in enumerate(rows):
@@ -42,7 +42,7 @@ def selected_indices(rows, cut, rfe):
             else:
                 cond = reg
         elif reg & (1 << 30):
-            expected = (((cut or 15) << 24) | (7 << 12) | (2 << 8) | rfe)
+            expected = (((cut or 15) << 24) | ((package or 15) << 12) | (2 << 8) | rfe)
             active = not taken and cond & 255 == rfe
             for mask in (0x0f000000, 0xf000, 0xf00):
                 if cond & mask and (cond ^ expected) & mask:
