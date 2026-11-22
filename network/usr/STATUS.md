@@ -144,6 +144,47 @@ Per-family decision:
 - TX is verified without a second sniffer by comparing the chip's TX counter
   (`wifiprobe -tx N`).
 
+## Operator commands
+
+```text
+wifi.radio.show
+set wifi.interface usb0
+wifi.recon.channel 1
+wifi.recon on
+wifi.radio.info
+wifi.radio.read
+wifi.radio.probe
+wifi.radio.info
+wifi.recon off
+```
+
+`wifi.radio.show` enumerates supported USB descriptors before the device is
+claimed. The other three radio commands use the adapter that recon has open.
+`wifi.radio.info` returns JSON with the factory MAC, tuned channel, supported
+channels and driver capabilities. `raw_tx` describes the driver. The operator
+TX primitive, `wifi.radio.probe`, submits one broadcast probe for
+`bettercap-tx-test` from the factory MAC. Compare `tx_success` across two
+info calls to see how many successful transmissions the chip counted.
+
+`wifi.radio.read` waits up to five seconds for the next capture and prints one
+JSON object. `hex` contains the driver's 802.11 bytes without a radiotap header.
+`l2_padding` indicates hardware alignment padding. The record includes the USB
+selector, host timestamp in UTC, frequency in MHz, signal and noise in dBm,
+rate in Mbit/s, short preamble and bad-FCS flags. Some drivers leave unavailable
+measurements at zero.
+
+JavaScript can pull the same object with `wifiRadioRead()`. Each successful
+call samples one new frame from the running capture. Recon receives the frame
+too. A timeout, disconnect or stopped recon produces a command error or an
+undefined JavaScript result.
+
+```javascript
+var frame = wifiRadioRead()
+if (frame) {
+    log_info(frame.radio + " received " + (frame.hex.length / 2) + " bytes at " + frame.frequency_mhz + " MHz")
+}
+```
+
 ## What is left for "full userland support"
 
 Per card, in order. One card per commit.
@@ -225,6 +266,10 @@ For RTL8822BU, select the adapter listed by `wifi.radio.show` for `wifi.recon`, 
 ```sh
 go build ./...                      # userland radios are in the default build
 go test ./network/... ./modules/wifi/...
+
+# In-memory checks for truncated beacon captures and USB receive records
+go test ./packets -run '^$' -fuzz '^FuzzBeaconCaptureSSID$' -fuzztime=30s
+go test ./network/usr/chips/mt76 -run '^$' -fuzz '^Fuzz7610ReceiveRecord$' -fuzztime=30s
 
 go run ./cmd/wifiprobe -list
 go run ./cmd/wifiprobe -iface usb0 -prepare

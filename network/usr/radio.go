@@ -11,6 +11,7 @@ import (
 	"github.com/google/gousb"
 
 	"github.com/bettercap/bettercap/v2/network"
+	"github.com/bettercap/bettercap/v2/packets"
 )
 
 func init() {
@@ -35,6 +36,8 @@ type radio struct {
 	ep       *network.Endpoint
 	prepared bool
 	opened   bool
+	channel  int
+	probeSeq uint16
 	closed   atomic.Bool
 	mu       sync.Mutex
 }
@@ -193,6 +196,7 @@ func (r *radio) SetChannel(channel int) error {
 	if err := r.drv.SetChannel(channel, false); err != nil {
 		return err
 	}
+	r.channel = channel
 
 	// The status bar reads the channel from this package level map, which
 	// the kernel backend fills in SetInterfaceChannel. A userland radio has
@@ -212,7 +216,7 @@ func (r *radio) TXCount() (uint64, error) {
 	if s, ok := r.drv.(Statser); ok {
 		return s.TXCount()
 	}
-	return 0, errors.New("usb: this driver does not expose TX counters")
+	return 0, fmt.Errorf("usb: TX counters: %w", errors.ErrUnsupported)
 }
 
 // SendDiagnosticProbe asks a capable driver to send one factory-address probe request.
@@ -228,7 +232,25 @@ func (r *radio) SendDiagnosticProbe() error {
 	if d, ok := r.drv.(interface{ SendDiagnosticProbe() error }); ok {
 		return d.SendDiagnosticProbe()
 	}
-	return errors.New("usb: diagnostic probe is unavailable")
+	if r.info.ProbeRequestsOnly {
+		return errors.New("usb: diagnostic probe is unavailable")
+	}
+	if r.channel == 0 {
+		return errors.New("usb: select a channel before sending a diagnostic probe")
+	}
+	err, data := packets.NewDot11ProbeRequest(r.drv.MAC(), r.probeSeq, "bettercap-tx-test", r.channel)
+	if err != nil {
+		return err
+	}
+	mpdu, err := stripRadiotap(data)
+	if err != nil {
+		return err
+	}
+	if err := r.drv.InjectFrame(mpdu); err != nil {
+		return err
+	}
+	r.probeSeq = (r.probeSeq + 1) & 0xfff
+	return nil
 }
 
 // SetTxPower is a no-op for now: TX power on these chips comes from the ROM
@@ -327,6 +349,7 @@ func (r *radio) closeLocked() error {
 	}
 
 	r.opened, r.prepared = false, false
+	r.channel, r.probeSeq = 0, 0
 	r.drv, r.intf, r.cfg, r.dev, r.ctx, r.usb = nil, nil, nil, nil, nil, nil
 	return err
 }

@@ -1,6 +1,7 @@
 package mt76
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -174,7 +175,7 @@ func (d *Driver) rxLoop() {
 			}
 
 			frame := usr.Frame{
-				MPDU:  f.MPDU,
+				MPDU:  bytes.Clone(f.MPDU),
 				Freq:  usr.ChannelFreq(int(d.channel.Load())),
 				RSSI:  d.signal7601(f),
 				Rate:  phyRate(f.Phy),
@@ -190,13 +191,16 @@ func (d *Driver) rxLoop() {
 	}
 }
 
-// TXCount reads the MAC TX counter, used by wifiprobe.
+// TX_STA_CNT1 holds successful transmissions in its low half and clears on read.
 func (d *Driver) TXCount() (uint64, error) {
-	val, err := d.read(MTW_TX_STA_CNT0)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	val, err := d.read(MTW_TX_STA_CNT1)
 	if err != nil {
 		return 0, err
 	}
-	return uint64(val), nil
+	d.txSuccess += uint64(uint16(val))
+	return d.txSuccess, nil
 }
 
 func putLE32(b []byte, v uint32) {

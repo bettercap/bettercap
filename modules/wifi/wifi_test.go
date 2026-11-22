@@ -130,6 +130,9 @@ func TestNewWiFiModule(t *testing.T) {
 	handlers := mod.Handlers()
 	expectedHandlers := []string{
 		"wifi.radio.show",
+		"wifi.radio.info",
+		"wifi.radio.read",
+		"wifi.radio.probe",
 		"wifi.recon on",
 		"wifi.recon off",
 		"wifi.clear",

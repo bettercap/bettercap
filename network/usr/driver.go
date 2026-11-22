@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"time"
 
 	"github.com/google/gousb"
 )
@@ -31,10 +32,12 @@ type ProgressFunc func(fraction float64, message string)
 
 // Frame is one received 802.11 frame as the driver decodes it from the chip's
 // DMA ring. MPDU never includes the FCS: the radiotap synthesizer takes care of
-// telling gopacket that the checksum has to be recomputed.
+// telling gopacket that the checksum has to be recomputed. The driver transfers
+// ownership of MPDU to the receiver and must not reuse its backing storage.
 type Frame struct {
 	MPDU          []byte
-	Freq          int // MHz
+	Timestamp     time.Time // host capture time, assigned by the packet handle
+	Freq          int       // MHz
 	RSSI          int8
 	Noise         int8
 	Rate          uint8 // in 500 Kbit/s units, radiotap encoding

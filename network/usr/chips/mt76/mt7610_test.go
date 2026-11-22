@@ -255,7 +255,7 @@ func Test7610BoardBands(t *testing.T) {
 		}
 	}
 }
-func Test7610ReceiveBoundsAndOwnership(t *testing.T) {
+func padded7610ReceiveRecord() []byte {
 	// A QoS header followed by two bytes of hardware padding.
 	data := make([]byte, 4+32+32+4)
 	binary.LittleEndian.PutUint16(data, 64)
@@ -266,11 +266,16 @@ func Test7610ReceiveBoundsAndOwnership(t *testing.T) {
 	body := data[36:]
 	body[0] = 0x88
 	copy(body[26:], []byte{0, 0, 1, 2, 3, 4})
+	return data
+}
+
+func Test7610ReceiveBoundsAndOwnership(t *testing.T) {
+	data := padded7610ReceiveRecord()
 	f, ok := frame7610(data, 36)
 	if !ok || len(f.MPDU) != 30 || !slices.Equal(f.MPDU[26:], []byte{1, 2, 3, 4}) || f.RSSI != -42 || f.Freq != 5180 || f.Rate != 24 {
 		t.Fatalf("decoded %+v", f)
 	}
-	body[28] = 99
+	data[36+28] = 99
 	if f.MPDU[26] != 1 {
 		t.Fatal("MPDU aliases recycled USB buffer")
 	}
@@ -286,4 +291,37 @@ func Test7610ReceiveBoundsAndOwnership(t *testing.T) {
 			t.Fatal("accepted short header")
 		}
 	}
+}
+
+// Exercise the host's USB receive decoder entirely in memory. A successful
+// decode must honor the descriptor length and survive reuse of the USB buffer.
+func Fuzz7610ReceiveRecord(f *testing.F) {
+	seed := padded7610ReceiveRecord()
+	f.Add(seed)
+	f.Add(seed[:36])
+	f.Add([]byte{})
+	f.Fuzz(func(t *testing.T, input []byte) {
+		if len(input) > 16384 { // maximum transfer read by receive()
+			return
+		}
+		record := bytes.Clone(input)
+		frame, ok := frame7610(record, 36)
+		if !ok {
+			return
+		}
+		if len(input) < 40 {
+			t.Fatalf("accepted a %d-byte record without a complete descriptor", len(input))
+		}
+		length := int(binary.LittleEndian.Uint16(input[10:]) & 0x3fff)
+		if len(frame.MPDU) != length || length < 10 || length > len(input)-40 {
+			t.Fatalf("decoded %d bytes from declared length %d, transfer size %d", len(frame.MPDU), length, len(input))
+		}
+		snapshot := bytes.Clone(frame.MPDU)
+		for i := range record {
+			record[i] ^= 0xff
+		}
+		if !bytes.Equal(snapshot, frame.MPDU) {
+			t.Fatal("capture changed after the USB buffer was reused")
+		}
+	})
 }

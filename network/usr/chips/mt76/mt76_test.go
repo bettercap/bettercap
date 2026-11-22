@@ -26,6 +26,20 @@ func newFakeBus() *fakeBus {
 	}
 }
 
+func TestMT7601TXSuccessCounter(t *testing.T) {
+	b := newFakeBus()
+	d := newDriver(b)
+	b.regs[MTW_TX_STA_CNT0] = 7
+	b.regs[MTW_TX_STA_CNT1] = 5<<16 | 3
+	if n, err := d.TXCount(); err != nil || n != 3 {
+		t.Fatalf("success counter: got %d, %v", n, err)
+	}
+	b.regs[MTW_TX_STA_CNT1] = 1
+	if n, err := d.TXCount(); err != nil || n != 4 {
+		t.Fatalf("accumulated successes: got %d, %v", n, err)
+	}
+}
+
 func (f *fakeBus) read(reg uint16) (uint32, error) { return f.regs[reg], nil }
 
 func (f *fakeBus) write(reg uint16, val uint32) error {

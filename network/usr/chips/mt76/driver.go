@@ -50,13 +50,14 @@ type Driver struct {
 	chanGroup    int
 	bwCalibrated bool
 
-	ctx      context.Context
-	cancel   context.CancelFunc
-	frames   chan usr.Frame
-	done     chan struct{}
-	mu       sync.Mutex
-	channel  atomic.Int32
-	progress usr.ProgressFunc
+	ctx       context.Context
+	cancel    context.CancelFunc
+	frames    chan usr.Frame
+	done      chan struct{}
+	mu        sync.Mutex
+	channel   atomic.Int32
+	txSuccess uint64
+	progress  usr.ProgressFunc
 }
 
 func newDriver(b bus) *Driver {

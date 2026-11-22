@@ -1,6 +1,7 @@
 package wifi
 
 import (
+	"context"
 	"net"
 	"time"
 
@@ -66,10 +67,7 @@ func (mod *WiFiModule) onChannel(channel int, cb func()) {
 	mod.stickChan = prev
 }
 
-func (mod *WiFiModule) channelHopper() {
-	mod.reads.Add(1)
-	defer mod.reads.Done()
-
+func (mod *WiFiModule) channelHopper(ctx context.Context) {
 	mod.Info("channel hopper started.")
 
 	for mod.Running() {
@@ -93,11 +91,21 @@ func (mod *WiFiModule) channelHopper() {
 			}
 
 			if stop := mod.hop(channel); stop {
-				mod.forcedStop()
+				// Stop waits for the hopper too. A late disconnect must not
+				// stop a monitor the operator has since reopened.
+				go func() {
+					mod.lifecycle.Lock()
+					defer mod.lifecycle.Unlock()
+					if ctx.Err() == nil {
+						_ = mod.stopLocked()
+					}
+				}()
 				return
 			}
 
 			select {
+			case <-ctx.Done():
+				return
 			case <-mod.hopChanges:
 				mod.Debug("hop changed")
 				break loopCurrentChannels

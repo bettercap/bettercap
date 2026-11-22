@@ -1,6 +1,7 @@
 package usr
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -18,8 +19,9 @@ import (
 // *pcap.Handle implements, so gopacket.NewPacketSource and the wifi module's
 // WritePacketData path work unchanged.
 type handle struct {
-	drv    Driver
-	frames <-chan Frame
+	drv     Driver
+	frames  <-chan Frame
+	samples chan Frame
 
 	closed    chan struct{}
 	closeOnce sync.Once
@@ -31,9 +33,10 @@ type handle struct {
 
 func newHandle(drv Driver) *handle {
 	return &handle{
-		drv:    drv,
-		frames: drv.Frames(),
-		closed: make(chan struct{}),
+		drv:     drv,
+		frames:  drv.Frames(),
+		samples: make(chan Frame),
+		closed:  make(chan struct{}),
 	}
 }
 
@@ -41,13 +44,33 @@ func (h *handle) ReadPacketData() ([]byte, gopacket.CaptureInfo, error) {
 	select {
 	case frame, ok := <-h.frames:
 		if !ok {
+			h.Close()
 			return nil, gopacket.CaptureInfo{}, io.EOF
 		}
 		data := buildRadiotap(frame.MPDU, frame)
+		frame.Timestamp = time.Now()
+		// A waiting operator gets the same capture as recon. Never hold up
+		// the capture loop or accumulate packets between read requests.
+		select {
+		case h.samples <- frame:
+		default:
+		}
 		h.reads.Add(1)
-		return data, captureInfo(time.Now(), len(data)), nil
+		return data, captureInfo(frame.Timestamp, len(data)), nil
 	case <-h.closed:
 		return nil, gopacket.CaptureInfo{}, io.EOF
+	}
+}
+
+// NextFrame observes one frame from the running packet reader.
+func (h *handle) NextFrame(ctx context.Context) (Frame, error) {
+	select {
+	case frame := <-h.samples:
+		return frame, nil
+	case <-ctx.Done():
+		return Frame{}, ctx.Err()
+	case <-h.closed:
+		return Frame{}, io.EOF
 	}
 }
 

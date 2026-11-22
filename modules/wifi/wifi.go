@@ -2,6 +2,7 @@ package wifi
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -30,47 +31,48 @@ import (
 type WiFiModule struct {
 	session.SessionModule
 
-	iface               *network.Endpoint
-	radio               network.Radio
-	bruteforce          *bruteforceConfig
-	handle              network.Handle
-	source              string
-	region              string
-	txPower             int
-	minRSSI             int
-	apTTL               int
-	staTTL              int
-	channel             int
-	hopPeriod           time.Duration
-	hopChanges          chan bool
-	frequencies         []int
-	ap                  *network.AccessPoint
-	stickChan           int
-	shakesFile          string
-	shakesAggregate     bool
-	skipBroken          bool
-	pktSourceChan       chan gopacket.Packet
-	pktSourceChanClosed bool
-	deauthSkip          []net.HardwareAddr
-	deauthSilent        bool
-	deauthOpen          bool
-	deauthAcquired      bool
-	assocSkip           []net.HardwareAddr
-	assocSilent         bool
-	assocOpen           bool
-	assocAcquired       bool
-	csaSilent           bool
-	fakeAuthSilent      bool
-	filterProbeSTA      *regexp.Regexp
-	filterProbeAP       *regexp.Regexp
-	apRunning           bool
-	showManuf           bool
-	apConfig            packets.Dot11ApConfig
-	probeMac            net.HardwareAddr
-	writes              *sync.WaitGroup
-	reads               *sync.WaitGroup
-	chanLock            *sync.Mutex
-	selector            *utils.ViewSelector
+	iface           *network.Endpoint
+	radio           network.Radio
+	bruteforce      *bruteforceConfig
+	handle          network.Handle
+	source          string
+	region          string
+	txPower         int
+	minRSSI         int
+	apTTL           int
+	staTTL          int
+	channel         int
+	hopPeriod       time.Duration
+	hopChanges      chan bool
+	frequencies     []int
+	ap              *network.AccessPoint
+	stickChan       int
+	shakesFile      string
+	shakesAggregate bool
+	skipBroken      bool
+	lifecycle       sync.Mutex
+	stopCapture     context.CancelFunc
+	usbMonitor      *usbMonitor
+	deauthSkip      []net.HardwareAddr
+	deauthSilent    bool
+	deauthOpen      bool
+	deauthAcquired  bool
+	assocSkip       []net.HardwareAddr
+	assocSilent     bool
+	assocOpen       bool
+	assocAcquired   bool
+	csaSilent       bool
+	fakeAuthSilent  bool
+	filterProbeSTA  *regexp.Regexp
+	filterProbeAP   *regexp.Regexp
+	apRunning       bool
+	showManuf       bool
+	apConfig        packets.Dot11ApConfig
+	probeMac        net.HardwareAddr
+	writes          *sync.WaitGroup
+	reads           *sync.WaitGroup
+	chanLock        *sync.Mutex
+	selector        *utils.ViewSelector
 }
 
 func NewWiFiModule(s *session.Session) *WiFiModule {
@@ -116,11 +118,7 @@ func NewWiFiModule(s *session.Session) *WiFiModule {
 		"",
 		"If filled, will use this interface name instead of the one provided by the -iface argument or detected automatically. Run wifi.radio.show to list connected USB radios, then select 'usbN' or 'usb:VID:PID'."))
 
-	mod.AddHandler(session.NewModuleHandler("wifi.radio.show", "",
-		"List connected USB Wi-Fi adapters supported by bettercap and their wifi.interface selectors.",
-		func(args []string) error {
-			return mod.showRadios()
-		}))
+	mod.registerRadioHandlers()
 
 	mod.AddHandler(session.NewModuleHandler("wifi.recon on", "",
 		"Start 802.11 wireless base stations discovery and channel hopping.",
@@ -537,15 +535,15 @@ func NewWiFiModule(s *session.Session) *WiFiModule {
 	return mod
 }
 
-func (mod WiFiModule) Name() string {
+func (mod *WiFiModule) Name() string {
 	return "wifi"
 }
 
-func (mod WiFiModule) Description() string {
+func (mod *WiFiModule) Description() string {
 	return "A module to monitor and perform wireless attacks on 802.11."
 }
 
-func (mod WiFiModule) Author() string {
+func (mod *WiFiModule) Author() string {
 	return "Simone Margaritelli <evilsocket@gmail.com> && Gianluca Braga <matrix86@gmail.com>"
 }
 
@@ -786,33 +784,46 @@ func (mod *WiFiModule) updateStats(dot11 *layers.Dot11, packet gopacket.Packet) 
 const wifiPrompt = "{by}{fb}{env.iface.name} {reset} {bold}» {reset}"
 
 func (mod *WiFiModule) Start() error {
-	if mod.bruteforce.running.Load() {
+	mod.lifecycle.Lock()
+	defer mod.lifecycle.Unlock()
+	if mod.Running() {
+		return session.ErrAlreadyStarted(mod.Name())
+	} else if mod.bruteforce.running.Load() {
 		return errors.New("stop wifi.bruteforce first")
 	} else if err := mod.Configure(); err != nil {
 		return err
 	}
 
 	mod.SetPrompt(wifiPrompt)
+	ctx, cancel := context.WithCancel(context.Background())
+	mod.stopCapture = cancel
+	if mod.source == "" {
+		mod.usbMonitor = newUSBMonitor(ctx, mod.radio, mod.handle)
+	}
+	src := gopacket.NewPacketSource(mod.handle, mod.handle.LinkType())
 
-	mod.SetRunning(true, func() {
+	mod.reads.Add(1)
+	err := mod.SetRunning(true, func() {
+		defer mod.reads.Done()
 		// start channel hopper if needed
 		if mod.channel == 0 && mod.source == "" {
-			go mod.channelHopper()
+			mod.reads.Go(func() { mod.channelHopper(ctx) })
 		}
 
 		// start the pruner
-		go mod.stationPruner()
+		mod.reads.Go(mod.stationPruner)
 
-		mod.reads.Add(1)
-		defer mod.reads.Done()
-
-		src := gopacket.NewPacketSource(mod.handle, mod.handle.LinkType())
-		mod.pktSourceChan = src.Packets()
-		for packet := range mod.pktSourceChan {
-			if !mod.Running() {
-				break
-			} else if packet == nil {
-				continue
+		capture := src.PacketsCtx(ctx)
+		for {
+			var packet gopacket.Packet
+			select {
+			case <-ctx.Done():
+				return
+			case p, ok := <-capture:
+				if !ok {
+					return
+				}
+				packet = p
 			}
 
 			if mod.iface == mod.Session.Interface || mod.radio != nil {
@@ -836,40 +847,33 @@ func (mod *WiFiModule) Start() error {
 				mod.updateStats(dot11, packet)
 			}
 		}
-
-		mod.pktSourceChanClosed = true
 	})
-
-	return nil
-}
-
-func (mod *WiFiModule) forcedStop() error {
-	mod.SetPrompt(session.DefaultPromptMonitor)
-
-	return mod.SetRunning(false, func() {
-		// signal the main for loop we want to exit
-		if !mod.pktSourceChanClosed {
-			mod.pktSourceChan <- nil
-		}
-		// close the pcap handle to make the main for exit
+	if err != nil {
+		mod.reads.Done()
+		cancel()
+		mod.usbMonitor = nil
 		mod.handle.Close()
 		if mod.radio != nil {
 			_ = mod.radio.Close()
 			mod.radio = nil
 		}
-	})
+	}
+	return err
 }
 
 func (mod *WiFiModule) Stop() error {
-	mod.SetPrompt(session.DefaultPromptMonitor)
+	mod.lifecycle.Lock()
+	defer mod.lifecycle.Unlock()
+	return mod.stopLocked()
+}
 
+func (mod *WiFiModule) stopLocked() error {
+	mod.SetPrompt(session.DefaultPromptMonitor)
+	mod.usbMonitor = nil
 	return mod.SetRunning(false, func() {
+		mod.stopCapture()
 		// wait any pending write operation
 		mod.writes.Wait()
-		// signal the main for loop we want to exit
-		if !mod.pktSourceChanClosed {
-			mod.pktSourceChan <- nil
-		}
 		mod.reads.Wait()
 		// close the pcap handle to make the main for exit
 		mod.handle.Close()

@@ -140,7 +140,11 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("could not open radio: %v", err)
 	}
+	defer handle.Close()
 
+	if *channel == 0 && *txCount > 0 && radio.Caps().Inject {
+		*channel = 1 // startup channel for the RT3070 and MT7601U
+	}
 	if *channel != 0 {
 		if err := radio.SetChannel(*channel); err != nil {
 			return fmt.Errorf("could not tune channel %d: %v", *channel, err)
@@ -149,7 +153,7 @@ func run() error {
 	fmt.Printf("[+] monitor mode up\n")
 
 	if *txCount > 0 {
-		return testTX(radio, handle, *txCount, *channel)
+		return testTX(radio, *txCount)
 	}
 
 	fmt.Printf("[+] listening for %s ...\n", *timeout)
@@ -208,14 +212,15 @@ func run() error {
 }
 
 // testTX compares the hardware counter before and after the requested probe burst.
-func testTX(radio network.Radio, handle network.Handle, count, channel int) error {
-	type statser interface {
+func testTX(radio network.Radio, count int) error {
+	type diagnostics interface {
 		TXCount() (uint64, error)
+		SendDiagnosticProbe() error
 	}
 
-	stats, ok := radio.(statser)
+	stats, ok := radio.(diagnostics)
 	if !ok {
-		return errors.New("this radio does not expose TX counters")
+		return errors.New("this radio does not expose transmit diagnostics")
 	}
 
 	before, err := stats.TXCount()
@@ -223,26 +228,9 @@ func testTX(radio network.Radio, handle network.Handle, count, channel int) erro
 		return fmt.Errorf("could not read TX counter: %v", err)
 	}
 
-	if channel == 0 {
-		channel = 1
-	}
-	sendProbe := func(seq int) error {
-		if !radio.Caps().Inject {
-			prober, ok := radio.(interface{ SendDiagnosticProbe() error })
-			if !ok {
-				return errors.New("this radio does not support diagnostic probes")
-			}
-			return prober.SendDiagnosticProbe()
-		}
-		err, pkt := packets.NewDot11ProbeRequest(radio.Endpoint().HW, uint16(seq), "bettercap-tx-test", channel)
-		if err != nil {
-			return err
-		}
-		return handle.WritePacketData(pkt)
-	}
 	injected := 0
 	for i := 0; i < count; i++ {
-		if err := sendProbe(i); err != nil {
+		if err := stats.SendDiagnosticProbe(); err != nil {
 			return fmt.Errorf("diagnostic probe failed: %v", err)
 		}
 		injected++

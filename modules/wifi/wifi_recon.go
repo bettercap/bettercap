@@ -21,9 +21,6 @@ func radioTapValues(radiotap *layers.RadioTap) layers.RadioTapNamespace {
 }
 
 func (mod *WiFiModule) stationPruner() {
-	mod.reads.Add(1)
-	defer mod.reads.Done()
-
 	maxApTTL := time.Duration(mod.apTTL) * time.Second
 	maxStaTTL := time.Duration(mod.staTTL) * time.Second
 
