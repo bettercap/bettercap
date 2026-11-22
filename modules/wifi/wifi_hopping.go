@@ -39,18 +39,11 @@ func (mod *WiFiModule) hopUnlocked(channel int) (mustStop bool) {
 		} else {
 			mod.Warning("error while hopping to channel %d: %s", channel, err)
 		}
+	} else {
+		mod.State.Store("channel", channel)
 	}
 
-	mod.State.Store("channel", channel)
-
 	return
-}
-
-func (mod *WiFiModule) hop(channel int) (mustStop bool) {
-	mod.chanLock.Lock()
-	defer mod.chanLock.Unlock()
-
-	return mod.hopUnlocked(channel)
 }
 
 func (mod *WiFiModule) onChannel(channel int, cb func()) {
@@ -67,53 +60,61 @@ func (mod *WiFiModule) onChannel(channel int, cb func()) {
 	mod.stickChan = prev
 }
 
+func (mod *WiFiModule) notifyHopper() {
+	if !mod.Running() {
+		return
+	}
+	// Coalesce changes while the hopper is busy.
+	select {
+	case mod.hopChanges <- true:
+	default:
+	}
+}
+
+func (mod *WiFiModule) hopNext(index int) (next int, delay time.Duration, stop bool) {
+	mod.chanLock.Lock()
+	defer mod.chanLock.Unlock()
+
+	n := len(mod.frequencies)
+	delay = mod.hopPeriod
+	if n == 0 {
+		return 0, delay, false
+	}
+	if n > 14 {
+		delay *= 2
+	}
+	index %= n
+	channel := mod.stickChan
+	if channel == 0 {
+		channel = network.Dot11Freq2Chan(mod.frequencies[index])
+	}
+	return (index + 1) % n, delay, mod.hopUnlocked(channel)
+}
+
 func (mod *WiFiModule) channelHopper(ctx context.Context) {
 	mod.Info("channel hopper started.")
-
-	for mod.Running() {
-		delay := mod.hopPeriod
-		// if we have both 2.4 and 5ghz capabilities, we have
-		// more channels, therefore we need to increase the time
-		// we hop on each one otherwise me lose information
-		if len(mod.frequencies) > 14 {
-			delay = delay * 2
-		}
-
-		frequencies := mod.frequencies
-
-	loopCurrentChannels:
-		for _, frequency := range frequencies {
-			channel := network.Dot11Freq2Chan(frequency)
-			// stick to the access point channel as long as it's selected
-			// or as long as we're deauthing on it
-			if mod.stickChan != 0 {
-				channel = mod.stickChan
-			}
-
-			if stop := mod.hop(channel); stop {
-				// Stop waits for the hopper too. A late disconnect must not
-				// stop a monitor the operator has since reopened.
-				go func() {
-					mod.lifecycle.Lock()
-					defer mod.lifecycle.Unlock()
-					if ctx.Err() == nil {
-						_ = mod.stopLocked()
-					}
-				}()
-				return
-			}
-
-			select {
-			case <-ctx.Done():
-				return
-			case <-mod.hopChanges:
-				mod.Debug("hop changed")
-				break loopCurrentChannels
-			case <-time.After(delay):
-				if !mod.Running() {
-					return
+	index := 0
+	for ctx.Err() == nil && mod.Running() {
+		next, delay, stop := mod.hopNext(index)
+		if stop {
+			// Stop waits for the hopper too. A late disconnect must not
+			// stop a monitor the operator has since reopened.
+			go func() {
+				mod.lifecycle.Lock()
+				defer mod.lifecycle.Unlock()
+				if ctx.Err() == nil {
+					_ = mod.stopLocked()
 				}
-			}
+			}()
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-mod.hopChanges:
+			index = 0
+		case <-time.After(delay):
+			index = next
 		}
 	}
 }

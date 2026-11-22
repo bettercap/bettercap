@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -37,7 +38,6 @@ type WiFiModule struct {
 	handle          network.Handle
 	source          string
 	region          string
-	txPower         int
 	minRSSI         int
 	apTTL           int
 	staTTL          int
@@ -45,6 +45,7 @@ type WiFiModule struct {
 	hopPeriod       time.Duration
 	hopChanges      chan bool
 	frequencies     []int
+	customChannels  bool
 	ap              *network.AccessPoint
 	stickChan       int
 	shakesFile      string
@@ -184,8 +185,11 @@ func NewWiFiModule(s *session.Session) *WiFiModule {
 			if err != nil {
 				return err
 			} else if ap, found := mod.Session.WiFi.Get(bssid.String()); found {
+				mod.chanLock.Lock()
+				defer mod.chanLock.Unlock()
 				mod.ap = ap
 				mod.stickChan = ap.Snapshot().Channel
+				mod.notifyHopper()
 				return nil
 			}
 			return fmt.Errorf("could not find station with BSSID %s", args[0])
@@ -194,8 +198,13 @@ func NewWiFiModule(s *session.Session) *WiFiModule {
 	mod.AddHandler(session.NewModuleHandler("wifi.recon clear", "",
 		"Remove the 802.11 base station filter.",
 		func(args []string) (err error) {
+			mod.lifecycle.Lock()
+			defer mod.lifecycle.Unlock()
+			mod.chanLock.Lock()
+			defer mod.chanLock.Unlock()
 			mod.ap = nil
 			mod.stickChan = 0
+			mod.customChannels = false
 			// same nil-check wifi.recon.channel clear already has just above --
 			// this handler can run before the module's own iface is set (e.g.
 			// pwnagotchi calling it at the very start of a recon cycle, right
@@ -206,26 +215,10 @@ func NewWiFiModule(s *session.Session) *WiFiModule {
 				return fmt.Errorf("wifi.interface not set or not found")
 			}
 			freqs, err := mod.supportedFrequencies()
-			mod.setFrequencies(freqs)
-			// hopChanges is a "recompute now instead of waiting for your next
-			// per-channel timeout" nudge to channelHopper(). A plain blocking
-			// send here deadlocks forever (taking the whole session's
-			// command-execution lock down with it, since this handler runs
-			// under Session.Run()'s mutex) whenever the hopper goroutine
-			// isn't in its select case at this exact instant -- confirmed
-			// live: reliably within 1-2 epochs of a caller (e.g. pwnagotchi)
-			// that calls wifi.recon clear on every single cycle. The
-			// non-blocking send keeps that safe; the buffer of 1 (rather
-			// than unbuffered) means a nudge that arrives while the hopper
-			// is transiently busy elsewhere still gets queued and picked up
-			// as soon as it re-enters the select, instead of being silently
-			// dropped and relying solely on the hopper's own
-			// time.After(delay) fallback to notice the change up to one hop
-			// period later.
-			select {
-			case mod.hopChanges <- true:
-			default:
+			if err == nil {
+				mod.setFrequenciesLocked(freqs)
 			}
+			mod.notifyHopper()
 			return err
 		}))
 
@@ -391,9 +384,8 @@ func NewWiFiModule(s *session.Session) *WiFiModule {
 		"",
 		"Set the WiFi region to this value before activating the interface."))
 
-	mod.AddParam(session.NewIntParameter("wifi.txpower",
-		"30",
-		"Set WiFi transmission power to this value before activating the interface."))
+	mod.AddParam(session.NewStringParameter("wifi.txpower", "default", `^(default|auto|[+-]?[0-9]+(dBm)?)$`,
+		"Startup TX power in dBm. The default uses factory power on USB and 30 dBm on kernel interfaces. Use 0 or auto for automatic power, or 0dBm for an explicit zero target."))
 
 	mod.AddParam(session.NewStringParameter("wifi.assoc.skip",
 		"",
@@ -475,24 +467,38 @@ func NewWiFiModule(s *session.Session) *WiFiModule {
 	mod.AddHandler(session.NewModuleHandler("wifi.recon.channel CHANNEL", `wifi\.recon\.channel[\s]+([0-9]+(?:[, ]+[0-9]+)*|clear)`,
 		"WiFi channels (comma separated) or 'clear' for channel hopping.",
 		func(args []string) (err error) {
+			mod.lifecycle.Lock()
+			defer mod.lifecycle.Unlock()
+			mod.chanLock.Lock()
+			defer mod.chanLock.Unlock()
 			freqs := []int{}
 
 			if args[0] != "clear" {
 				mod.Debug("setting hopping channels to %s", args[0])
-				for _, s := range str.Comma(args[0]) {
-					if ch, err := strconv.Atoi(s); err != nil {
+				var supported []int
+				_, usb := mod.radio.(diagnosticRadio)
+				if usb {
+					if supported, err = mod.radio.Channels(); err != nil {
 						return err
-					} else {
-						if f := network.Dot11Chan2Freq(ch); f == 0 {
-							return fmt.Errorf("%d is not a valid wifi channel", ch)
-						} else {
-							freqs = append(freqs, f)
-						}
 					}
 				}
-			}
-
-			if len(freqs) == 0 {
+				for _, s := range str.Comma(args[0]) {
+					ch, err := strconv.Atoi(s)
+					if err != nil {
+						return err
+					}
+					f := network.Dot11Chan2Freq(ch)
+					if usb {
+						f = advertisedFrequency(supported, ch)
+					}
+					if ch <= 0 || f == 0 {
+						return fmt.Errorf("%d is not an available wifi channel", ch)
+					}
+					freqs = append(freqs, f)
+				}
+				mod.customChannels = true
+			} else {
+				mod.customChannels = false
 				mod.Debug("resetting hopping channels")
 				if mod.iface == nil {
 					return fmt.Errorf("wifi.interface not set or not found")
@@ -501,21 +507,8 @@ func NewWiFiModule(s *session.Session) *WiFiModule {
 				}
 			}
 
-			mod.setFrequencies(freqs)
-
-			// mod.Running() guards the "recon never started" case, but not
-			// the hopper goroutine being transiently busy elsewhere (e.g.
-			// mid channel-change) while genuinely running -- same deadlock
-			// risk as wifi.recon clear above, same fix: non-blocking send
-			// into a buffer-of-1 channel (see that comment for the full
-			// writeup).
-			if mod.Running() {
-				select {
-				case mod.hopChanges <- true:
-				default:
-				}
-			}
-
+			mod.setFrequenciesLocked(freqs)
+			mod.notifyHopper()
 			return nil
 		}))
 
@@ -576,29 +569,30 @@ func (mod *WiFiModule) requiresInjection(what string) error {
 	return nil
 }
 
-func (mod *WiFiModule) setFrequencies(freqs []int) {
+func (mod *WiFiModule) setFrequenciesLocked(freqs []int) {
 	mod.Debug("new frequencies: %v", freqs)
 
-	valid_freqs := []int{}
+	_, usb := mod.radio.(diagnosticRadio)
+	validFreqs := []int{}
 	channels := []int{}
 	for _, freq := range freqs {
 		// Some devices support frequencies that don't correspond to valid WiFi channels.
 		// While interesting, they are unlikely to be useful to us.
 		channel := network.Dot11Freq2Chan(freq)
-		if channel == 0 || freq != network.Dot11Chan2Freq(channel) {
+		if channel <= 0 || (!usb && freq != network.Dot11Chan2Freq(channel)) {
 			continue
 		}
 
 		if !slices.Contains(channels, channel) {
-			valid_freqs = append(valid_freqs, freq)
+			validFreqs = append(validFreqs, freq)
 			channels = append(channels, channel)
 		}
 	}
 
-	if len(valid_freqs) < len(freqs) {
-		mod.Debug("valid frequencies: %v", valid_freqs)
+	if len(validFreqs) < len(freqs) {
+		mod.Debug("valid frequencies: %v", validFreqs)
 	}
-	mod.frequencies = valid_freqs
+	mod.frequencies = validFreqs
 
 	sort.Ints(channels)
 
@@ -607,10 +601,31 @@ func (mod *WiFiModule) setFrequencies(freqs []int) {
 	mod.Info("channels: %v", channels)
 }
 
+// Keep the numeric 0=auto convention for existing configurations. An explicit
+// unit distinguishes fixed zero when a runtime power request is saved.
+func startupTxPower(value string, usb bool) (dbm int, apply bool, err error) {
+	switch value {
+	case "default":
+		return 30, !usb, nil
+	case "auto":
+		return 0, false, nil
+	}
+	dbm, err = strconv.Atoi(strings.TrimSuffix(value, "dBm"))
+	if err != nil {
+		return 0, false, err
+	}
+	return dbm, dbm > 0 || (usb && dbm < 0) || strings.HasSuffix(value, "dBm"), nil
+}
+
 func (mod *WiFiModule) Configure() error {
+	mod.lifecycle.Lock()
+	defer mod.lifecycle.Unlock()
+	return mod.configureLocked()
+}
+
+func (mod *WiFiModule) configureLocked() (err error) {
 	var ifName string
 	var hopPeriod int
-	var err error
 
 	if err, mod.apTTL = mod.IntParam("wifi.ap.ttl"); err != nil {
 		return err
@@ -619,8 +634,6 @@ func (mod *WiFiModule) Configure() error {
 	}
 
 	if err, mod.region = mod.StringParam("wifi.region"); err != nil {
-		return err
-	} else if err, mod.txPower = mod.IntParam("wifi.txpower"); err != nil {
 		return err
 	} else if err, mod.source = mod.StringParam("wifi.source.file"); err != nil {
 		return err
@@ -644,6 +657,15 @@ func (mod *WiFiModule) Configure() error {
 		ifName = mod.Session.Interface.Name()
 	}
 
+	err, setting := mod.StringParam("wifi.txpower")
+	if err != nil {
+		return err
+	}
+	dbm, applyTxPower, err := startupTxPower(setting, network.IsUserlandSpec(ifName))
+	if err != nil {
+		return err
+	}
+
 	if mod.source == "" {
 		// A previous Configure (recon off then an attack, or a failed
 		// start) may have left a radio claimed; release it before
@@ -660,6 +682,17 @@ func (mod *WiFiModule) Configure() error {
 			return err
 		}
 
+		mod.handle = nil
+		defer func() {
+			if err != nil {
+				if mod.handle != nil {
+					mod.handle.Close()
+					mod.handle = nil
+				}
+				_ = mod.radio.Close()
+				mod.radio = nil
+			}
+		}()
 		mod.iface = mod.radio.Endpoint()
 		ifName = mod.radio.Name()
 	} else if mod.iface, err = network.FindInterface(ifName); err != nil {
@@ -687,11 +720,14 @@ func (mod *WiFiModule) Configure() error {
 			}
 		}
 
-		if mod.txPower > 0 {
-			if err := mod.radio.SetTxPower(mod.txPower); err != nil {
-				mod.Warning("could not set interface %s txpower to %d, 'Set Tx Power' requests not supported: %v", ifName, mod.txPower, err)
+		if applyTxPower {
+			if err := mod.radio.SetTxPower(dbm); err != nil {
+				if network.IsUserlandSpec(ifName) {
+					return fmt.Errorf("%s: setting startup TX power to %d dBm: %w", ifName, dbm, err)
+				}
+				mod.Warning("could not set interface %s txpower to %d, 'Set Tx Power' requests not supported: %v", ifName, dbm, err)
 			} else {
-				mod.Debug("interface %s txpower set to %d", ifName, mod.txPower)
+				mod.Debug("interface %s txpower set to %d", ifName, dbm)
 			}
 		}
 
@@ -706,17 +742,31 @@ func (mod *WiFiModule) Configure() error {
 		return err
 	}
 
+	mod.chanLock.Lock()
+	defer mod.chanLock.Unlock()
 	mod.hopPeriod = time.Duration(hopPeriod) * time.Millisecond
 
 	if mod.source == "" {
-		if len(mod.frequencies) == 0 {
-			if freqs, err := mod.radio.Channels(); err != nil {
-				return fmt.Errorf("error while getting supported frequencies of %s: %s", ifName, err)
-			} else {
-				mod.setFrequencies(freqs)
+		_, usb := mod.radio.(diagnosticRadio)
+		if usb || !mod.customChannels {
+			freqs, err := mod.radio.Channels()
+			if err != nil {
+				return fmt.Errorf("error while getting supported frequencies of %s: %w", ifName, err)
 			}
-
-			mod.Debug("wifi supported frequencies: %v", mod.frequencies)
+			if mod.customChannels {
+				// Channel preferences may have been entered before opening the USB radio.
+				resolved := make([]int, 0, len(mod.frequencies))
+				for _, f := range mod.frequencies {
+					ch := network.Dot11Freq2Chan(f)
+					freq := advertisedFrequency(freqs, ch)
+					if freq == 0 {
+						return fmt.Errorf("%s: channel %d is not supported", ifName, ch)
+					}
+					resolved = append(resolved, freq)
+				}
+				freqs = resolved
+			}
+			mod.setFrequenciesLocked(freqs)
 		}
 
 		// we need to start somewhere, this is just to check if
@@ -790,7 +840,7 @@ func (mod *WiFiModule) Start() error {
 		return session.ErrAlreadyStarted(mod.Name())
 	} else if mod.bruteforce.running.Load() {
 		return errors.New("stop wifi.bruteforce first")
-	} else if err := mod.Configure(); err != nil {
+	} else if err := mod.configureLocked(); err != nil {
 		return err
 	}
 
@@ -870,18 +920,18 @@ func (mod *WiFiModule) Stop() error {
 func (mod *WiFiModule) stopLocked() error {
 	mod.SetPrompt(session.DefaultPromptMonitor)
 	mod.usbMonitor = nil
-	return mod.SetRunning(false, func() {
-		mod.stopCapture()
-		// wait any pending write operation
-		mod.writes.Wait()
-		mod.reads.Wait()
-		// close the pcap handle to make the main for exit
-		mod.handle.Close()
-		// release a userland radio: the USB device has to be claimed again
-		// by the next Configure, and the chip's RX loop stops with it.
-		if mod.radio != nil {
-			_ = mod.radio.Close()
-			mod.radio = nil
-		}
-	})
+	if err := mod.SetRunning(false, nil); err != nil {
+		return err
+	}
+	mod.stopCapture()
+	// Keep ownership of this monitor through cleanup, even if draining takes
+	// longer than the generic SetRunning callback timeout.
+	mod.writes.Wait()
+	mod.reads.Wait()
+	mod.handle.Close()
+	if mod.radio != nil {
+		_ = mod.radio.Close()
+		mod.radio = nil
+	}
+	return nil
 }

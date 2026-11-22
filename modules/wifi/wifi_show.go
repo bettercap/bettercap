@@ -2,6 +2,7 @@ package wifi
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,8 +19,10 @@ import (
 	"github.com/evilsocket/islazy/tui"
 )
 
-func (mod *WiFiModule) isApSelected() bool {
-	return mod.ap != nil
+func (mod *WiFiModule) selectedAP() *network.AccessPoint {
+	mod.chanLock.Lock()
+	defer mod.chanLock.Unlock()
+	return mod.ap
 }
 
 func (mod *WiFiModule) getRow(station *network.Station) ([]string, bool) {
@@ -66,23 +69,16 @@ func (mod *WiFiModule) getRow(station *network.Station) ([]string, bool) {
 	sent := ops.Ternary(snapshot.Sent > 0, humanize.Bytes(snapshot.Sent), "").(string)
 	recvd := ops.Ternary(snapshot.Received > 0, humanize.Bytes(snapshot.Received), "").(string)
 
-	include := false
-	if mod.source == "" {
-		for _, frequencies := range mod.frequencies {
-			if frequencies == snapshot.Frequency {
-				include = true
-				break
-			}
-		}
-	} else {
-		include = true
-	}
+	mod.chanLock.Lock()
+	include := mod.source != "" || slices.Contains(mod.frequencies, snapshot.Frequency)
+	apSelected := mod.ap != nil
+	mod.chanLock.Unlock()
 
 	if int(snapshot.RSSI) < mod.minRSSI {
 		include = false
 	}
 
-	if mod.isApSelected() {
+	if apSelected {
 		if mod.showManuf {
 			return []string{
 				rssi,
@@ -183,9 +179,8 @@ func (mod *WiFiModule) doSelection() (err error, stations []*network.Station) {
 		return
 	}
 
-	apSelected := mod.isApSelected()
-	if apSelected {
-		selectedBSSID := mod.ap.BSSID()
+	if selected := mod.selectedAP(); selected != nil {
+		selectedBSSID := selected.BSSID()
 		if ap, found := mod.Session.WiFi.Get(selectedBSSID); found {
 			stations = ap.Clients()
 		} else {
@@ -290,7 +285,7 @@ func (mod *WiFiModule) colDecorate(colNames []string, name string, dir string) {
 func (mod *WiFiModule) colNames(nrows int) []string {
 	columns := []string(nil)
 
-	if !mod.isApSelected() {
+	if selected := mod.selectedAP(); selected == nil {
 		if mod.showManuf {
 			columns = []string{"RSSI", "BSSID", "Manufacturer", "SSID", "Encryption", "WPS", "Ch", "Clients", "Sent", "Recvd", "Seen"}
 		} else {
@@ -302,9 +297,9 @@ func (mod *WiFiModule) colNames(nrows int) []string {
 		} else {
 			columns = []string{"RSSI", "BSSID", "Ch", "Sent", "Recvd", "Seen"}
 		}
-		mod.Printf("\n%s clients:\n", mod.ap.BSSID())
+		mod.Printf("\n%s clients:\n", selected.BSSID())
 	} else {
-		mod.Printf("\nNo authenticated clients detected for %s.\n", mod.ap.BSSID())
+		mod.Printf("\nNo authenticated clients detected for %s.\n", selected.BSSID())
 	}
 
 	if columns != nil {

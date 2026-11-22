@@ -39,19 +39,53 @@ func (f *fakeDriver) InjectFrame(data []byte) error { f.mpdu = data; return nil 
 func (f *fakeDriver) Frames() <-chan Frame          { return f.frames }
 func (f *fakeDriver) Close() error                  { return nil }
 
-// The wifi module passes radio.Channels() straight to setFrequencies(), which
-// expects MHz. Returning channel numbers here would make recon skip every
-// channel, so lock the conversion down with a test.
+type fakePowerDriver struct {
+	fakeDriver
+	state TxPowerInfo
+}
+
+func (f *fakePowerDriver) TxPower() (TxPowerInfo, error) { return f.state, nil }
+func (f *fakePowerDriver) SetTxPower(dbm int) error {
+	f.state = TxPowerInfo{Mode: "fixed", DBM: new(int)}
+	*f.state.DBM = dbm
+	return nil
+}
+func (f *fakePowerDriver) SetTxPowerAuto() error {
+	f.state = TxPowerInfo{Mode: "auto"}
+	return nil
+}
+
+func TestRadioTxPowerDelegation(t *testing.T) {
+	r := &radio{drv: &fakePowerDriver{}}
+	if err := r.SetTxPower(0); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := r.TxPower(); err != nil || state.Mode != "fixed" || state.DBM == nil || *state.DBM != 0 {
+		t.Fatalf("fixed zero: %+v, %v", state, err)
+	}
+	if err := r.SetTxPowerAuto(); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := r.TxPower(); err != nil || state.Mode != "auto" || state.DBM != nil {
+		t.Fatalf("auto: %+v, %v", state, err)
+	}
+	r.drv = &fakeDriver{}
+	if err := r.SetTxPower(10); !errors.Is(err, errors.ErrUnsupported) {
+		t.Fatalf("unsupported driver: %v", err)
+	}
+}
+
+// Recon expects MHz, including USB channels that share a number with another band.
 func TestChannelsAreFrequencies(t *testing.T) {
 	r := &radio{}
-	r.drv = &fakeDriver{channels: []int{1, 6, 11, 14, 36, 100, 165}}
+	r.drv = &fakeDriver{channels: []int{1, 6, 11, 14, 36, 38, 100, 165}}
 
 	freqs, err := r.Channels()
 	if err != nil {
 		t.Fatalf("Channels: %v", err)
 	}
 
-	want := []int{2412, 2437, 2462, 2484, 5180, 5500, 5825}
+	want := []int{2412, 2437, 2462, 2484, 5180, 5190, 5500, 5825}
 	if len(freqs) != len(want) {
 		t.Fatalf("got %d frequencies, want %d (%v)", len(freqs), len(want), freqs)
 	}
@@ -138,5 +172,18 @@ func TestDiagnosticProbeUsesFactoryAddress(t *testing.T) {
 		!bytes.Equal(mpdu[10:16], driver.MAC()) || !bytes.Equal(mpdu[16:22], broadcast) ||
 		!bytes.Contains(mpdu[24:], []byte("bettercap-tx-test")) {
 		t.Fatalf("unexpected diagnostic probe %x", mpdu)
+	}
+}
+
+func TestHandleWritePacketDataPreservesMPDU(t *testing.T) {
+	driver := &fakeDriver{}
+	h := newHandle(driver)
+	ack := []byte{0xd4, 0, 0, 0, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff}
+	data := append([]byte{0, 0, 8, 0, 0, 0, 0, 0}, ack...)
+	if err := h.WritePacketData(data); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(driver.mpdu, ack) || h.writes.Load() != 1 || h.errors.Load() != 0 {
+		t.Fatalf("injected %x, writes %d, errors %d", driver.mpdu, h.writes.Load(), h.errors.Load())
 	}
 }

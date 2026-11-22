@@ -175,6 +175,23 @@ type Statser interface {
 	TXCount() (uint64, error)
 }
 
+// TxPowerInfo describes the configured transmitter power mode. DBM is nil in
+// auto mode, when the driver uses its factory-calibrated per-rate tables.
+type TxPowerInfo struct {
+	Mode     string `json:"mode"`
+	DBM      *int   `json:"tx_power_dbm"`
+	AutoOnly bool   `json:"auto_only,omitempty"` // hardware has no absolute power control
+}
+
+// TxPowerController is implemented by drivers with runtime TX power control.
+// SetTxPower and SetTxPowerAuto must also work after Prepare but before Open;
+// in that case the configuration is applied during Open.
+type TxPowerController interface {
+	TxPower() (TxPowerInfo, error)
+	SetTxPower(dbm int) error
+	SetTxPowerAuto() error
+}
+
 // AckInjector is implemented by radios able to tell whether a frame was ACKed
 // by the receiver, which is what makes deauth/CSA actually reliable.
 type AckInjector interface {

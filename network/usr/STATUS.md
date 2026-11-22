@@ -131,7 +131,7 @@ Per-family decision:
   the CRC; `Dot11.ChecksumValid()` then passes and `wifi.skip-broken` keeps
   working (covered by a test).
 - `Radio.Channels()` returns **frequencies in MHz**, not channel numbers — the
-  module's `setFrequencies()` converts and validates them.
+  module uses the advertised frequencies for channel selection and reporting.
 - A userland radio is not the session interface: it must call
   `network.SetInterfaceCurrentChannel` (status bar) and be included in the packet
   accounting condition, or `wifi.show` reports `ch. -1 / 0 pkts`.
@@ -154,29 +154,46 @@ wifi.recon on
 wifi.radio.info
 wifi.radio.read
 wifi.radio.probe
+wifi.radio.write 40000000ffffffffffff020000000001ffffffffffff0000
 wifi.radio.info
 wifi.recon off
 ```
 
 `wifi.radio.show` enumerates supported USB descriptors before the device is
-claimed. The other three radio commands use the adapter that recon has open.
+claimed. The other radio commands use the adapter that recon has open.
 `wifi.radio.info` returns JSON with the factory MAC, tuned channel, supported
 channels and driver capabilities. `raw_tx` describes the driver. The operator
 TX primitive, `wifi.radio.probe`, submits one broadcast probe for
-`bettercap-tx-test` from the factory MAC. Compare `tx_success` across two
-info calls to see how many successful transmissions the chip counted.
+`bettercap-tx-test` from the factory MAC. `wifi.radio.write HEX` transmits the
+supplied bytes as one raw MPDU on the current channel and requires `raw_tx`;
+unlike diagnostic probes, it is unavailable on receive-only and probe-only
+adapters. Compare `tx_success` across two info calls to see how many successful
+transmissions the chip counted.
+
+`wifi.radio.channel` reports the tuned channel and frequency. A channel number
+pins recon to that channel if it is supported and agrees with any selected AP.
+`wifi.radio.txpower` reports the configured mode. The RT3070 uses factory
+power and rejects absolute dBm targets. On this driver, `auto` preserves the
+vendor BBP attenuation and per-rate table.
 
 `wifi.radio.read` waits up to five seconds for the next capture and prints one
 JSON object. `hex` contains the driver's 802.11 bytes without a radiotap header.
-`l2_padding` indicates hardware alignment padding. The record includes the USB
+When `l2_padding` is true, `hex` includes hardware alignment bytes between
+the 802.11 header and payload. The record includes the USB
 selector, host timestamp in UTC, frequency in MHz, signal and noise in dBm,
 rate in Mbit/s, short preamble and bad-FCS flags. Some drivers leave unavailable
 measurements at zero.
 
-JavaScript can pull the same object with `wifiRadioRead()`. Each successful
-call samples one new frame from the running capture. Recon receives the frame
-too. A timeout, disconnect or stopped recon produces a command error or an
-undefined JavaScript result.
+`wifi.radio.write` takes contiguous hexadecimal wire-format MPDU bytes,
+excluding radiotap, capture alignment padding and FCS. The command passes
+the bytes through without parsing or reserializing them, while the active
+driver and hardware control the channel, rate, retries and FCS.
+
+JavaScript can pull the same object with `wifiRadioRead()` and transmit a raw
+MPDU with `wifiRadioWrite(hex)`, which returns `true` on success. Each successful
+read samples one new frame from the running capture. Recon receives the frame
+too. A timeout, disconnect, stopped recon, invalid frame or failed transmission
+produces a command error or an undefined JavaScript result.
 
 ```javascript
 var frame = wifiRadioRead()

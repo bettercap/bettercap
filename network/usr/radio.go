@@ -165,9 +165,7 @@ func (r *radio) Prepare() error {
 	return nil
 }
 
-// Channels returns the supported frequencies in MHz: the wifi module's
-// setFrequencies() expects MHz (channels are derived from them), exactly like
-// network.GetSupportedFrequencies does for the kernel backend.
+// Channels returns the supported frequencies in MHz, matching the kernel backend.
 func (r *radio) Channels() ([]int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -253,9 +251,41 @@ func (r *radio) SendDiagnosticProbe() error {
 	return nil
 }
 
-// SetTxPower is a no-op for now: TX power on these chips comes from the ROM
-// calibrated per-rate tables, and overriding it is a later feature.
-func (r *radio) SetTxPower(txpower int) error { return nil }
+func (r *radio) TxPower() (TxPowerInfo, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.drv == nil {
+		return TxPowerInfo{}, errors.New("usb: radio not prepared")
+	}
+	if d, ok := r.drv.(TxPowerController); ok {
+		return d.TxPower()
+	}
+	return TxPowerInfo{}, fmt.Errorf("usb: TX power control: %w", errors.ErrUnsupported)
+}
+
+func (r *radio) SetTxPower(txpower int) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.drv == nil {
+		return errors.New("usb: radio not prepared")
+	}
+	if d, ok := r.drv.(TxPowerController); ok {
+		return d.SetTxPower(txpower)
+	}
+	return fmt.Errorf("usb: TX power control: %w", errors.ErrUnsupported)
+}
+
+func (r *radio) SetTxPowerAuto() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.drv == nil {
+		return errors.New("usb: radio not prepared")
+	}
+	if d, ok := r.drv.(TxPowerController); ok {
+		return d.SetTxPowerAuto()
+	}
+	return fmt.Errorf("usb: TX power control: %w", errors.ErrUnsupported)
+}
 
 // SetRegion is a no-op: userland drivers here do not implement regulatory
 // domain programming yet.

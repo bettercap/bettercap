@@ -131,8 +131,11 @@ func TestNewWiFiModule(t *testing.T) {
 	expectedHandlers := []string{
 		"wifi.radio.show",
 		"wifi.radio.info",
+		"wifi.radio.channel [CHANNEL]",
+		"wifi.radio.txpower [DBM|auto]",
 		"wifi.radio.read",
 		"wifi.radio.probe",
+		"wifi.radio.write HEX",
 		"wifi.recon on",
 		"wifi.recon off",
 		"wifi.clear",
@@ -224,7 +227,7 @@ func TestWiFiModuleFrequencies(t *testing.T) {
 
 	// Test setting frequencies
 	freqs := []int{2412, 2437, 2462, 5180, 5200} // Channels 1, 6, 11, 36, 40
-	mod.setFrequencies(freqs)
+	mod.setFrequenciesLocked(freqs)
 
 	if len(mod.frequencies) != len(freqs) {
 		t.Errorf("expected %d frequencies, got %d", len(freqs), len(mod.frequencies))
@@ -617,7 +620,7 @@ func BenchmarkWiFiModuleSetFrequencies(b *testing.B) {
 	b.ResetTimer()
 
 	for i := 0; i < b.N; i++ {
-		mod.setFrequencies(freqs)
+		mod.setFrequenciesLocked(freqs)
 	}
 }
 
