@@ -35,6 +35,7 @@ func run() error {
 	list := flag.Bool("list", false, "list supported devices and exit")
 	inspect := flag.Bool("inspect-mt7612", false, "inspect attached MT7612U reference adapters (0e8d:7612) using read-only USB requests")
 	boot := flag.String("boot-mt7612", "", "start firmware on one MT7612U reference adapter at USB BUS:ADDRESS")
+	mt792xOptions := add792xFlags(flag.CommandLine)
 	ar9271Options := addAR9271Flags(flag.CommandLine)
 	rtl8822buOptions := add8822BUFlags(flag.CommandLine)
 	rtl8814auOptions := add8814AUFlags(flag.CommandLine)
@@ -51,6 +52,9 @@ func run() error {
 	txCount := flag.Int("tx", 0, "inject N probe requests and report the hardware TX counter delta, then exit")
 	flag.Parse()
 
+	if handled, err := mt792xOptions.run(flag.CommandLine, *timeout); handled {
+		return err
+	}
 	if handled, err := rtl8814auOptions.run(flag.CommandLine, *timeout); handled {
 		return err
 	}
