@@ -1,4 +1,4 @@
-// Package rtl8812au drives Realtek RTL8812AU, RTL8821AU, RTL8188EUS and RTL8192CU USB monitor receivers.
+// Package rtl8812au drives Realtek RTL8812AU, RTL8821AU, RTL8188EUS, RTL8188FTV and RTL8192CU USB monitor receivers.
 package rtl8812au
 
 import (
@@ -61,6 +61,17 @@ func (r *registerIO) write32(reg uint16, value uint32) {
 }
 func (r *registerIO) update8(reg uint16, clear, set byte) {
 	r.write8(reg, r.read8(reg)&^clear|set)
+}
+
+func (r *registerIO) delay(d time.Duration) {
+	if r.err != nil {
+		return
+	}
+	select {
+	case <-time.After(d):
+	case <-r.ctx.Done():
+		r.err = r.ctx.Err()
+	}
 }
 
 // Sample at least once, including when a preceding operation used most of a deadline.

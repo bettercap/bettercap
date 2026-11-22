@@ -8,7 +8,7 @@ var channels = []int{
 }
 
 func (c chip) channels() []int {
-	if c == rtl8188 || c == rtl8192cu {
+	if len(chips[c].bands) == 1 && chips[c].bands[0] == 2 {
 		return channels[:14]
 	}
 	return channels
@@ -93,6 +93,10 @@ func (b Board) fixSpur(r *registerIO, ch int) {
 }
 
 func (b Board) tune(r *registerIO, ch int, changeBand bool) {
+	if b.chip == rtl8188ftv {
+		b.tune88F(r, ch)
+		return
+	}
 	if b.chip == rtl8192cu {
 		b.tune92C(r, ch)
 		return

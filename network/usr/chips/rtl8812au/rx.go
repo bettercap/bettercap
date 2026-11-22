@@ -24,6 +24,9 @@ func (b Board) decode(buf []byte, ch int) iter.Seq[usr.Frame] {
 			if length == 0 || end > len(buf) {
 				return
 			}
+			if b.chip == rtl8188ftv && flags&0xc000 != 0 {
+				return // 88F discards the rest of a corrupt USB aggregation
+			}
 			report := buf[11]&0x10 != 0
 			rate, short := buf[12]&0x7f, buf[16]&1 != 0
 			if b.chip == rtl8188 {
@@ -77,7 +80,15 @@ func (b Board) cckRSSI(agc byte) int8 {
 	}
 	lna, vga := agc>>5, agc&31
 	base := [...]int{20, 14, 10, -4, -16, -22, -38, -40}
-	if b.chip == rtl8188 {
+	if b.chip == rtl8188ftv {
+		if lna&1 == 0 {
+			return 0
+		}
+		base = [...]int{0, -6, 0, -20, 0, -32, 0, -46}
+		if lna == 7 {
+			vga = min(vga, 27)
+		}
+	} else if b.chip == rtl8188 {
 		base = [...]int{29, 20, 12, 3, -6, -15, -24, -33}
 		if b.Cut >= 8 {
 			base = [...]int{17, -1, -13, -29, -32, -35, -38, -41}

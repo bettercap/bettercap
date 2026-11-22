@@ -67,6 +67,9 @@ func (r *registerIO) logicalMap(limit int, read func(int) byte) []byte {
 		if h&31 == 15 {
 			ext := next()
 			if ext == 0xff {
+				if r.chip == rtl8188ftv {
+					continue // empty extended record, next byte is a new header
+				}
 				break
 			}
 			section = int(ext&0xf0)>>1 | int(h>>5)
@@ -96,7 +99,7 @@ func (r *registerIO) board() (b Board) {
 	if r.err != nil {
 		return
 	}
-	if b.SysConfig == 0 || b.SysConfig == 0xffffffff {
+	if (b.SysConfig == 0 && r.chip != rtl8188ftv) || b.SysConfig == 0xffffffff {
 		r.err = fmt.Errorf("%s: invalid SYS_CFG %#08x", r.chip, b.SysConfig)
 		return
 	}
@@ -109,7 +112,7 @@ func (r *registerIO) board() (b Board) {
 	if r.err != nil {
 		return
 	}
-	if (r.chip == rtl8188 || r.chip == rtl8192cu) && !autoload {
+	if (r.chip == rtl8188 || r.chip == rtl8188ftv || r.chip == rtl8192cu) && !autoload {
 		r.err = fmt.Errorf("%s: factory eFuse autoload failed", r.chip)
 		return
 	}
@@ -120,6 +123,16 @@ func (r *registerIO) board() (b Board) {
 		}
 		if b.SysConfig&R92C_SYS_CFG_TYPE_92C != 0 {
 			b.cu.bonded1T = (r.read32(R92C_HPON_FSM)>>22)&3 == 1
+		}
+	}
+	if r.chip == rtl8188ftv {
+		if boot&0x10 != 0 || b.SysConfig&(1<<23) != 0 {
+			r.err = errors.New("RTL8188FTV: unsupported external EEPROM or prototype silicon")
+			return
+		}
+		r.update32(0x34, 0x300, 0)  // select Wi-Fi eFuse bank
+		if b.SysConfig>>18&3 == 1 { // SMIC foundry
+			r.update32(0x34, 1<<11, 0)
 		}
 	}
 	r.write8(R92C_EFUSE_ACCESS, R92C_EFUSE_ACCESS_ON)
@@ -138,6 +151,8 @@ func (r *registerIO) board() (b Board) {
 		if r.err == nil {
 			m = r.efuse8188()
 		}
+	} else if r.chip == rtl8188ftv {
+		m = r.logicalMap(256, r.efuseByte)
 	} else {
 		m = r.logicalMap(R12A_EFUSE_MAX_LEN, r.efuseByte)
 	}
@@ -168,7 +183,7 @@ func (r *registerIO) board() (b Board) {
 	if b.CrystalCap == 0xff {
 		b.CrystalCap = R12A_ROM_CRYSTALCAP_DEF
 	}
-	if r.chip == rtl8188 {
+	if r.chip == rtl8188 || r.chip == rtl8188ftv {
 		b.CrystalCap &= 0x3f
 		return
 	}

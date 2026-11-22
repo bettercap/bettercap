@@ -20,22 +20,32 @@ func (r *registerIO) countAlarmsAC() int {
 
 func (r *registerIO) adjustGain() {
 	gain := int(r.read32(0xc50) & 0x7f)
-	var alarms int
-	if r.chip == rtl8188 {
-		alarms = r.countAlarms8188()
+	var alarms, cck int
+	if r.chip == rtl8188 || r.chip == rtl8188ftv {
+		alarms, cck = r.countAlarms8188()
 	} else {
 		alarms = r.countAlarmsAC()
+	}
+	minimum, step := 0x1c, 1
+	if r.chip == rtl8188ftv {
+		minimum, step = 0x1e, 2
+		threshold := byte(0x40)
+		if cck > 1000 {
+			threshold = 0x83
+		}
+		r.write8(0xa0a, threshold)
+		r.update32(0xc4c, 0xff00ff, 0x3e0046)
 	}
 	next := gain
 	switch {
 	case alarms > 5000:
-		next += 2
+		next += 2 * step
 	case alarms > 4000:
-		next++
+		next += step
 	case alarms < 2000:
 		next -= 2
 	}
-	next = max(0x1c, min(next, 0x2a))
+	next = max(minimum, min(next, 0x2a))
 	if next != gain {
 		r.update32(0xc50, 0x7f, uint32(next))
 		if r.chip == rtl8812 {

@@ -1,4 +1,4 @@
-# Realtek RTL8812AU, RTL8821AU, RTL8188EUS and RTL8192CU
+# Realtek RTL8812AU, RTL8821AU, RTL8188EUS, RTL8188FTV and RTL8192CU
 
 The RTL8812AU uses endpoint zero for register access, eFuse reads and firmware download. The Go code follows the RTL8812A power and MCU protocols in FreeBSD rtwn. The eFuse map supplies the factory MAC, crystal trim and RF front-end selection. The register generator takes literals from the pinned FreeBSD headers and USB IDs from wifit3. [FreeBSD rtwn](https://github.com/freebsd/freebsd-src/tree/9dbdb1fb4f5a5f83e2163327280c0a6b76cb01fd/sys/dev/rtwn) · [wifit3 RTL8812AU](https://github.com/derv82/wifit3/tree/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8812au_dkms)
 
@@ -65,7 +65,22 @@ python3 tools/regtable/gen_rtl8192cu.py "$r92c/r92c_priv.h" "$r92c/usb/r92cu_pri
     network/usr/chips/rtl8812au/tables_92c_gen.go
 ```
 
-## FreeBSD notices
+## RTL8188FTV
+
+The USB ID `0bda:f179` and the unmodified 21,020-byte `rtl8188fufw.bin` come from the wifit3 RTL8188FTV profile. Firmware version 4.0 has SHA-256 `e6189d6d7032b83f0ed4284629c43db66262449a866f33fd329e611239f62e1f` and uses the existing Realtek firmware notice. [Upstream profile and firmware](https://github.com/derv82/wifit3/tree/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8188ftv_dkms) · [Realtek notice](firmware/LICENSE)
+
+The register programs come from OpenBSD `r92creg.h` under the ISC notice below. The MAC, baseband, AGC and RF writes match the upstream USB program for cut B. OpenBSD uses the same RF table on every cut. The vendor port changes 20 RF writes on other cuts. Comparing sensitivity on those revisions and verifying capture on a physical adapter remain open. [OpenBSD register tables](https://github.com/openbsd/src/blob/db89d5490137134f5570d82b6a9461096998365a/sys/dev/ic/r92creg.h) · [OpenBSD USB driver](https://github.com/openbsd/src/blob/db89d5490137134f5570d82b6a9461096998365a/sys/dev/usb/if_urtwn.c)
+
+The Go monitor uses a single firmware download, direct Wi-Fi eFuse reads, automatic LLT initialization, oscillator and receive I/Q calibration and an eight-byte-aligned USB receive stream. It sets the per-channel spur notch from the board's measured noise. Dynamic gain and CCK packet detection use the receiver's false-alarm counters. Thermal recalibration during sustained capture remains unverified.
+
+```sh
+python3 tools/regtable/gen_rtl8188eu.py --model 8188FTV \
+    /path/to/openbsd/sys/dev/ic/r92creg.h \
+    /path/to/wifit3/src/wifit3/chips/rtl8188ftv_dkms/__init__.py \
+    network/usr/chips/rtl8812au/tables_88f_gen.go
+```
+
+## BSD notices
 
 The shared register and firmware definitions and the eFuse and firmware protocols appear in `rtl8192c/r92c_reg.h`, `if_rtwn_fw.h`, `if_rtwn_fw.c` and `if_rtwn_efuse.c`. The common RX fields appear in `rtl8192c/r92c_rx_desc.h`.
 
@@ -73,6 +88,7 @@ The shared register and firmware definitions and the eFuse and firmware protocol
 Copyright (c) 2010 Damien Bergamini <damien.bergamini@free.fr>
 Copyright (c) 2014 Kevin Lo <kevlo@FreeBSD.org>
 Copyright (c) 2015 Stefan Sperling <stsp@openbsd.org>
+Copyright (c) 2016 Nathanial Sloss <nathanialsloss@yahoo.com.au>
 Copyright (c) 2015-2016 Andriy Voskoboinyk <avos@FreeBSD.org>
 Copyright (c) 2016 Andriy Voskoboinyk <avos@FreeBSD.org>
 

@@ -88,7 +88,7 @@ func (r *registerIO) efuse8188() []byte {
 	return r.logicalMap(len(raw), func(i int) byte { return raw[i] })
 }
 
-func (r *registerIO) countAlarms8188() int {
+func (r *registerIO) countAlarms8188() (total, cck int) {
 	r.update32(0xc00, 1<<31, 1<<31)
 	r.update32(0xd00, 1<<31, 1<<31)
 	r.update32(0xa2c, 0x5000, 0x5000)
@@ -96,7 +96,7 @@ func (r *registerIO) countAlarms8188() int {
 	rate := r.read32(0xda4)
 	sum := (sync & 0xffff) + (sync >> 16) + (rate & 0xffff) + (rate >> 16)
 	sum += (r.read32(0xda0) >> 16) + (r.read32(0xda8) & 0xffff)
-	sum += uint32(r.read8(0xa5c)) | uint32(r.read8(0xa5b))<<8
+	cck = int(r.read8(0xa5c)) | int(r.read8(0xa5b))<<8
 	r.update32(0xc0c, 1<<31, 1<<31)
 	r.update32(0xc0c, 1<<31, 0)
 	r.update32(0xd00, 1<<27, 1<<27)
@@ -104,7 +104,7 @@ func (r *registerIO) countAlarms8188() int {
 	r.update32(0xc00, 1<<31, 0)
 	r.update32(0xa2c, 0xf000, 0)
 	r.update32(0xa2c, 0xf000, 0xa000)
-	return int(sum)
+	return int(sum) + cck, cck
 }
 
 func (r *registerIO) setupQueues8188() {
@@ -145,9 +145,16 @@ func (r *registerIO) rf8188(addr byte, value uint32) {
 
 func (r *registerIO) readRF8188(addr byte) uint32 {
 	latch := r.read32(0x824)
+	if r.chip == rtl8188ftv {
+		latch = latch&^(0xff<<23) | uint32(addr)<<23
+	}
 	r.write32(0x824, latch&^(1<<31))
 	r.write32(0x824, latch&^(0xff<<23)|uint32(addr)<<23|1<<31)
-	time.Sleep(20 * time.Microsecond)
+	if r.chip == rtl8188ftv {
+		r.delay(120 * time.Microsecond)
+	} else {
+		time.Sleep(20 * time.Microsecond)
+	}
 	if r.read32(0x820)&(1<<8) != 0 {
 		return r.read32(0x8b8) & 0xfffff
 	}

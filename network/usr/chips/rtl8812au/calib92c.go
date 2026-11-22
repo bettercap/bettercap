@@ -10,17 +10,6 @@ var adda92C = [...]uint16{
 	0xe88, 0xe8c, 0xed0, 0xed4, 0xed8, 0xedc, 0xee0, 0xeec,
 }
 
-func (r *registerIO) delay92C(d time.Duration) {
-	if r.err != nil {
-		return
-	}
-	select {
-	case <-time.After(d):
-	case <-r.ctx.Done():
-		r.err = r.ctx.Err()
-	}
-}
-
 type iq92C struct {
 	x, y  int
 	valid bool
@@ -34,7 +23,7 @@ func (r *registerIO) sampleIQ92C(path int) iq92C {
 		r.write32(0xe60, 2)
 		r.write32(0xe60, 0)
 	}
-	r.delay92C(10 * time.Millisecond)
+	r.delay(10 * time.Millisecond)
 	status := r.read32(0xeac)
 	offset := uint16(32 * path)
 	measure := func(reg uint16) int { return int(r.read32(reg+offset) >> 16 & 0x3ff) }
@@ -171,5 +160,5 @@ func (b Board) calibrate92C(r *registerIO) {
 	}
 	// Unstable measurements leave the baseline I/Q settings in place.
 	r.rf92C(0, 0x18, b.cu.channelRF[0]|R92C_RF_CHNLBW_LCSTART)
-	r.delay92C(100 * time.Millisecond)
+	r.delay(100 * time.Millisecond)
 }

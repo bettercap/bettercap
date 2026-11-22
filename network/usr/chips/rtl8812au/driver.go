@@ -181,6 +181,10 @@ func (d *driver) SetChannel(ch int, _ bool) error {
 func (d *driver) stop() error {
 	d.tuned.Store(nil)
 	r := registerIO{ctx: context.Background(), usb: d.usb, chip: d.chip}
+	if d.chip == rtl8188ftv {
+		r.powerOff88F()
+		return r.err
+	}
 	if d.chip == rtl8192cu {
 		r.powerOff92C()
 		return r.err

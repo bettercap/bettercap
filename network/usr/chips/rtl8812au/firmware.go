@@ -30,7 +30,7 @@ type microcode struct {
 
 func (c chip) parseFirmware(data []byte) (microcode, error) {
 	const hdr = 32
-	if len(data) <= hdr || len(data)-hdr > R12A_MAX_FW_SIZE || (c == rtl8192cu && len(data) > 0x4000) {
+	if len(data) <= hdr || len(data)-hdr > R12A_MAX_FW_SIZE || (c == rtl8192cu && len(data) > 0x4000) || (c == rtl8188ftv && len(data) > 0x8000) {
 		return microcode{}, fmt.Errorf("%s: invalid firmware size %d", c, len(data))
 	}
 	if sig := binary.LittleEndian.Uint16(data); sig>>4 != chips[c].signature && !(c == rtl8192cu && sig>>4 == 0x92c) {
@@ -69,6 +69,8 @@ func (r *registerIO) powerOn8812() {
 
 func (r *registerIO) powerOn() {
 	switch r.chip {
+	case rtl8188ftv:
+		r.powerOn88F()
 	case rtl8192cu:
 		r.powerOn92C()
 	case rtl8188:
@@ -154,10 +156,14 @@ func (r *registerIO) download(fw microcode) {
 			r.resetMCU()
 		}
 	}
-	if r.chip == rtl8192cu {
+	if r.chip == rtl8192cu || r.chip == rtl8188ftv {
 		r.update8(R92C_SYS_FUNC_EN+1, 0, R92C_SYS_FUNC_EN_CPUEN>>8)
-	} else {
+	}
+	if r.chip != rtl8192cu {
 		r.update8(R92C_MCUFWDL, 0, R92C_MCUFWDL_EN)
+		if r.chip == rtl8188ftv {
+			r.poll(R92C_MCUFWDL, 1, R92C_MCUFWDL_EN, R92C_MCUFWDL_EN, 100*time.Millisecond)
+		}
 		r.update8(R92C_MCUFWDL+2, 8, 0)
 	}
 	if r.err != nil {
@@ -183,7 +189,11 @@ func (r *registerIO) download(fw microcode) {
 	if r.chip != rtl8192cu {
 		r.resetMCU()
 	}
-	r.poll(R92C_MCUFWDL, 4, R92C_MCUFWDL_WINTINI_RDY, R92C_MCUFWDL_WINTINI_RDY, 500*time.Millisecond)
+	ready := uint32(R92C_MCUFWDL_WINTINI_RDY)
+	if r.chip == rtl8188ftv {
+		ready |= R92C_MCUFWDL_RAM_DL_SEL | R92C_MCUFWDL_RDY | R92C_MCUFWDL_CHKSUM_RPT
+	}
+	r.poll(R92C_MCUFWDL, 4, ready, ready, 500*time.Millisecond)
 	if r.chip != rtl8192cu {
 		r.write8(R92C_HMETFR, 0x0f)
 	}
@@ -209,6 +219,12 @@ func (b Board) loadFirmware() (microcode, error) {
 
 func (r *registerIO) start(fw microcode) {
 	r.powerOn()
+	if r.chip == rtl8188ftv {
+		r.update32(0x224, 1<<16, 1<<16) // hardware initializes its own linked-list table
+		r.poll(0x224, 4, 1<<16, 0, time.Second)
+		r.download(fw)
+		return
+	}
 	if r.chip == rtl8188 {
 		// RTL8188E needs the RX FIFO layout before firmware and the LLT after RF setup.
 		r.setupQueues8188()
