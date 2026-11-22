@@ -1,0 +1,168 @@
+package rtl8812au
+
+import (
+	"context"
+	_ "embed"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/bettercap/bettercap/v2/network/usr"
+	"github.com/bettercap/bettercap/v2/network/usr/firmware"
+)
+
+//go:embed firmware/rtl8812au_fw.bin
+var nicImage []byte
+
+const firmwareName = "rtl8812au_fw.bin"
+
+type microcode struct {
+	version, subversion uint16
+	body                []byte
+}
+
+func parseFirmware(data []byte) (microcode, error) {
+	const hdr = 32
+	if len(data) <= hdr || len(data)-hdr > R12A_MAX_FW_SIZE {
+		return microcode{}, fmt.Errorf("rtl8812au: invalid firmware size %d", len(data))
+	}
+	if sig := binary.LittleEndian.Uint16(data); sig>>4 != 0x950 {
+		return microcode{}, fmt.Errorf("rtl8812au: invalid firmware signature %#04x", sig)
+	}
+	if n := int(binary.LittleEndian.Uint16(data[12:])); n != len(data)-hdr {
+		return microcode{}, fmt.Errorf("rtl8812au: firmware declares %d RAM bytes, contains %d", n, len(data)-hdr)
+	}
+	return microcode{binary.LittleEndian.Uint16(data[4:]), binary.LittleEndian.Uint16(data[6:]), data[hdr:]}, nil
+}
+
+func (r *registerIO) powerOn() {
+	// Reset the two RF paths. A warm device may have been left on either band.
+	for _, reg := range []uint16{R92C_RF_CTRL, R12A_RF_B_CTRL} {
+		r.write8(reg, 5)
+		r.write8(reg, 7)
+	}
+	r.update8(R92C_SPS0_CTRL+1, 0, 1)
+	r.update8(0x14, 0x80, 0)
+	r.update8(0x15, 1, 0)
+	r.update8(R92C_LPLDO_CTRL, 0x10, 0)
+	r.write8(R92C_GPIO_IOSEL, 0)
+	r.write8(R92C_MAC_PINMUX_CFG, 0)
+	r.update8(R92C_APS_FSMCO+1, 8, 0)
+	r.update8(R92C_SYS_FUNC_EN+1, 0, R92C_SYS_FUNC_EN_CPUEN>>8)
+	r.update8(0x24, 0, 2)
+	r.update8(0x28, 0, 8)
+	r.update8(R92C_APS_FSMCO+1, 4, 0)
+	r.poll(R92C_APS_FSMCO+2, 1, 2, 2, time.Second)
+	r.update8(R92C_APS_FSMCO+1, 8, 0)
+	r.update8(R92C_APS_FSMCO+1, 0, 1)
+	r.poll(R92C_APS_FSMCO+1, 1, 1, 0, time.Second)
+	r.update8(0x24, 2, 0)
+	r.update8(0x28, 8, 0)
+	const dma = R92C_CR_HCI_TXDMA_EN | R92C_CR_HCI_RXDMA_EN | R92C_CR_TXDMA_EN | R92C_CR_RXDMA_EN
+	r.write16(R92C_CR, 0)
+	r.write16(R92C_CR, dma|R92C_CR_PROTOCOL_EN|R92C_CR_SCHEDULE_EN|R92C_CR_ENSEC|R92C_CR_CALTMR_EN)
+}
+
+// Firmware uses separate linked lists for the reserved packet pages and the
+// circular public queue. A command is complete once the two operation bits clear.
+func (r *registerIO) initPages() {
+	const boundary = 0xf7
+	for page := 0; page < 256 && r.err == nil; page++ {
+		next := page + 1
+		switch page {
+		case boundary - 1:
+			next = 0xff
+		case 255:
+			next = boundary
+		}
+		r.write32(R92C_LLT_INIT, R92C_LLT_INIT_OP_WRITE<<R92C_LLT_INIT_OP_S|uint32(page)<<R92C_LLT_INIT_ADDR_S|uint32(next))
+		r.poll(R92C_LLT_INIT, 4, R92C_LLT_INIT_OP_M, 0, 50*time.Millisecond)
+	}
+	r.write32(R92C_TXDMA_OFFSET_CHK, r.read32(R92C_TXDMA_OFFSET_CHK)|R92C_TXDMA_OFFSET_DROP_DATA_EN)
+}
+
+func (r *registerIO) resetMCU() {
+	r.update8(R92C_RSV_CTRL, R92C_RSV_CTRL_WLOCK_00, 0)
+	r.update8(R92C_RSV_CTRL+1, 8, 0)
+	r.update8(R92C_SYS_FUNC_EN+1, R92C_SYS_FUNC_EN_CPUEN>>8, 0)
+	r.update8(R92C_RSV_CTRL, R92C_RSV_CTRL_WLOCK_00, 0)
+	r.update8(R92C_RSV_CTRL+1, 0, 8)
+	r.update8(R92C_SYS_FUNC_EN+1, 0, R92C_SYS_FUNC_EN_CPUEN>>8)
+}
+
+func (r *registerIO) loadRAM(body []byte) {
+	r.update8(R92C_MCUFWDL, 0, R92C_MCUFWDL_CHKSUM_RPT) // write-one-to-clear
+	for base := 0; base < len(body) && r.err == nil; base += R92C_FW_PAGE_SIZE {
+		page := body[base:min(base+R92C_FW_PAGE_SIZE, len(body))]
+		r.update8(R92C_MCUFWDL+2, 7, byte(base/R92C_FW_PAGE_SIZE))
+		addr := uint16(R92C_FW_START_ADDR)
+		for _, width := range []int{R92C_FW_MAX_BLOCK_SIZE, 8, 1} {
+			for len(page) >= width && r.err == nil {
+				r.transfer(true, addr, page[:width])
+				addr += uint16(width)
+				page = page[width:]
+			}
+		}
+	}
+	r.poll(R92C_MCUFWDL, 4, R92C_MCUFWDL_CHKSUM_RPT, R92C_MCUFWDL_CHKSUM_RPT, 50*time.Millisecond)
+}
+
+func (r *registerIO) download(fw microcode) {
+	if r.read8(R92C_MCUFWDL)&R92C_MCUFWDL_RAM_DL_SEL != 0 {
+		r.write8(R92C_MCUFWDL, 0)
+		r.resetMCU()
+	}
+	r.update8(R92C_MCUFWDL, 0, R92C_MCUFWDL_EN)
+	r.update8(R92C_MCUFWDL+2, 8, 0)
+	if r.err != nil {
+		return
+	}
+	// A short transfer makes the device's checksum accumulator unusable.
+	// Restart from page zero and clear the checksum for each transfer attempt.
+	for attempt := 0; attempt < 3; attempt++ {
+		trial := registerIO{ctx: r.ctx, usb: r.usb}
+		trial.loadRAM(fw.body)
+		r.err = trial.err
+		if r.err == nil || r.ctx.Err() != nil {
+			break
+		}
+	}
+	r.update8(R92C_MCUFWDL, R92C_MCUFWDL_EN, 0)
+	r.write32(R92C_MCUFWDL, r.read32(R92C_MCUFWDL)&^R92C_MCUFWDL_WINTINI_RDY|R92C_MCUFWDL_RDY)
+	r.resetMCU()
+	r.poll(R92C_MCUFWDL, 4, R92C_MCUFWDL_WINTINI_RDY, R92C_MCUFWDL_WINTINI_RDY, 500*time.Millisecond)
+	r.write8(R92C_HMETFR, 0x0f)
+}
+
+// Boot reads a claimed RTL8812AU board, initializes packet memory and starts
+// its NIC firmware. The radio MAC remains disabled until receiver setup.
+func Boot(ctx context.Context, u *usr.USB) (Board, uint16, uint16, error) {
+	if u == nil || u.ControlIn == nil || u.ControlOut == nil {
+		return Board{}, 0, 0, errors.New("rtl8812au: missing USB control endpoint")
+	}
+	img, err := firmware.Load(firmwareName, nicImage, "rtlwifi")
+	if err != nil {
+		return Board{}, 0, 0, err
+	}
+	fw, err := parseFirmware(img.Data)
+	if err != nil {
+		return Board{}, 0, 0, fmt.Errorf("%s: %w", img.Source, err)
+	}
+	r := registerIO{ctx: ctx, usb: u}
+	board := r.board()
+	if r.err != nil {
+		return Board{}, 0, 0, r.err
+	}
+	r.powerOn()
+	r.initPages()
+	r.download(fw)
+	if r.err != nil {
+		// Quiesce a partially booted device so the next open can start cold.
+		r.cleanup(func(c *registerIO) { c.write16(R92C_CR, 0) })
+		r.cleanup(func(c *registerIO) { c.update8(R92C_SYS_FUNC_EN+1, R92C_SYS_FUNC_EN_CPUEN>>8, 0) })
+		r.cleanup(func(c *registerIO) { c.write8(R92C_MCUFWDL, 0) })
+		return Board{}, 0, 0, r.err
+	}
+	return board, fw.version, fw.subversion, nil
+}

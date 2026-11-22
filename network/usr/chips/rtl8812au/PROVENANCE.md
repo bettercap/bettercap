@@ -1,0 +1,65 @@
+# Realtek RTL8812AU
+
+The RTL8812AU uses endpoint zero for register access, eFuse reads and firmware download. The Go code follows the RTL8812A power and MCU protocols in FreeBSD rtwn. The eFuse map supplies the factory MAC, crystal trim and RF front-end selection. The register generator takes literals from the pinned FreeBSD headers and USB IDs from wifit3. [FreeBSD rtwn](https://github.com/freebsd/freebsd-src/tree/9dbdb1fb4f5a5f83e2163327280c0a6b76cb01fd/sys/dev/rtwn) · [wifit3 RTL8812AU](https://github.com/derv82/wifit3/tree/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8812au_dkms)
+
+The embedded NIC image is the 27,030-byte `rtl8812au_fw.bin` distributed with the upstream port, SHA-256 `abdcca4e8bf76ebfba23d433de310ffefebd0ff9d01990639d4cd9602b32b71a`. The driver validates the chip signature and RAM code length before USB setup and sends the payload in 4 KiB banks. A cold boot and a reload both require the device checksum and the firmware initialization acknowledgement. [Upstream firmware and notice](https://github.com/derv82/wifit3/tree/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8812au_dkms/assets) · [Realtek notice](firmware/LICENSE)
+
+Regenerate the checked-in definitions from the repository root with the FreeBSD tree at `9dbdb1fb4f5a5f83e2163327280c0a6b76cb01fd` and wifit3 at `2a2d91ed908867496c76c470ae143af864b07022`.
+
+```sh
+python3 tools/regtable/gen_rtl8812au.py /path/to/freebsd/sys/dev/rtwn \
+    /path/to/wifit3/src/wifit3/chips/rtl8812au_dkms/__init__.py \
+    network/usr/chips/rtl8812au/regs_gen.go
+```
+
+## FreeBSD notices
+
+The shared register and firmware definitions and the eFuse and firmware protocols appear in `rtl8192c/r92c_reg.h`, `if_rtwn_fw.h`, `if_rtwn_fw.c` and `if_rtwn_efuse.c`.
+
+```text
+Copyright (c) 2010 Damien Bergamini <damien.bergamini@free.fr>
+Copyright (c) 2014 Kevin Lo <kevlo@FreeBSD.org>
+Copyright (c) 2015 Stefan Sperling <stsp@openbsd.org>
+Copyright (c) 2015-2016 Andriy Voskoboinyk <avos@FreeBSD.org>
+Copyright (c) 2016 Andriy Voskoboinyk <avos@FreeBSD.org>
+
+Permission to use, copy, modify, and distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+```
+
+The RTL8812A register definitions, ROM layout, power and MCU setup appear in `rtl8812a/r12a.h`, `r12a_reg.h`, `r12a_rom_defs.h`, `r12a_rom_image.h`, `r12a_init.c` and `r12a_fw.c`.
+
+```text
+Copyright (c) 2016 Andriy Voskoboinyk <avos@FreeBSD.org>
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+SUCH DAMAGE.
+```

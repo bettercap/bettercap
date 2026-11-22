@@ -4,9 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"runtime"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/bettercap/bettercap/v2/network/usr"
@@ -51,55 +48,18 @@ func inspectMT7612() error {
 }
 
 // Boot only the reference adapter selected from -inspect-mt7612 output.
-func bootMT7612(ctx context.Context, address string) (err error) {
-	bus, device, ok := strings.Cut(address, ":")
-	busNum, busErr := strconv.ParseUint(bus, 10, 8)
-	devNum, devErr := strconv.ParseUint(device, 10, 8)
-	if !ok || busErr != nil || devErr != nil {
-		return fmt.Errorf("invalid USB address %q, expected decimal BUS:ADDRESS from -inspect-mt7612", address)
-	}
-	usb, err := usr.NewUSBContext()
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, usb.Close()) }()
-	devices, err := usb.OpenDevices(func(d *gousb.DeviceDesc) bool {
-		return d.Vendor == 0x0e8d && d.Product == 0x7612 && d.Bus == int(busNum) && d.Address == int(devNum)
-	})
-	for _, dev := range devices {
-		defer func() { err = errors.Join(err, dev.Close()) }()
-	}
-	if err != nil {
-		return err
-	}
-	if len(devices) != 1 {
-		return fmt.Errorf("no MT7612U reference adapter (0e8d:7612) at USB %s", address)
-	}
-	dev := devices[0]
-	dev.ControlTimeout = time.Second
-	if runtime.GOOS == "linux" {
-		if err := dev.SetAutoDetach(true); err != nil {
+func bootMT7612(ctx context.Context, address string) error {
+	match := func(vid, pid uint16) bool { return vid == 0x0e8d && pid == 0x7612 }
+	return withAdapter(address, "MT7612U reference adapter (0e8d:7612)", match, func(usb *usr.USB) error {
+		board, warm, err := mt76.BootMT7612(ctx, usb)
+		if err != nil {
 			return err
 		}
-	}
-	cfg, err := dev.Config(1)
-	if err != nil {
-		return fmt.Errorf("MT7612 USB configuration: %w", err)
-	}
-	defer func() { err = errors.Join(err, cfg.Close()) }()
-	intf, err := cfg.Interface(0, 0)
-	if err != nil {
-		return fmt.Errorf("claiming MT7612 USB interface: %w", err)
-	}
-	defer intf.Close()
-	board, warm, err := mt76.BootMT7612(ctx, usr.NewUSB(dev, intf))
-	if err != nil {
-		return err
-	}
-	state := "started"
-	if warm {
-		state = "already running"
-	}
-	fmt.Printf("USB %s  MT%04X rev %02x  firmware %s\n", address, board.ASIC, board.Revision, state)
-	return nil
+		state := "started"
+		if warm {
+			state = "already running"
+		}
+		fmt.Printf("USB %s  MT%04X rev %02x  firmware %s\n", address, board.ASIC, board.Revision, state)
+		return nil
+	})
 }

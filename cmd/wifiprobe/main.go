@@ -35,11 +35,31 @@ func run() error {
 	list := flag.Bool("list", false, "list supported devices and exit")
 	inspect := flag.Bool("inspect-mt7612", false, "inspect attached MT7612U reference adapters (0e8d:7612) using read-only USB requests")
 	boot := flag.String("boot-mt7612", "", "start firmware on one MT7612U reference adapter at USB BUS:ADDRESS")
+	list8812 := flag.Bool("list-rtl8812", false, "list connected RTL8812AU USB addresses for firmware bring-up")
+	var boot8812 *string
+	flag.Func("boot-rtl8812", "boot firmware on one RTL8812AU at decimal USB BUS:ADDRESS", func(address string) error {
+		boot8812 = &address
+		return nil
+	})
 	prepareOnly := flag.Bool("prepare", false, "only claim the device and read its ROM, do not enter monitor mode")
 	channel := flag.Int("channel", 0, "listen or send diagnostic probes on this channel (default: driver startup channel)")
 	txCount := flag.Int("tx", 0, "inject N probe requests and report the hardware TX counter delta, then exit")
 	flag.Parse()
 
+	if *list8812 {
+		if flag.NFlag() != 1 || flag.NArg() != 0 {
+			return errors.New("-list-rtl8812 is a standalone USB listing")
+		}
+		return listRTL8812()
+	}
+	if boot8812 != nil {
+		if flag.NFlag() != 1 || flag.NArg() != 0 {
+			return errors.New("-boot-rtl8812 takes a single USB BUS:ADDRESS")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		return bootRTL8812(ctx, *boot8812)
+	}
 	if *boot != "" {
 		if flag.NFlag() != 1 || flag.NArg() != 0 {
 			return errors.New("-boot-mt7612 takes a single USB BUS:ADDRESS")
