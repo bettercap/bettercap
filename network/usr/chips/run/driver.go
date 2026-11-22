@@ -60,6 +60,7 @@ type Driver struct {
 	rfRev      uint16
 	mac        net.HardwareAddr
 
+	iqControl uint16 // RT5392 EEPROM bytes for RF I/Q compensation
 	freq      uint8
 	ntxchains uint8
 	nrxchains uint8
@@ -194,7 +195,7 @@ func (d *Driver) Open(ctx context.Context) (err error) {
 	if d.monitorMAC != 0 {
 		defer func() {
 			if err != nil {
-				err = errors.Join(err, d.stopMonitor5370())
+				err = errors.Join(err, d.stopMonitor53xx())
 			}
 		}()
 	}
@@ -255,13 +256,13 @@ func (d *Driver) SetChannel(channel int, scan bool) error {
 			return errors.New("run: receiver is closed")
 		}
 		if channel < 1 || channel > 14 {
-			return fmt.Errorf("rt5370: unsupported channel %d", channel)
+			return fmt.Errorf("rt53xx: unsupported channel %d", channel)
 		}
 		d.channel.Store(0)
 		if err := d.write(RT2860_MAC_SYS_CTRL, 0); err != nil {
 			return err
 		}
-		if err := d.tune5370(channel); err != nil {
+		if err := d.tune53xx(channel); err != nil {
 			return err
 		}
 		if err := d.write(RT2860_MAC_SYS_CTRL, RT2860_MAC_RX_EN); err != nil {
@@ -293,7 +294,7 @@ func (d *Driver) Close() error {
 	if d.monitorMAC != 0 && d.open.Load() {
 		d.txMu.Lock()
 		defer d.txMu.Unlock()
-		return d.stopMonitor5370()
+		return d.stopMonitor53xx()
 	}
 
 	return nil

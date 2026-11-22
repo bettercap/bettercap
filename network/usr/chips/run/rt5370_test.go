@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"testing"
 
 	"github.com/bettercap/bettercap/v2/network/usr"
@@ -23,6 +24,7 @@ type usb5370 struct {
 
 func emulate5370(t *testing.T) *usb5370 {
 	t.Helper()
+	t.Setenv("BETTERCAP_WIFI_FIRMWARE", filepath.Join("firmware", firmwareFile))
 	e := &usb5370{regs: map[uint16]uint32{rt2860ASICVerID: 0x53900502}}
 	e.bbp[0] = 0x12
 	put := func(addr, v uint16) { binary.LittleEndian.PutUint16(e.rom[2*addr:], v) }
@@ -65,6 +67,18 @@ func emulate5370(t *testing.T) *usb5370 {
 		v := e.regs[base]&0xffff | uint32(val)<<16
 		reg := byte(v >> 8)
 		switch base {
+		case RT3070_EFUSE_CTRL:
+			if v&RT3070_EFSROM_KICK != 0 {
+				// Hardware addresses 16-byte blocks by an aligned u16 word index.
+				word := int(v >> 17 & 0x1ff)
+				if word%8 != 0 || word*2+16 > len(e.rom) {
+					t.Fatalf("bad eFUSE word index %#x", word)
+				}
+				for i := range 4 {
+					e.regs[RT3070_EFUSE_DATA3-uint16(4*i)] = binary.LittleEndian.Uint32(e.rom[word*2+4*i:])
+				}
+				v &^= RT3070_EFSROM_KICK
+			}
 		case RT2860_BBP_CSR_CFG:
 			if v&RT2860_BBP_CSR_READ != 0 {
 				v = v&^0xff | uint32(e.bbp[reg])

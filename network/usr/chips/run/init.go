@@ -69,7 +69,17 @@ func (d *Driver) initChip() error {
 
 	if d.macVer >= 0x3070 {
 		// Delay PA_PE assertion by 1us (unit is 0.25us).
-		if err := d.write(RT2860_TX_SW_CFG0, 4<<RT2860_DLY_PAPE_EN_SHIFT); err != nil {
+		v := uint32(4 << RT2860_DLY_PAPE_EN_SHIFT)
+		if d.monitorMAC != 0 {
+			v |= 4
+		}
+		if err := d.write(RT2860_TX_SW_CFG0, v); err != nil {
+			return err
+		}
+	}
+
+	if d.monitorMAC == 0x5392 {
+		if err := d.write(RT2860_MAX_LEN_CFG, 0x00002fff); err != nil {
 			return err
 		}
 	}
@@ -147,8 +157,8 @@ func (d *Driver) initChip() error {
 	}
 
 	rfInit := d.rfInit3070
-	if d.monitorMAC == 0x5390 {
-		rfInit = d.rfInit5370
+	if d.monitorMAC != 0 {
+		rfInit = d.rfInit53xx
 	}
 	if err := rfInit(); err != nil {
 		return fmt.Errorf("run: RF init: %w", err)
@@ -182,14 +192,14 @@ func (d *Driver) initChip() error {
 		return err
 	}
 
-	if d.monitorMAC == 0x5390 {
-		if err := d.rfSetup5370(); err != nil {
+	if d.monitorMAC != 0 {
+		if err := d.rfSetup53xx(); err != nil {
 			return err
 		}
-		if err := d.tune5370(1); err != nil {
+		if err := d.tune53xx(1); err != nil {
 			return err
 		}
-		return d.enableMonitor5370()
+		return d.enableMonitor53xx()
 	}
 	if err := d.rfSetup3070(); err != nil {
 		return fmt.Errorf("run: RF setup: %w", err)
@@ -242,8 +252,8 @@ func (d *Driver) bbpInit() error {
 		return fmt.Errorf("run: BBP did not wake up")
 	}
 
-	if d.monitorMAC == 0x5390 {
-		if err := d.bbp5370(); err != nil {
+	if d.monitorMAC != 0 {
+		if err := d.bbp53xx(); err != nil {
 			return err
 		}
 	} else {

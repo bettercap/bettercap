@@ -112,6 +112,7 @@ def emit_tables(text: str) -> str:
         "RT3070_DEF_RF": ("type rfEntry struct {\n\treg uint8\n\tval uint8\n}\n\nvar defRF3070 = []rfEntry{", "uint8"),
         "RT5390_DEF_BBP": ("var defBBP5390 = []bbpEntry{", "uint8"),
         "RT5390_DEF_RF": ("var defRF5390 = []rfEntry{", "uint8"),
+        "RT5392_DEF_RF": ("var defRF5392 = []rfEntry{", "uint8"),
         "RT3070_RF3052": ("type rf3052Entry struct {\n\tn uint8\n\tr uint8\n\tk uint8\n}\n\nvar rf3052 = []rf3052Entry{", "uint8"),
         "RT2860_RF2850": ("type rf2850Entry struct {\n\tchannel uint8\n\tr1   uint32\n\tr2   uint32\n\tr3   uint32\n\tr4   uint32\n}\n\nvar rf2850 = []rf2850Entry{", "uint32"),
     }

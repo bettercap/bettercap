@@ -95,10 +95,15 @@ func (d *Driver) deliver(record []byte, rxd uint32, channel int) {
 	ant := d.maxRSSIChain(rxwi)
 	rssi := int8(rxwi[8+ant])
 
+	signal := d.rssiToDBM(rssi, ant, channel)
+	if d.monitorMAC == 0x5392 {
+		// The stronger calibrated signal can have the smaller raw AGC byte.
+		signal = max(d.rssiToDBM(int8(rxwi[8]), 0, channel), d.rssiToDBM(int8(rxwi[9]), 1, channel))
+	}
 	frame := usr.Frame{
 		MPDU:  bytes.Clone(mpdu),
 		Freq:  usr.ChannelFreq(channel),
-		RSSI:  d.rssiToDBM(rssi, ant, channel),
+		RSSI:  signal,
 		Rate:  phyToRate(rxwi),
 		L2Pad: l2pad,
 	}
@@ -140,7 +145,7 @@ func (d *Driver) maxRSSIChain(rxwi []byte) int {
 // rssiToDBM ports run_rssi2dbm().
 func (d *Driver) rssiToDBM(rssi int8, chain, channel int) int8 {
 	delta := int8(0)
-	if d.monitorMAC == 0x5390 {
+	if d.monitorMAC != 0 {
 		if rssi == 0 {
 			return -128
 		}
