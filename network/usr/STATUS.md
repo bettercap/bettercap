@@ -4,7 +4,7 @@ Hand-off document for `feature/radio`. It describes what exists, what was
 verified on hardware, what is still missing, and how to add the next card
 without re-deriving any of it.
 
-Last updated: after commit `cf4828fd` (MT7601U complete).
+Last updated after the MT7610U monitor and diagnostic-probe port.
 
 ## Scope of the branch
 
@@ -39,7 +39,7 @@ modules/wifi            existing module, unchanged commands/events/REST/caplets
             ├─ firmware/              embedded-vs-external asset policy
             └─ chips/
                  ├─ run/             Ralink RT2xxx/RT3xxx (ISC source)
-                 ├─ mt76/            MediaTek MT76 (ISC source)
+                 ├─ mt76/            MediaTek MT76 (per-file sources in PROVENANCE.md)
                  └─ all/             blank imports, compiled by default
 cmd/wifiprobe           bring-up/validation tool (prepare, RX, TX counter)
 tools/regtable/         C header -> Go register/table generators
@@ -55,7 +55,8 @@ adding a chip does not touch discovery, handshakes, state, events or REST.
 | Ralink RT2870/RT3070 | `chips/run` | **complete**: firmware embedded, RX, TX, hopping | **yes** — RT3070 `148f:3070` |
 | Ralink RT3572/RT5572 | `chips/run` | ported (dual-band, PLL/LDO, 5GHz tuning) | no device |
 | MediaTek MT7601U | `chips/mt76` | **complete**: transport, firmware, init, calibration, RX, TX | no device |
-| MediaTek MT7610U / MT7612U | `chips/mt76` | not started (shared helpers + tables generator ready) | — |
+| MediaTek MT7610U | `chips/mt76` | 20 MHz dual-band RX and hopping, factory-address diagnostic probe only | pending — fake USB tests pass |
+| MediaTek MT7612U | `chips/mt76` | not started | — |
 | Realtek RTL8812AU/8822BU/CU/8821CU/8814AU/8723DU | — | not started (`rtw88`, GPL-2.0 **or** BSD-3) | — |
 | Realtek RTL8188EU/CU, 8192CU/EU | — | not started (FreeBSD `rtwn`, ISC) | — |
 | Atheros AR9271 | — | not started (FreeBSD `if_uath`, BSD) | — |
@@ -64,8 +65,10 @@ adding a chip does not touch discovery, handshakes, state, events or REST.
 
 The RT3070 was validated end to end: firmware upload, MAC/BBP/RF init, filter
 calibration, channel hopping (1/2/6/9/11 seen concurrently), `wifi.show` with
-encryption/ciphers/clients/RSSI, status bar channel and stats, and TX verified
-by the chip's own counter (+20 for 20 injected frames).
+encryption/ciphers/clients/RSSI, status bar channel and stats, and transmit diagnostics. During the MT7610U port the RT3070 regression captured
+34 frames in three seconds. Three factory-address probe requests incremented
+the clear-on-read TX success counter by three. The earlier +20 measurement
+used the failure counter.
 
 ## Firmware and asset policy
 
@@ -84,7 +87,7 @@ Per-family decision:
 - **Ralink** (`rt2870.bin`): embedded. Ralink's terms allow unmodified binary
   redistribution with the notice; `chips/run/firmware/LICENSE` must stay with
   it.
-- **MediaTek** (`mt7601u.bin`): **not** embedded. MediaTek forbids distribution
+- **MediaTek** (`mt7601u.bin`, `mt7610e.bin`, `mt7610u.bin`): **not** embedded. MediaTek forbids distribution
   "in any form which would require these files themselves to be covered by the
   GNU GPL" and bettercap is GPL-3.0. It has to come from the distro or the user.
 - Check each new vendor's terms before embedding anything; the loader supports
@@ -113,9 +116,9 @@ Per-family decision:
 
 Per card, in order. One card per commit.
 
-1. **MT7610U** — firmware `mt7610u.bin` (external), MCU-driven MAC/BBP init,
-   `MT7610_BANK_SHIFT` RF access (already branchable), its own channel table and
-   RXWI/PHY handling, new PIDs.
+1. **MT7610U hardware verification** — cold-start a reference adapter, capture a
+   known beacon on each supported band, close and reopen, and check the TX
+   success counter with `wifiprobe -tx 3`. General injection remains open.
 2. **MT7612U** — same package; `mt7662u.bin` + ROM patch, different init.
 3. **RTL8812AU** (`rtw88`) — dual-licensed: take the BSD-3 side. Biggest win for
    real users (ALFA AWES036ACH). USB init, firmware `rtw88/rtw8822b_fw.bin` style

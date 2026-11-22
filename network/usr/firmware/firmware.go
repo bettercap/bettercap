@@ -36,66 +36,81 @@ type Image struct {
 // that are not shipped in the binary, in which case a missing file is an
 // error. vendor is an optional subdirectory (e.g. "ralink").
 func Load(name string, embedded []byte, vendor string) (*Image, error) {
-	for _, candidate := range candidates(name, vendor) {
-		data, err := os.ReadFile(candidate)
-		if err == nil {
-			return &Image{Name: name, Data: data, Source: candidate}, nil
+	var dirs []string
+	if override := os.Getenv("BETTERCAP_WIFI_FIRMWARE"); override != "" {
+		if filepath.Base(override) == name {
+			if img, err := readImage(override); err == nil {
+				return img, nil
+			}
+		} else {
+			dirs = append(dirs, override)
 		}
 	}
-
+	for _, path := range searchPaths(dirs, vendor, []string{name}) {
+		if img, err := readImage(path); err == nil {
+			return img, nil
+		}
+	}
 	if len(embedded) > 0 {
 		return &Image{Name: name, Data: embedded, Source: "embedded"}, nil
 	}
-
 	return nil, fmt.Errorf("%q not found; set BETTERCAP_WIFI_FIRMWARE=/path/to/%s or BETTERCAP_WIFI_FIRMWARE_DIR", name, name)
 }
 
-func candidates(name, vendor string) []string {
-	var paths []string
-
-	withVendor := func(dir string) {
-		paths = append(paths, filepath.Join(dir, name))
-		if vendor != "" {
-			paths = append(paths, filepath.Join(dir, vendor, name))
+// LoadExternal searches each firmware location for an ordered list of compatible images.
+// An explicit file override may have any name.
+func LoadExternal(vendor, preferred string, alternatives ...string) (*Image, error) {
+	names := append([]string{preferred}, alternatives...)
+	var dirs []string
+	if override := os.Getenv("BETTERCAP_WIFI_FIRMWARE"); override != "" {
+		info, err := os.Stat(override)
+		if err != nil {
+			return nil, fmt.Errorf("firmware override: %w", err)
+		}
+		if !info.IsDir() {
+			return readImage(override)
+		}
+		dirs = append(dirs, override)
+	}
+	for _, path := range searchPaths(dirs, vendor, names) {
+		img, err := readImage(path)
+		if err == nil {
+			return img, nil
+		}
+		if !os.IsNotExist(err) {
+			return nil, err
 		}
 	}
+	return nil, fmt.Errorf("firmware %v not found; set BETTERCAP_WIFI_FIRMWARE or BETTERCAP_WIFI_FIRMWARE_DIR", names)
+}
 
-	// Explicit single-file override wins over everything.
-	if env := os.Getenv("BETTERCAP_WIFI_FIRMWARE"); env != "" {
-		if filepath.Base(env) == name {
-			paths = append(paths, env)
-		} else {
-			// A directory was given: look inside it.
-			paths = append(paths, filepath.Join(env, name))
+func readImage(path string) (*Image, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return &Image{Name: filepath.Base(path), Data: data, Source: path}, nil
+}
+
+func searchPaths(dirs []string, vendor string, names []string) []string {
+	if dir := os.Getenv("BETTERCAP_WIFI_FIRMWARE_DIR"); dir != "" {
+		dirs = append(dirs, dir)
+	}
+	dirs = append(dirs, ".", "/lib/firmware", "/usr/lib/firmware", "/usr/local/share/bettercap")
+	if dir, err := os.UserConfigDir(); err == nil {
+		dirs = append(dirs, filepath.Join(dir, "bettercap"))
+	}
+	if dir, err := os.UserHomeDir(); err == nil {
+		dirs = append(dirs, filepath.Join(dir, ".bettercap"))
+	}
+	var paths []string
+	for _, dir := range dirs {
+		for _, name := range names {
+			paths = append(paths, filepath.Join(dir, name))
 			if vendor != "" {
-				paths = append(paths, filepath.Join(env, vendor, name))
+				paths = append(paths, filepath.Join(dir, vendor, name))
 			}
 		}
 	}
-
-	if dir := os.Getenv("BETTERCAP_WIFI_FIRMWARE_DIR"); dir != "" {
-		withVendor(dir)
-	}
-
-	paths = append(paths, name)
-	if vendor != "" {
-		paths = append(paths, filepath.Join(vendor, name))
-	}
-
-	for _, dir := range []string{
-		"/lib/firmware",
-		"/usr/lib/firmware",
-		"/usr/local/share/bettercap",
-	} {
-		withVendor(dir)
-	}
-
-	if dir, err := os.UserConfigDir(); err == nil {
-		withVendor(filepath.Join(dir, "bettercap"))
-	}
-	if dir, err := os.UserHomeDir(); err == nil {
-		withVendor(filepath.Join(dir, ".bettercap"))
-	}
-
 	return paths
 }

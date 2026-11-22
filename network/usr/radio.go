@@ -168,6 +168,7 @@ func (r *radio) Prepare() error {
 	mac := drv.MAC()
 	r.ep = network.NewEndpointNoResolve(network.MonitorModeAddress, mac.String(), r.Name(), 0)
 	r.prepared = true
+	r.closed.Store(false)
 
 	return nil
 }
@@ -176,6 +177,8 @@ func (r *radio) Prepare() error {
 // setFrequencies() expects MHz (channels are derived from them), exactly like
 // network.GetSupportedFrequencies does for the kernel backend.
 func (r *radio) Channels() ([]int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.drv == nil {
 		return nil, errors.New("usb: radio not prepared")
 	}
@@ -192,6 +195,8 @@ func (r *radio) Channels() ([]int, error) {
 }
 
 func (r *radio) SetChannel(channel int) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.drv == nil {
 		return errors.New("usb: radio not prepared")
 	}
@@ -210,6 +215,8 @@ func (r *radio) SetChannel(channel int) error {
 // TXCount exposes the chip TX counter when the driver provides one, which is
 // how TX can be verified on hardware without a second sniffer.
 func (r *radio) TXCount() (uint64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.drv == nil {
 		return 0, errors.New("usb: radio not prepared")
 	}
@@ -217,6 +224,19 @@ func (r *radio) TXCount() (uint64, error) {
 		return s.TXCount()
 	}
 	return 0, errors.New("usb: this driver does not expose TX counters")
+}
+
+// SendDiagnosticProbe asks a capable driver to send one factory-address probe request.
+func (r *radio) SendDiagnosticProbe() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.opened {
+		return errors.New("usb: radio is closed")
+	}
+	if d, ok := r.drv.(interface{ SendDiagnosticProbe() error }); ok {
+		return d.SendDiagnosticProbe()
+	}
+	return errors.New("usb: diagnostic probe is unavailable")
 }
 
 // SetTxPower is a no-op for now: TX power on these chips comes from the ROM
@@ -239,6 +259,7 @@ func (r *radio) Open() (network.Handle, error) {
 	}
 
 	if err := r.drv.Open(context.Background()); err != nil {
+		_ = r.closeLocked()
 		return nil, err
 	}
 
@@ -247,6 +268,8 @@ func (r *radio) Open() (network.Handle, error) {
 }
 
 func (r *radio) Healthy() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.closed.Load() || r.drv == nil {
 		return false
 	}
@@ -261,10 +284,12 @@ func (r *radio) Healthy() bool {
 }
 
 func (r *radio) Caps() network.Caps {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	caps := network.Caps{
-		Inject:        true,
+		Inject:        !r.info.ProbeRequestsOnly,
 		Hop:           true,
-		SpoofMAC:      true,
+		SpoofMAC:      !r.info.ProbeRequestsOnly,
 		ActiveMonitor: network.FakeMacUnimplemented,
 	}
 
@@ -284,6 +309,10 @@ func (r *radio) Close() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	return r.closeLocked()
+}
+
+func (r *radio) closeLocked() error {
 	if r.closed.Swap(true) {
 		return nil
 	}
@@ -305,6 +334,8 @@ func (r *radio) Close() error {
 		r.ctx.Close()
 	}
 
+	r.opened, r.prepared = false, false
+	r.drv, r.intf, r.cfg, r.dev, r.ctx, r.usb = nil, nil, nil, nil, nil, nil
 	return err
 }
 

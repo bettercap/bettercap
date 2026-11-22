@@ -1,6 +1,7 @@
 package run
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -95,8 +96,12 @@ func (d *Driver) InjectFrame(mpdu []byte) error {
 	txwi[1] = txTXOPBackoff                                           // txop
 	binary.LittleEndian.PutUint16(txwi[2:4], rateCCK1|RT2860_PHY_CCK) // phy
 	txwi[4] = txNSEQ | txACK                                          // xflags
-	txwi[5] = 0                                                       // wcid: no station table entry in monitor mode
-	binary.LittleEndian.PutUint16(txwi[6:8], uint16(frameLen))        // len
+	// The factory-address broadcast probe used by wifiprobe has no ACK recipient.
+	if len(mpdu) >= 24 && mpdu[0] == 0x40 && mpdu[4]&1 != 0 && bytes.Equal(mpdu[10:16], d.mac) {
+		txwi[4] &^= txACK
+	}
+	txwi[5] = 0                                                // wcid: no station table entry in monitor mode
+	binary.LittleEndian.PutUint16(txwi[6:8], uint16(frameLen)) // len
 
 	copy(buf[4+txwiSize:], mpdu)
 

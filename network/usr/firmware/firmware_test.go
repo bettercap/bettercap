@@ -91,3 +91,38 @@ func TestLoadMissing(t *testing.T) {
 		t.Error("expected an error when the asset exists nowhere")
 	}
 }
+
+func TestExternalFirmwarePreference(t *testing.T) {
+	dir := t.TempDir()
+	vendor := filepath.Join(dir, "mediatek")
+	if err := os.Mkdir(vendor, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BETTERCAP_WIFI_FIRMWARE", "")
+	t.Setenv("BETTERCAP_WIFI_FIRMWARE_DIR", dir)
+	check := func(name string) {
+		t.Helper()
+		img, err := LoadExternal("mediatek", "mt7610e.bin", "mt7610u.bin")
+		if err != nil || img.Name != name || string(img.Data) != name {
+			t.Fatalf("got %+v %v, want %q", img, err, name)
+		}
+	}
+	for _, name := range []string{"mt7610u.bin", "mt7610e.bin"} {
+		if err := os.WriteFile(filepath.Join(vendor, name), []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+		check(name)
+	}
+	override := t.TempDir()
+	if err := os.WriteFile(filepath.Join(override, "mt7610u.bin"), []byte("mt7610u.bin"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BETTERCAP_WIFI_FIRMWARE", override)
+	check("mt7610u.bin")
+	path := filepath.Join(override, "custom.fw")
+	if err := os.WriteFile(path, []byte("custom.fw"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BETTERCAP_WIFI_FIRMWARE", path)
+	check("custom.fw")
+}

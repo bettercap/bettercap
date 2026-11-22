@@ -77,6 +77,8 @@ type Info struct {
 	Reenumerates bool
 	// ActiveMonitor reports hardware ACK support for forged source MACs.
 	ActiveMonitor ActiveMonitor
+	// ProbeRequestsOnly limits transmission to a factory-address diagnostic probe.
+	ProbeRequestsOnly bool
 }
 
 // USB is the slice of the USB device a driver is allowed to touch. It exists
@@ -101,14 +103,18 @@ func NewUSB(dev *gousb.Device, intf *gousb.Interface) *USB {
 		Dev:  dev,
 		Intf: intf,
 		ControlOut: func(request uint8, val, idx uint16, data []byte) error {
-			if _, err := dev.Control(0x40, request, val, idx, data); err != nil {
+			if n, err := dev.Control(0x40, request, val, idx, data); err != nil {
 				return fmt.Errorf("control out 0x%02x: %w", request, err)
+			} else if n != len(data) {
+				return fmt.Errorf("control out 0x%02x: transferred %d of %d bytes", request, n, len(data))
 			}
 			return nil
 		},
 		ControlIn: func(request uint8, val, idx uint16, data []byte) error {
-			if _, err := dev.Control(0xc0, request, val, idx, data); err != nil {
+			if n, err := dev.Control(0xc0, request, val, idx, data); err != nil {
 				return fmt.Errorf("control in 0x%02x: %w", request, err)
+			} else if n != len(data) {
+				return fmt.Errorf("control in 0x%02x: transferred %d of %d bytes", request, n, len(data))
 			}
 			return nil
 		},

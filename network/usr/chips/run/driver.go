@@ -97,13 +97,14 @@ type Driver struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	open     atomic.Bool
-	closed   atomic.Bool
-	mu       sync.Mutex
-	rxMu     sync.Mutex
-	txSeq    uint16
-	txMu     sync.Mutex
-	progress usr.ProgressFunc
+	open      atomic.Bool
+	closed    atomic.Bool
+	mu        sync.Mutex
+	rxMu      sync.Mutex
+	txSuccess uint64
+	txSeq     uint16
+	txMu      sync.Mutex
+	progress  usr.ProgressFunc
 }
 
 // Prepare identifies the chip and reads the ROM. It mirrors run_attach() and
@@ -256,14 +257,16 @@ func (d *Driver) Close() error {
 	return nil
 }
 
-// TXCount returns the accumulated TX frame counter (TX_STA_CNT0), used to
-// validate the injection path on real hardware.
+// TXCount accumulates the clear-on-read success field of TX_STA_CNT1.
 func (d *Driver) TXCount() (uint64, error) {
-	val, err := d.read(RT2860_TX_STA_CNT0)
+	d.txMu.Lock()
+	defer d.txMu.Unlock()
+	val, err := d.read(RT2860_TX_STA_CNT1)
 	if err != nil {
 		return 0, err
 	}
-	return uint64(val), nil
+	d.txSuccess += uint64(uint16(val))
+	return d.txSuccess, nil
 }
 
 func (d *Driver) delay(ms int) {

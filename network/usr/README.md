@@ -58,6 +58,20 @@ bettercap -iface en0 -eval "set wifi.interface usb0; wifi.recon on; wifi.show"
 |---|---|---|---|
 | `run` (Ralink) | RT3070 / RT3071 / RT3072 | `rt2870.bin` (embedded) | RX/TX/hop, validated on RT3070 |
 | `run` (Ralink) | RT3572 / RT5572 | `rt2870.bin` (embedded, 2nd half) | dual-band, ported from upstream, unverified |
+| `mt76` (MediaTek) | MT7601U | `mt7601u.bin` (external) | 2.4 GHz RX/TX/hop, hardware validation pending |
+| `mt76` (MediaTek) | MT7610U (`0e8d:7610`, `148f:7610`) | `mt7610e.bin` or `mt7610u.bin` (external) | 20 MHz monitor capture and hopping, diagnostic probes only, hardware validation pending |
+
+For MT7610U, place the firmware under a `mediatek/` firmware directory or
+set `BETTERCAP_WIFI_FIRMWARE` to a file. To check a reference adapter, start
+from a cold plug, choose channels used by a known access point, and compare the
+hardware success counter before and after a diagnostic probe burst.
+
+```sh
+go run ./cmd/wifiprobe -iface usb:0e8d:7610 -prepare
+go run ./cmd/wifiprobe -iface usb:0e8d:7610 -channel 1 -timeout 10s
+go run ./cmd/wifiprobe -iface usb:0e8d:7610 -channel 36 -timeout 10s
+go run ./cmd/wifiprobe -iface usb:0e8d:7610 -channel 1 -tx 3
+```
 
 The remaining families are ported one at a time; each needs its own bring-up
 session on real hardware. Firmware lookup for every driver goes through

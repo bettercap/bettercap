@@ -53,8 +53,8 @@ func parseUcode(data []byte) (ucodeHeader, []byte, error) {
 		return hdr, nil, fmt.Errorf("mt76: invalid ILM length %d", hdr.ILMLen)
 	}
 
-	need := 32 + int(hdr.ILMLen) + int(hdr.DLMLen)
-	if need > len(data) {
+	need := 32 + uint64(hdr.ILMLen) + uint64(hdr.DLMLen)
+	if need > uint64(len(data)) {
 		return hdr, nil, fmt.Errorf("mt76: firmware payload too short (%d < %d)", len(data), need)
 	}
 

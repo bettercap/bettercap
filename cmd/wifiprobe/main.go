@@ -6,9 +6,10 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"flag"
 	"fmt"
-	"net"
 	"os"
 	"time"
 
@@ -21,10 +22,18 @@ import (
 )
 
 func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "[!]", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
 	iface := flag.String("iface", "usb0", "radio spec: usb0, usb1, usb:VID:PID")
 	timeout := flag.Duration("timeout", 10*time.Second, "how long to listen for frames")
 	list := flag.Bool("list", false, "list supported devices and exit")
 	prepareOnly := flag.Bool("prepare", false, "only claim the device and read its ROM, do not enter monitor mode")
+	channel := flag.Int("channel", 0, "listen or send diagnostic probes on this channel (default: driver startup channel)")
 	txCount := flag.Int("tx", 0, "inject N probe requests and report the hardware TX counter delta, then exit")
 	flag.Parse()
 
@@ -32,22 +41,22 @@ func main() {
 		devs := usr.Devices()
 		if len(devs) == 0 {
 			fmt.Println("no userland drivers registered")
-			return
+			return nil
 		}
 		for _, d := range devs {
 			fmt.Printf("%04x:%04x\t%s\n", d.VID, d.PID, d.Info.Name)
 		}
-		return
+		return nil
 	}
 
 	radio, err := network.NewRadio(*iface)
 	if err != nil {
-		fail("could not create radio: %v", err)
+		return fmt.Errorf("could not create radio: %v", err)
 	}
 
 	start := time.Now()
 	if err = radio.Prepare(); err != nil {
-		fail("could not prepare radio: %v", err)
+		return fmt.Errorf("could not prepare radio: %v", err)
 	}
 	fmt.Printf("[+] %s ready in %s: %s (%s)\n",
 		radio.Name(), time.Since(start).Round(time.Millisecond),
@@ -56,42 +65,49 @@ func main() {
 	channels, _ := radio.Channels()
 	fmt.Printf("[+] %d frequencies: %v\n", len(channels), channels)
 
+	defer radio.Close()
 	if *prepareOnly {
-		return
+		return nil
 	}
 
 	handle, err := radio.Open()
 	if err != nil {
-		fail("could not open radio: %v", err)
+		return fmt.Errorf("could not open radio: %v", err)
 	}
-	defer radio.Close()
 
+	if *channel != 0 {
+		if err := radio.SetChannel(*channel); err != nil {
+			return fmt.Errorf("could not tune channel %d: %v", *channel, err)
+		}
+	}
 	fmt.Printf("[+] monitor mode up\n")
 
 	if *txCount > 0 {
-		testTX(radio, handle, *txCount)
-		return
+		return testTX(radio, handle, *txCount, *channel)
 	}
 
 	fmt.Printf("[+] listening for %s ...\n", *timeout)
 
 	src := gopacket.NewPacketSource(handle, handle.LinkType())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	packetsIn := src.PacketsCtx(ctx)
 	deadline := time.After(*timeout)
 
 	frames, bssids := 0, 0
 	seen := map[string]bool{}
 
 	for {
+		var packet gopacket.Packet
 		select {
 		case <-deadline:
 			fmt.Printf("[+] %d frames, %d BSSIDs\n", frames, bssids)
-			return
-		default:
-		}
-
-		packet, err := src.NextPacket()
-		if err != nil {
-			fail("read error: %v", err)
+			return nil
+		case p, ok := <-packetsIn:
+			if !ok {
+				return errors.New("capture stream closed")
+			}
+			packet = p
 		}
 		frames++
 
@@ -125,33 +141,43 @@ func main() {
 	}
 }
 
-// testTX injects harmless probe requests (nobody acts on them) and compares
-// the chip's TX frame counter before and after, which validates the whole
-// descriptor/TXWI/endpoint path without needing a second sniffer.
-func testTX(radio network.Radio, handle network.Handle, count int) {
+// testTX compares the hardware counter before and after the requested probe burst.
+func testTX(radio network.Radio, handle network.Handle, count, channel int) error {
 	type statser interface {
 		TXCount() (uint64, error)
 	}
 
 	stats, ok := radio.(statser)
 	if !ok {
-		fail("this radio does not expose TX counters")
+		return errors.New("this radio does not expose TX counters")
 	}
 
 	before, err := stats.TXCount()
 	if err != nil {
-		fail("could not read TX counter: %v", err)
+		return fmt.Errorf("could not read TX counter: %v", err)
 	}
 
-	src, _ := net.ParseMAC("02:00:ba:dc:0f:ee")
+	if channel == 0 {
+		channel = 1
+	}
+	sendProbe := func(seq int) error {
+		if !radio.Caps().Inject {
+			prober, ok := radio.(interface{ SendDiagnosticProbe() error })
+			if !ok {
+				return errors.New("this radio does not support diagnostic probes")
+			}
+			return prober.SendDiagnosticProbe()
+		}
+		err, pkt := packets.NewDot11ProbeRequest(radio.Endpoint().HW, uint16(seq), "bettercap-tx-test", channel)
+		if err != nil {
+			return err
+		}
+		return handle.WritePacketData(pkt)
+	}
 	injected := 0
-
 	for i := 0; i < count; i++ {
-		if err, pkt := packets.NewDot11ProbeRequest(src, uint16(i), "bettercap-tx-test", 1); err != nil {
-			fail("could not build probe request: %v", err)
-			break
-		} else if err := handle.WritePacketData(pkt); err != nil {
-			fail("injection failed: %v", err)
+		if err := sendProbe(i); err != nil {
+			return fmt.Errorf("diagnostic probe failed: %v", err)
 		}
 		injected++
 		time.Sleep(50 * time.Millisecond)
@@ -161,14 +187,16 @@ func testTX(radio network.Radio, handle network.Handle, count int) {
 
 	after, err := stats.TXCount()
 	if err != nil {
-		fail("could not read TX counter: %v", err)
+		return fmt.Errorf("could not read TX counter: %v", err)
 	}
 
+	if after < before {
+		return fmt.Errorf("TX counter went backwards (%d to %d)", before, after)
+	}
 	fmt.Printf("[+] injected %d frames, chip TX counter delta: %d (before %d, after %d)\n",
 		injected, after-before, before, after)
-}
-
-func fail(format string, args ...any) {
-	fmt.Fprintf(os.Stderr, "[!] "+format+"\n", args...)
-	os.Exit(1)
+	if after == before {
+		return errors.New("the hardware TX counter did not advance")
+	}
+	return nil
 }

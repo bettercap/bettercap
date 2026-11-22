@@ -63,3 +63,17 @@ func TestRadiotapLinkType(t *testing.T) {
 		t.Errorf("link type = %d, want %d (RadioTap)", radiotapLinkType, layers.LinkTypeIEEE80211Radio)
 	}
 }
+
+func TestDiagnosticRadioCapabilities(t *testing.T) {
+	r := &radio{info: Info{ProbeRequestsOnly: true, ActiveMonitor: ActiveMonitorNone}}
+	caps := r.Caps()
+	if caps.Inject || caps.SpoofMAC || !caps.Hop {
+		t.Fatalf("incorrect diagnostic-only capabilities: %+v", caps)
+	}
+	if err := r.SendDiagnosticProbe(); err == nil {
+		t.Fatal("sent probe without opening radio")
+	}
+	if !(new(radio)).Caps().Inject {
+		t.Fatal("existing drivers lost injection capability")
+	}
+}

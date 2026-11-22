@@ -718,10 +718,14 @@ func (mod *WiFiModule) Configure() error {
 
 		// we need to start somewhere, this is just to check if
 		// this OS supports switching channel programmatically.
-		if err = mod.radio.SetChannel(1); err != nil {
-			return fmt.Errorf("error while initializing %s to channel 1: %s", ifName, err)
+		initialChannel := 1
+		if len(mod.frequencies) > 0 && !slices.Contains(mod.frequencies, 2412) {
+			initialChannel = network.Dot11Freq2Chan(mod.frequencies[0])
 		}
-		mod.State.Store("channel", 1)
+		if err = mod.radio.SetChannel(initialChannel); err != nil {
+			return fmt.Errorf("error while initializing %s to channel %d: %w", ifName, initialChannel, err)
+		}
+		mod.State.Store("channel", initialChannel)
 
 		mod.Info("started (min rssi: %d dBm)", mod.minRSSI)
 	}
