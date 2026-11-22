@@ -22,11 +22,10 @@ const (
 
 // FamilyForUSB identifies the WLAN function's chipset from its USB ID.
 func FamilyForUSB(vid, pid uint16) Family {
-	switch uint32(vid)<<16 | uint32(pid) {
-	case 0x0e8d7961, 0x35746211, 0x08469060, 0x08469065, 0x35bc0107:
-		return MT7921AU
-	case 0x0e8d7925, 0x08469072:
-		return MT7925AU
+	for _, id := range usbFamilies {
+		if id.vid == vid && id.pid == pid {
+			return id.f
+		}
 	}
 	return 0
 }

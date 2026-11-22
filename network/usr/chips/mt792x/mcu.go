@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync/atomic"
 	"time"
 )
 
@@ -90,13 +91,19 @@ func writeFull(ctx context.Context, out bulkTransfer, b []byte) error {
 	return err
 }
 
+type replyWaiter struct {
+	seq, eid  byte
+	commandID uint32
+	data      chan []byte
+}
+
 // One reader owns EP 0x84 throughout download. An in-flight read lets the
 // hardware drain its RX FIFO while the firmware endpoint is busy.
 type mcu struct {
 	f       Family
 	write   bulkTransfer
 	seq     byte
-	events  chan []byte
+	pending atomic.Pointer[replyWaiter]
 	done    chan struct{}
 	stop    context.CancelFunc
 	readErr error // published by closing done
@@ -104,7 +111,7 @@ type mcu struct {
 
 func startMCU(parent context.Context, f Family, read, write bulkTransfer, receive func([]byte)) *mcu {
 	ctx, cancel := context.WithCancel(parent)
-	m := &mcu{f: f, write: write, events: make(chan []byte, 32), done: make(chan struct{}), stop: cancel}
+	m := &mcu{f: f, write: write, done: make(chan struct{}), stop: cancel}
 	go func() {
 		defer close(m.done)
 		buf := make([]byte, 16384)
@@ -123,15 +130,17 @@ func startMCU(parent context.Context, f Family, read, write bulkTransfer, receiv
 				return
 			}
 			if event := eventBytes(f, buf[:n]); event != nil {
-				// Firmware logs and unsolicited notifications have sequence zero.
-				if event[f.eventHeader()-7] == 0 {
-					continue
-				}
-				select {
-				case m.events <- bytes.Clone(event):
-				case <-ctx.Done():
-					m.readErr = ctx.Err()
-					return
+				pos := f.eventHeader() - 8
+				req := m.pending.Load()
+				if req != nil && event[pos+1] == req.seq && (req.eid == 0 || event[pos] == req.eid) {
+					body := event[f.eventHeader():]
+					if req.commandID&unified != 0 && req.commandID != unified|MCU_UNI_CMD_CHIP_CONFIG && event[pos] == 1 && len(body) >= 8 && body[0] != byte(req.commandID) {
+						continue
+					}
+					select {
+					case req.data <- bytes.Clone(event):
+					default:
+					}
 				}
 			} else if receive != nil && n != 0 {
 				receive(buf[:n])
@@ -154,6 +163,12 @@ func (m *mcu) send(ctx context.Context, c command, wait bool, eid byte) ([]byte,
 	default:
 	}
 	m.seq = m.seq%15 + 1
+	var req *replyWaiter
+	if wait {
+		req = &replyWaiter{m.seq, eid, c.id, make(chan []byte, 1)}
+		m.pending.Store(req)
+		defer m.pending.Store(nil)
+	}
 	if err := writeFull(ctx, m.write, c.wire(m.f, m.seq)); err != nil {
 		return nil, fmt.Errorf("MCU command %#x: %w", c.id, err)
 	}
@@ -162,11 +177,22 @@ func (m *mcu) send(ctx context.Context, c command, wait bool, eid byte) ([]byte,
 	}
 	for {
 		select {
-		case data := <-m.events:
-			pos := m.f.eventHeader() - 8
-			if data[pos+1] == m.seq && (eid == 0 || data[pos] == eid) {
-				return data, nil
+		case data := <-req.data:
+			// Unified result events carry a command ID and completion status.
+			// Capability queries instead carry a variable-length TLV report.
+			if c.id&unified != 0 && c.id != unified|MCU_UNI_CMD_CHIP_CONFIG && data[m.f.eventHeader()-8] == 1 {
+				body := data[m.f.eventHeader():]
+				if len(body) < 8 {
+					return nil, fmt.Errorf("MCU command %#x: short result", c.id)
+				}
+				if body[0] != byte(c.id) {
+					continue
+				}
+				if status := binary.LittleEndian.Uint32(body[4:]); status != 0 {
+					return nil, fmt.Errorf("MCU command %#x: firmware status %#x", c.id, status)
+				}
 			}
+			return data, nil
 		case <-m.done:
 			return nil, m.readErr
 		case <-ctx.Done():

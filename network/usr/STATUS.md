@@ -4,7 +4,7 @@ Hand-off document for `feature/radio`. It describes what exists, what was
 verified on hardware, what is still missing, and how to add the next card
 without re-deriving any of it.
 
-Last updated after the RTL8822CU dual-band monitor port.
+Last updated after the MT7921AU and MT7925AU monitor ports.
 
 ## Scope of the branch
 
@@ -41,6 +41,7 @@ modules/wifi            existing module, unchanged commands/events/REST/caplets
                  ├─ ar9271/          Atheros HTC/WMI monitor receiver
                  ├─ run/             Ralink RT2xxx/RT3xxx (ISC source)
                  ├─ mt76/            MediaTek MT76 (per-file sources in PROVENANCE.md)
+                 ├─ mt792x/          MediaTek Connac2 and Connac3 USB monitor receivers
                  ├─ rt2500usb/       firmware-free Ralink RT2570
                  ├─ rtl8187/         firmware-free Realtek RTL8187L/B
                  ├─ rtl8812au/       Realtek 8812AU/8821AU, 8188EUS, 8188FTV, 8192CU, 8192EU and 8192FU family receivers
@@ -66,7 +67,8 @@ adding a chip does not touch discovery, handshakes, state, events or REST.
 | Ralink RT5372 | `chips/run` | `148f:5372` with RT5392 silicon and RF5372, receive-only monitor, channels 1–14 | emulated dual-chain eFUSE board, tuning and RX. Physical check pending |
 | Ralink RT5572 | `chips/run` | `148f:5572` with RT5592 silicon, 20 MHz receive on 38 primary channels across 2.4 and 5 GHz | emulated 20/40 MHz crystal boards, single/dual-chain gain, channel hopping and 24-byte RXWI. Physical check pending |
 | Ralink RT2500USB (RT2570) | `chips/rt2500usb` | 29 USB IDs, six RF variants, firmware-free receive and hopping on channels 1–14 | emulated Buffalo/Nintendo board, cold open, hop, capture, disconnect and warm reopen. Physical check pending |
-| MediaTek MT7921AU, MT7925AU | `chips/mt792x` | seven USB IDs, native ROM patch and firmware startup, factory capability probes, sampling of a running monitor | emulated both reference firmware downloads, cold DMA setup and 5,760 reference receive vectors. Monitor registration and physical verification pending |
+| MediaTek MT7921AU | `chips/mt792x` | five USB IDs, external MT7961 firmware, factory-selected receiver paths, 20 MHz capture on board-supported 2.4 and 5 GHz channels | emulated firmware startup, all 39 tunes, capture, failed retune, unplug and warm reopen. Physical verification pending |
+| MediaTek MT7925AU | `chips/mt792x` | two USB IDs, external MT7925 firmware, Connac3 monitor receive and 20 MHz tuning on board-supported 2.4 and 5 GHz channels | emulated firmware startup, dual-chain signal combining, all 39 tunes, capture, failed retune, unplug and warm reopen. Physical verification pending |
 | Atheros AR9271 | `chips/ar9271` | 18 USB IDs, HTC firmware boot, factory gain selection, 20 MHz monitor capture and channel tuning on channels 1–14 | emulated cold boot, calibration, warm reopen, channel changes and disconnect. Physical capture pending |
 | Realtek RTL8187L/B | `chips/rtl8187` | 21 USB IDs, RTL8225 and RTL8225z2 RF, monitor reception and hopping on channels 1–14 | emulated L, native B and early B with an L USB ID. Physical capture pending |
 | Realtek RTL8188EUS | `chips/rtl8812au` | 13 USB IDs, embedded firmware, receive-only capture and 20 MHz tuning on channels 1–14 | emulated factory eFuse, cold start, aggregate RX, hopping and warm reopen. Physical check pending |
@@ -84,7 +86,7 @@ adding a chip does not touch discovery, handshakes, state, events or REST.
 
 The parity baseline is the 25 chip packages with a `driver.py` in
 [wifit3 at 2a2d91e](https://github.com/derv82/wifit3/tree/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips).
-Twenty-two have Go monitor implementations. Only the RT3070 has a local
+Twenty-four have Go monitor implementations. Only the RT3070 has a local
 end-to-end hardware capture. USB IDs within a family are counted separately
 from chip packages.
 
@@ -184,7 +186,7 @@ Cross-cutting work after the cards exist:
 - **Windows/macOS CI matrix** for the driver packages once a second platform is
   exercised on hardware.
 
-For MT7921AU and MT7925AU, `wifiprobe -list-mt792x` lists connected candidate USB addresses. Use `-inspect-mt792x BUS:ADDRESS` to read the silicon revision and power state. Running firmware also reports its factory MAC, receive antennas and bands. Add `-timeout 5s` to sample an already configured monitor. `-boot-mt792x BUS:ADDRESS` checks a cold firmware download, queries the factory capabilities and resets WLAN. On a warm card it queries the resident firmware. The external firmware files are listed in [the MT792x driver notes](chips/mt792x/PROVENANCE.md).
+For MT7921AU and MT7925AU, select the adapter listed by `wifi.radio.show` to start `wifi.recon`. For standalone tests, `wifiprobe -list-mt792x` lists connected candidate USB addresses. Use `-inspect-mt792x BUS:ADDRESS` to read the silicon revision and power state. Running firmware also reports its factory MAC, receive antennas and bands. Add `-timeout 5s` to sample an already configured monitor. `-boot-mt792x BUS:ADDRESS` checks a cold firmware download, queries the factory capabilities and resets WLAN. On a warm card it queries the resident firmware. The external firmware files are listed in [the MT792x driver notes](chips/mt792x/PROVENANCE.md).
 
 For RTL8822CU, `wifiprobe -list-rtl8822cu` identifies attached adapters and `wifiprobe -inspect-rtl8822cu BUS:ADDRESS` reads the board configuration. Add `-timeout 5s` to sample a running monitor on its current channel. `wifiprobe -boot-rtl8822cu BUS:ADDRESS` boots the firmware, reads the package and antenna report and powers WLAN down. `wifiprobe -phy-rtl8822cu BUS:ADDRESS` runs the operational boot with the reported antenna paths and checks every batch of the five receiver programs. It selects the physical receive antennas, calibrates the I/Q converters on both paths and verifies both synthesizers on channel 36 and then channel 1. For `2357:0137`, USB bulk IN endpoint 5 identifies the MediaTek variant before either driver claims it.
 

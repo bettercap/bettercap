@@ -18,3 +18,11 @@ Cold startup loads the unmodified linux-firmware patch and RAM files through the
 | MT7925AU | `mediatek/mt7925/` | `WIFI_MT7925_PATCH_MCU_1_1_hdr.bin` | `WIFI_RAM_CODE_MT7925_1_1.bin` |
 
 Both files may also sit directly in `BETTERCAP_WIFI_FIRMWARE_DIR`. To repeat the full-image USB emulation, set `BETTERCAP_TEST_WIFIT3_CHIPS` to the pinned source tree's `src/wifit3/chips` and run `go test -race ./network/usr/chips/mt792x`. The emulator checks the 196 MT7921AU and 313 MT7925AU scatter transfers against reference digests and checks the cold and resume DMA register traces on both families.
+
+Both WLAN families register with the normal bettercap monitor driver. The MAC, antenna mask and available bands come from the running firmware. The receive filters, eFuse calibration, world-domain limits and per-generation sniffer setup follow the pinned reference. A channel change suppresses frame delivery until the firmware acknowledges the new channel. The Go tests compare the complete startup register and MCU streams and all 39 tuning messages for each reference board. Six GHz is reported as a hardware capability when present. The monitor channel plan covers 2.4 and 5 GHz.
+
+Regenerate the fixed command bodies and register tables with:
+
+```sh
+python3 -B tools/regtable/gen_mt792x_monitor.py --chips /path/to/wifit3/src/wifit3/chips --out network/usr/chips/mt792x/monitor_gen.go
+```

@@ -90,6 +90,13 @@ func QueryCapabilities(ctx context.Context, u *usr.USB, b Board) (Capabilities, 
 	if err != nil {
 		return Capabilities{}, err
 	}
+	if err := drain(ctx, read); err != nil {
+		return Capabilities{}, err
+	}
+	return queryCapabilities(ctx, b.Family, read, write)
+}
+
+func drain(ctx context.Context, read bulkTransfer) error {
 	// A previous session can leave sequence-matched acknowledgements in the FIFO.
 	buf := make([]byte, 16384)
 	for range 8 {
@@ -98,19 +105,19 @@ func QueryCapabilities(ctx context.Context, u *usr.USB, b Board) (Capabilities, 
 		expired := drain.Err()
 		cancel()
 		if ctx.Err() != nil {
-			return Capabilities{}, ctx.Err()
+			return ctx.Err()
 		}
 		if expired == context.DeadlineExceeded {
 			break
 		}
 		if err != nil {
-			return Capabilities{}, err
+			return err
 		}
 		if n == 0 {
 			break
 		}
 	}
-	return queryCapabilities(ctx, b.Family, read, write)
+	return nil
 }
 
 func queryCapabilities(ctx context.Context, f Family, read, write bulkTransfer) (Capabilities, error) {
