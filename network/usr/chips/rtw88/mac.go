@@ -5,6 +5,12 @@ import (
 	"time"
 )
 
+const (
+	macRX    = 1 << 7
+	macTX    = 1 << 6
+	macGates = macRX | macTX
+)
+
 // initMAC sets up the FIFO page allocator and the firmware command ring for
 // the three-bulk-OUT USB layout. The MAC RX gate opens after the first read
 // is queued by the monitor. MAC TX stays disabled.
@@ -19,7 +25,7 @@ func (r *registers) initMAC() {
 	r.write(reg_txdma_pq_map, 2, 0xf5a0)
 	r.write(reg_cr, 2, 0)
 	r.write(reg_fwff_ctrl, 2, r.read(reg_fwff_pkt_info, 2))
-	r.write(reg_cr, 1, 0xff)
+	r.write(reg_cr, 1, 0x3f)
 	r.write(reg_h2cq_csr, 4, 1<<31)
 	for i, pages := range [...]uint32{64, 64, 64, 0, 1803} {
 		r.write(reg_fifopage_info_1+uint16(4*i), 2, pages)

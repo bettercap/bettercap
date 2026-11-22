@@ -55,7 +55,7 @@ func (r *registers) initPHY(b Board) {
 		return
 	}
 	// Keep the MAC transmit and receive gates closed during RF calibration.
-	r.update(reg_cr+1, 1, 3, 0)
+	r.update(reg_cr, 1, macGates, 0)
 	for row := range b.program(mac8822B[:]) {
 		r.write(uint16(row.addr), 1, row.value)
 		if r.err != nil {

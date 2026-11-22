@@ -234,8 +234,15 @@ func CheckFirmware8822BU(ctx context.Context, u *usr.USB) (Board, uint16, uint16
 // CheckPHY8822BU also loads the MAC, baseband, gain and RF programs and reads
 // the synthesizer setting back from both RF paths before powering down.
 func CheckPHY8822BU(ctx context.Context, u *usr.USB) (Board, uint16, uint16, error) {
+	if err := checkLayout(u); err != nil {
+		return Board{}, 0, 0, err
+	}
+	return check8822BU(ctx, u, true)
+}
+
+func checkLayout(u *usr.USB) error {
 	if u == nil || u.Intf == nil {
-		return Board{}, 0, 0, errors.New("RTL8822BU RF check requires a claimed WLAN interface")
+		return errors.New("RTL8822BU requires a claimed WLAN interface")
 	}
 	outputs := 0
 	for addr, ep := range u.Intf.Setting.Endpoints {
@@ -244,17 +251,21 @@ func CheckPHY8822BU(ctx context.Context, u *usr.USB) (Board, uint16, uint16, err
 		}
 	}
 	if outputs != 3 {
-		return Board{}, 0, 0, fmt.Errorf("RTL8822BU PHY requires the three-bulk-OUT queue layout, found %d", outputs)
+		return fmt.Errorf("RTL8822BU PHY requires the three-bulk-OUT queue layout, found %d", outputs)
 	}
-	return check8822BU(ctx, u, true)
+	return nil
+}
+
+func load8822B() (microcode, error) {
+	img, err := firmware.Load("rtl8822bu_fw.bin", nic8822B, "rtw88")
+	if err != nil {
+		return microcode{}, err
+	}
+	return parse8822B(img.Data)
 }
 
 func check8822BU(ctx context.Context, u *usr.USB, checkPHY bool) (Board, uint16, uint16, error) {
-	img, err := firmware.Load("rtl8822bu_fw.bin", nic8822B, "rtw88")
-	if err != nil {
-		return Board{}, 0, 0, err
-	}
-	fw, err := parse8822B(img.Data)
+	fw, err := load8822B()
 	if err != nil {
 		return Board{}, 0, 0, err
 	}

@@ -61,6 +61,16 @@ def generate(src):
                     raise ValueError("unexpected USB register base")
                 out.append(f"{{{reg:#06x},{cuts:#04x},{commands[cmd]},{mask:#04x},{value:#04x}}},")
         out.append("}")
+    channel = assignments(src / "chan.py")
+    for source, name in [("_CCA_IFEM_RFE", "ccaInternalRFE"), ("_CCA_IFEM", "ccaInternal"), ("_CCA_EFEM", "ccaExternal")]:
+        rows = ast.literal_eval(channel[source])
+        out.append(f"var {name} = [2][3]uint32{{")
+        for column in (1, 3):  # 2 RX chains, 2.4 and 5 GHz
+            out.append("{" + ",".join(hex(row[column]) for row in rows) + "},")
+        out.append("}")
+    for source, name in [("_LOW_BAND", "rfLow"), ("_MID_BAND", "rfMiddle"), ("_HIGH_BAND", "rfHigh")]:
+        values = ast.literal_eval(channel[source])
+        out.append(f"var {name} = [...]byte{{" + ",".join(hex(value) for value in values) + "}")
     return subprocess.check_output(["gofmt"], input="\n".join(out).encode())
 
 

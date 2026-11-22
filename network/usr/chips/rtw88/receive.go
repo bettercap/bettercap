@@ -87,7 +87,7 @@ func Sample8822BU(ctx context.Context, u *usr.USB, onFrame func(usr.Frame)) erro
 	if r.err != nil {
 		return r.err
 	}
-	if id != 0xa || ready != 0xc078 || control&(1<<9) == 0 || rcr&0x90000001 != 0x90000001 {
+	if id != 0xa || ready != 0xc078 || control&macRX == 0 || rcr&0x90000001 != 0x90000001 {
 		return errors.New("RTL8822BU requires running firmware with monitor reception enabled")
 	}
 	channel := int(rf & 0xff)

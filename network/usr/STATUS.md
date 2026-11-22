@@ -44,7 +44,7 @@ modules/wifi            existing module, unchanged commands/events/REST/caplets
                  ├─ rt2500usb/       firmware-free Ralink RT2570
                  ├─ rtl8187/         firmware-free Realtek RTL8187L/B
                  ├─ rtl8812au/       Realtek 8812AU/8821AU, 8188EUS, 8188FTV, 8192CU, 8192EU and 8192FU family receivers
-                 ├─ rtw88/           RTL8822BU board, firmware and monitor diagnostics
+                 ├─ rtw88/           RTL8822BU dual-band monitor receiver
                  └─ all/             blank imports, compiled by default
 cmd/wifiprobe           bring-up/validation tool (prepare, RX, TX counter)
 tools/regtable/         C header -> Go register/table generators
@@ -76,12 +76,12 @@ adding a chip does not touch discovery, handshakes, state, events or REST.
 | Realtek RTL8192FU | `chips/rtl8812au` | 6 USB IDs, embedded firmware, factory gain trim and dual-chain 20 MHz capture on channels 1–14 | emulated D-Link RFE 5 and external-PA RFE 7, cold and warm opens, channel hopping, receive gain and disconnect. Physical check pending |
 | Realtek RTL8812AU | `chips/rtl8812au` | 34 USB IDs, board-specific RF programs and receive-only 20 MHz capture on 39 channels | emulated cold boot, both RF paths, aggregate RX, hopping and warm reopen. Physical check pending |
 | Realtek RTL8821AU (RTL8811AU) | `chips/rtl8812au` | 26 USB IDs, vendor-class WLAN interface selection and receive-only 20 MHz capture on 39 channels | emulated power-on, one-chain tuning, capture, failed setup, unplug and warm reopen. Physical check pending |
-| Realtek RTL8822BU | `chips/rtw88` | 36 diagnostic USB IDs, factory eFuse, firmware boot, MAC and dual-chain PHY initialization, and sampling an already running monitor. Channel tuning and cold monitor startup pending | both firmware segments, power recovery and RX decoding tested on emulated USB. Selected radio programs match upstream for 17 RF front ends across six silicon cuts. Physical check pending |
+| Realtek RTL8822BU | `chips/rtw88` | 36 USB IDs, three-bulk-OUT boards, cold firmware boot, dual-chain calibration and 20 MHz monitor capture on 39 channels | emulated firmware startup, receiver calibration, hopping, unplug and reopen. Radio programs match 17 RF front ends across six cuts. Physical capture and RF front ends 12, 18 and 19 pending |
 | Realtek RTL8814AU, RTL8821CU, RTL8822CU, RTL8922AU | — | pending | — |
 
 The parity baseline is the 25 chip packages with a `driver.py` in
 [wifit3 at 2a2d91e](https://github.com/derv82/wifit3/tree/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips).
-Eighteen have Go monitor implementations. Only the RT3070 has a local
+Nineteen have Go monitor implementations. Only the RT3070 has a local
 end-to-end hardware capture. USB IDs within a family are counted separately
 from chip packages.
 
@@ -181,7 +181,7 @@ Cross-cutting work after the cards exist:
 - **Windows/macOS CI matrix** for the driver packages once a second platform is
   exercised on hardware.
 
-For RTL8822BU, `wifiprobe -list-rtl8822bu` lists attached addresses. Use `-inspect-rtl8822bu BUS:ADDRESS` to read the factory settings, or `-boot-rtl8822bu BUS:ADDRESS` to verify firmware startup and return the card to its powered-down state. `-phy-rtl8822bu BUS:ADDRESS` also programs the MAC, gain tables and both RF paths, checks both synthesizers and powers down. With a previously configured monitor, `-inspect-rtl8822bu BUS:ADDRESS -timeout 3s` samples the current channel.
+For RTL8822BU, select the adapter listed by `wifi.radio.show` for `wifi.recon`, or use `wifiprobe -iface usb:2357:0138 -channel 36 -timeout 3s` for a TP-Link Archer T3U Plus. The board's RF front-end type is checked during preparation. `wifiprobe -list-rtl8822bu` lists USB addresses for the standalone diagnostics. Use `-inspect-rtl8822bu BUS:ADDRESS` to read the factory settings, or `-boot-rtl8822bu BUS:ADDRESS` to verify firmware startup and return the card to its powered-down state. `-phy-rtl8822bu BUS:ADDRESS` also programs the MAC, gain tables and both RF paths, checks both synthesizers and powers down. With a previously configured monitor, `-inspect-rtl8822bu BUS:ADDRESS -timeout 3s` samples the current channel.
 
 ## Porting checklist (one card, one commit)
 
