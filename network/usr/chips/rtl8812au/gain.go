@@ -46,6 +46,9 @@ func (r *registerIO) adjustGain() {
 
 func (d *driver) trackGain(done chan struct{}) {
 	defer close(done)
+	if d.chip == rtl8192cu {
+		return // unassociated 92C scan uses a fixed initial gain
+	}
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 	for {

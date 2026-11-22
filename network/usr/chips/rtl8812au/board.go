@@ -11,6 +11,7 @@ import (
 // Board holds factory settings used to select receive calibration and RF tables.
 type Board struct {
 	chip                     chip
+	cu                       board92C
 	btCoexist                bool
 	MAC                      net.HardwareAddr
 	SysConfig                uint32
@@ -36,6 +37,9 @@ func (r *registerIO) efuseByte(addr int) byte {
 	r.update8(R92C_EFUSE_CTRL+2, 3, byte(addr>>8))
 	r.update8(R92C_EFUSE_CTRL+3, 0x80, 0)
 	r.poll(R92C_EFUSE_CTRL, 4, R92C_EFUSE_CTRL_VALID, R92C_EFUSE_CTRL_VALID, 100*time.Millisecond)
+	if r.chip == rtl8192cu && r.err == nil {
+		time.Sleep(50 * time.Microsecond)
+	}
 	return byte(r.read32(R92C_EFUSE_CTRL))
 }
 
@@ -100,13 +104,23 @@ func (r *registerIO) board() (b Board) {
 	if r.chip == rtl8812 {
 		b.Cut++
 	}
-	autoload := r.read8(0x0a)&0x20 != 0
+	boot := r.read8(0x0a)
+	autoload := boot&0x20 != 0
 	if r.err != nil {
 		return
 	}
-	if r.chip == rtl8188 && !autoload {
-		r.err = errors.New("RTL8188EUS: factory eFuse autoload failed")
+	if (r.chip == rtl8188 || r.chip == rtl8192cu) && !autoload {
+		r.err = fmt.Errorf("%s: factory eFuse autoload failed", r.chip)
 		return
+	}
+	if r.chip == rtl8192cu {
+		if boot&0x10 != 0 || b.SysConfig&R92C_SYS_CFG_TRP_VAUX_EN != 0 {
+			r.err = errors.New("RTL8192CU: this receiver requires production silicon with factory eFuse")
+			return
+		}
+		if b.SysConfig&R92C_SYS_CFG_TYPE_92C != 0 {
+			b.cu.bonded1T = (r.read32(R92C_HPON_FSM)>>22)&3 == 1
+		}
 	}
 	r.write8(R92C_EFUSE_ACCESS, R92C_EFUSE_ACCESS_ON)
 	defer r.cleanup(func(c *registerIO) { c.write8(R92C_EFUSE_ACCESS, 0) })
@@ -137,10 +151,17 @@ func (r *registerIO) board() (b Board) {
 	}
 	if r.chip == rtl8821 {
 		macOffset = 0x107
+	} else if r.chip == rtl8192cu {
+		macOffset = 0x16
 	}
 	b.MAC = net.HardwareAddr(bytes.Clone(m[macOffset : macOffset+6]))
 	if b.MAC[0]&1 != 0 || bytes.Equal(b.MAC, make([]byte, 6)) {
 		r.err = fmt.Errorf("%s: invalid factory MAC %s", r.chip, b.MAC)
+		return
+	}
+	if r.chip == rtl8192cu {
+		b.cu.boardType = m[0x79] >> 5
+		b.cu.paBias = r.efuseByte(0x1fa)
 		return
 	}
 	b.CrystalCap = m[0xb9]

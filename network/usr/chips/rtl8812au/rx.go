@@ -30,23 +30,37 @@ func (b Board) decode(buf []byte, ch int) iter.Seq[usr.Frame] {
 				report = buf[13]&0xc0 != 0
 				rate, short = buf[12]&0x3f, buf[13]&1 != 0
 			}
-			if length >= 14 && flags&0xc000 == 0 && !report {
+			phyOffset := descriptor
+			errorMask := uint32(0xc000)
+			if b.chip == rtl8192cu {
+				report = false
+				rate, short = buf[12]&0x3f, buf[13]&1 != 0
+				phyOffset += int(flags >> 24 & 3)
+				errorMask = 1 << 14 // FCS failure, ICV status belongs to the encrypted payload
+			}
+			if length >= 14 && flags&errorMask == 0 && !report {
 				f := usr.Frame{MPDU: bytes.Clone(buf[start : end-4]), Freq: usr.ChannelFreq(ch), ShortPreamble: rate <= 3 && short}
 				rates := [...]uint8{2, 4, 11, 22, 12, 18, 24, 36, 48, 72, 96, 108}
 				if int(rate) < len(rates) {
 					f.Rate = rates[rate]
 				}
 				if flags&(1<<26) != 0 && phyLen >= 8 {
-					phy := buf[descriptor : descriptor+phyLen]
+					phy := buf[phyOffset : phyOffset+phyLen]
 					if rate <= 3 {
 						f.RSSI = b.cckRSSI(phy[5])
 					} else {
 						f.RSSI = int8(int(phy[4]>>1) - 110)
 					}
+					if b.chip == rtl8192cu {
+						f.RSSI += 10 // rtlwifi receive signal offset
+					}
 				}
 				if !yield(f) {
 					return
 				}
+			}
+			if b.chip == rtl8192cu {
+				return // no USB aggregation on RTL8192CU
 			}
 			buf = buf[min((end+alignment-1)&^(alignment-1), len(buf)):]
 		}
@@ -54,6 +68,13 @@ func (b Board) decode(buf []byte, ch int) iter.Seq[usr.Frame] {
 }
 
 func (b Board) cckRSSI(agc byte) int8 {
+	if b.chip == rtl8192cu {
+		base := [...]int8{16, -12, -26, -46}
+		if b.cu.cckHigh {
+			return base[(agc>>5)&3] - int8(2*(agc&31))
+		}
+		return base[agc>>6] - int8(agc&0x3e)
+	}
 	lna, vga := agc>>5, agc&31
 	base := [...]int{20, 14, 10, -4, -16, -22, -38, -40}
 	if b.chip == rtl8188 {

@@ -22,6 +22,7 @@ type fake8812 struct {
 	pages                 [256]byte
 	expected              []byte
 	offset, attempts      int
+	blockSize             int
 	interruptAt           int
 	resetMask             byte
 	checksum, initialized bool
@@ -29,7 +30,7 @@ type fake8812 struct {
 }
 
 func new8812() *fake8812 {
-	f := &fake8812{expected: nicImage[32:], interruptAt: -1, resetMask: 8}
+	f := &fake8812{expected: nicImage[32:], interruptAt: -1, resetMask: 8, blockSize: 196}
 	for i := range f.fuse {
 		f.fuse[i] = 0xff
 	}
@@ -67,7 +68,7 @@ func (f *fake8812) write(req byte, reg, idx uint16, p []byte) error {
 			return errors.New("firmware bank closed")
 		}
 		off := int(f.reg[0x82]&7)*4096 + int(reg) - 0x1000
-		if off != f.offset || int(reg)+len(p) > 0x2000 || (len(p) != 1 && len(p) != 8 && len(p) != 196) {
+		if off != f.offset || int(reg)+len(p) > 0x2000 || (len(p) != 1 && len(p) != 8 && len(p) != f.blockSize) {
 			return fmt.Errorf("bad chunk at %d/%d size %d", off, f.offset, len(p))
 		}
 		if off == f.interruptAt {

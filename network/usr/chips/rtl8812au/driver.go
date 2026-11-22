@@ -93,7 +93,12 @@ func (d *driver) Prepare(ctx context.Context, u *usr.USB, progress usr.ProgressF
 	}
 	d.board, d.usb = b, u
 	if progress != nil {
-		progress(1, fmt.Sprintf("%s cut %d, factory MAC %s", d.chip, b.Cut, b.MAC))
+		details := fmt.Sprintf("%s cut %d, factory MAC %s", d.chip, b.Cut, b.MAC)
+		if d.chip == rtl8192cu {
+			image, _ := b.firmware92C()
+			details += fmt.Sprintf(", %d RX chain(s), %s", b.chains92C(), image)
+		}
+		progress(1, details)
 	}
 	return nil
 }
@@ -110,7 +115,7 @@ func (d *driver) Open(ctx context.Context) error {
 	if d.usb == nil || d.cancel != nil {
 		return fmt.Errorf("%s: prepare before opening the receiver", d.chip)
 	}
-	fw, err := d.chip.loadFirmware()
+	fw, err := d.board.loadFirmware()
 	if err != nil {
 		return err
 	}
@@ -176,6 +181,10 @@ func (d *driver) SetChannel(ch int, _ bool) error {
 func (d *driver) stop() error {
 	d.tuned.Store(nil)
 	r := registerIO{ctx: context.Background(), usb: d.usb, chip: d.chip}
+	if d.chip == rtl8192cu {
+		r.powerOff92C()
+		return r.err
+	}
 	r.stopMCU()
 	r.cleanup(func(c *registerIO) { c.update8(R92C_SYS_FUNC_EN, 3, 0) })
 	r.cleanup(func(c *registerIO) { c.write8(R92C_RF_CTRL, 0) })

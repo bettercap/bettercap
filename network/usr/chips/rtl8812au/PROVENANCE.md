@@ -1,4 +1,4 @@
-# Realtek RTL8812AU, RTL8821AU and RTL8188EUS
+# Realtek RTL8812AU, RTL8821AU, RTL8188EUS and RTL8192CU
 
 The RTL8812AU uses endpoint zero for register access, eFuse reads and firmware download. The Go code follows the RTL8812A power and MCU protocols in FreeBSD rtwn. The eFuse map supplies the factory MAC, crystal trim and RF front-end selection. The register generator takes literals from the pinned FreeBSD headers and USB IDs from wifit3. [FreeBSD rtwn](https://github.com/freebsd/freebsd-src/tree/9dbdb1fb4f5a5f83e2163327280c0a6b76cb01fd/sys/dev/rtwn) · [wifit3 RTL8812AU](https://github.com/derv82/wifit3/tree/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8812au_dkms)
 
@@ -40,6 +40,29 @@ Regenerate the programs and IDs from the same pinned FreeBSD and wifit3 trees.
 python3 tools/regtable/gen_rtl8188eu.py /path/to/freebsd/sys/dev/rtwn/rtl8188e/r88e_priv.h \
     /path/to/wifit3/src/wifit3/chips/rtl8188eus_dkms/__init__.py \
     network/usr/chips/rtl8812au/tables_8188_gen.go
+```
+
+## RTL8192CU, RTL8188CU and RTL8188RU
+
+The registry contains the 72 USB IDs from the pinned wifit3 `rtl8192cu` package. Board identification reads the production chip straps, bonding ID, factory eFuse MAC at `0x16`, board type at `0x79` and physical PA-bias option at `0x1fa`. The port uses FreeBSD's eFuse access gate and board programs, including both receive chains on 1T2R silicon. The Python port's rtlwifi classifier reports one receive chain on that bonding option. The Go port requires a readable factory eFuse on production silicon. [wifit3 driver and reference-board notes](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8192cu/RTL8192CU.md) · [FreeBSD RTL8192C](https://github.com/freebsd/freebsd-src/tree/9dbdb1fb4f5a5f83e2163327280c0a6b76cb01fd/sys/dev/rtwn/rtl8192c)
+
+Firmware headers and USB page transfers follow the 92C ROM protocol. The foundry, cut and transmit-chain configuration select the image. The three embedded images report version 88.2 and are distributed under the existing Realtek notice. [Upstream firmware](https://github.com/derv82/wifit3/tree/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8192cu/assets) · [Realtek notice](firmware/LICENSE)
+
+| Board | Image | SHA-256 |
+|---|---|---|
+| UMC A-cut 1T | `rtl8192cufw_A.bin` | `32846065b017c8b1d2d448e8c0ea2f5e741424809be49f2c6a6261339cd0b0cf` |
+| UMC B-cut | `rtl8192cufw_B.bin` | `479e5e6732b0e07cfcab4cc190b8c30465c0b7f8c0ed22d742bedd4412cbcf2a` |
+| TSMC and UMC A-cut 2T | `rtl8192cufw_TMSC.bin` | `c083f2db36ef33d0ffffc979aba1d40f55fa9dc38dce50f26e0108a21c080286` |
+
+The MAC, baseband, AGC and RF programs come from FreeBSD's `r92c_priv.h` and `usb/r92cu_priv.h` under the ISC notice below. Tests compare five board variants against digests from an independent C walk of those headers. The receiver applies stable I/Q loopback measurements and oscillator calibration, programs both fitted receive paths, and uses the rtlwifi single-frame USB layout with its CCK/OFDM signal offset. Receive sensitivity across channels and calibration quality still need physical checks. [FreeBSD USB initialization](https://github.com/freebsd/freebsd-src/blob/9dbdb1fb4f5a5f83e2163327280c0a6b76cb01fd/sys/dev/rtwn/rtl8192c/usb/r92cu_init.c) · [FreeBSD calibration](https://github.com/freebsd/freebsd-src/blob/9dbdb1fb4f5a5f83e2163327280c0a6b76cb01fd/sys/dev/rtwn/rtl8192c/r92c_calib.c)
+
+Regenerate the programs and IDs from the pinned FreeBSD and wifit3 trees.
+
+```sh
+r92c=/path/to/freebsd/sys/dev/rtwn/rtl8192c
+python3 tools/regtable/gen_rtl8192cu.py "$r92c/r92c_priv.h" "$r92c/usb/r92cu_priv.h" \
+    "$r92c/r92c_reg.h" /path/to/wifit3/src/wifit3/chips/rtl8192cu/__init__.py \
+    network/usr/chips/rtl8812au/tables_92c_gen.go
 ```
 
 ## FreeBSD notices

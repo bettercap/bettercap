@@ -30,10 +30,10 @@ type microcode struct {
 
 func (c chip) parseFirmware(data []byte) (microcode, error) {
 	const hdr = 32
-	if len(data) <= hdr || len(data)-hdr > R12A_MAX_FW_SIZE {
+	if len(data) <= hdr || len(data)-hdr > R12A_MAX_FW_SIZE || (c == rtl8192cu && len(data) > 0x4000) {
 		return microcode{}, fmt.Errorf("%s: invalid firmware size %d", c, len(data))
 	}
-	if sig := binary.LittleEndian.Uint16(data); sig>>4 != chips[c].signature {
+	if sig := binary.LittleEndian.Uint16(data); sig>>4 != chips[c].signature && !(c == rtl8192cu && sig>>4 == 0x92c) {
 		return microcode{}, fmt.Errorf("%s: invalid firmware signature %#04x", c, sig)
 	}
 	if n := int(binary.LittleEndian.Uint16(data[12:])); n != len(data)-hdr {
@@ -69,6 +69,8 @@ func (r *registerIO) powerOn8812() {
 
 func (r *registerIO) powerOn() {
 	switch r.chip {
+	case rtl8192cu:
+		r.powerOn92C()
 	case rtl8188:
 		r.powerOn8188()
 	case rtl8821:
@@ -111,13 +113,12 @@ func (r *registerIO) resetMCU() {
 	r.update8(R92C_SYS_FUNC_EN+1, 0, R92C_SYS_FUNC_EN_CPUEN>>8)
 }
 
-func (r *registerIO) loadRAM(body []byte) {
-	r.update8(R92C_MCUFWDL, 0, R92C_MCUFWDL_CHKSUM_RPT) // write-one-to-clear
+func (r *registerIO) writeFirmwarePages(body []byte, blockSize int) {
 	for base := 0; base < len(body) && r.err == nil; base += R92C_FW_PAGE_SIZE {
 		page := body[base:min(base+R92C_FW_PAGE_SIZE, len(body))]
 		r.update8(R92C_MCUFWDL+2, 7, byte(base/R92C_FW_PAGE_SIZE))
 		addr := uint16(R92C_FW_START_ADDR)
-		for _, width := range []int{R92C_FW_MAX_BLOCK_SIZE, 8, 1} {
+		for _, width := range []int{blockSize, 8, 1} {
 			for len(page) >= width && r.err == nil {
 				r.transfer(true, addr, page[:width])
 				addr += uint16(width)
@@ -125,16 +126,40 @@ func (r *registerIO) loadRAM(body []byte) {
 			}
 		}
 	}
+}
+
+func (r *registerIO) loadRAM(body []byte) {
+	if r.chip == rtl8192cu {
+		// The USB 92C ROM reports its checksum after closing the download
+		// window. The gate is a 32-bit register, the checksum bit is W1C.
+		v := r.read32(R92C_MCUFWDL)
+		r.write32(R92C_MCUFWDL, v|R92C_MCUFWDL_EN|R92C_MCUFWDL_CHKSUM_RPT)
+		r.writeFirmwarePages(body, 64)
+		r.cleanup(func(c *registerIO) {
+			c.write32(R92C_MCUFWDL, c.read32(R92C_MCUFWDL)&^(R92C_MCUFWDL_EN|R92C_MCUFWDL_CHKSUM_RPT))
+		})
+	} else {
+		r.update8(R92C_MCUFWDL, 0, R92C_MCUFWDL_CHKSUM_RPT)
+		r.writeFirmwarePages(body, R92C_FW_MAX_BLOCK_SIZE)
+	}
 	r.poll(R92C_MCUFWDL, 4, R92C_MCUFWDL_CHKSUM_RPT, R92C_MCUFWDL_CHKSUM_RPT, 50*time.Millisecond)
 }
 
 func (r *registerIO) download(fw microcode) {
 	if r.read8(R92C_MCUFWDL)&R92C_MCUFWDL_RAM_DL_SEL != 0 {
 		r.write8(R92C_MCUFWDL, 0)
-		r.resetMCU()
+		if r.chip == rtl8192cu {
+			r.reset92C()
+		} else {
+			r.resetMCU()
+		}
 	}
-	r.update8(R92C_MCUFWDL, 0, R92C_MCUFWDL_EN)
-	r.update8(R92C_MCUFWDL+2, 8, 0)
+	if r.chip == rtl8192cu {
+		r.update8(R92C_SYS_FUNC_EN+1, 0, R92C_SYS_FUNC_EN_CPUEN>>8)
+	} else {
+		r.update8(R92C_MCUFWDL, 0, R92C_MCUFWDL_EN)
+		r.update8(R92C_MCUFWDL+2, 8, 0)
+	}
 	if r.err != nil {
 		return
 	}
@@ -148,19 +173,30 @@ func (r *registerIO) download(fw microcode) {
 			break
 		}
 	}
-	r.update8(R92C_MCUFWDL, R92C_MCUFWDL_EN, 0)
+	if r.chip != rtl8192cu {
+		r.update8(R92C_MCUFWDL, R92C_MCUFWDL_EN, 0)
+	}
 	if r.chip == rtl8188 {
 		r.write8(R92C_MCUFWDL+1, 0)
 	}
 	r.write32(R92C_MCUFWDL, r.read32(R92C_MCUFWDL)&^R92C_MCUFWDL_WINTINI_RDY|R92C_MCUFWDL_RDY)
-	r.resetMCU()
+	if r.chip != rtl8192cu {
+		r.resetMCU()
+	}
 	r.poll(R92C_MCUFWDL, 4, R92C_MCUFWDL_WINTINI_RDY, R92C_MCUFWDL_WINTINI_RDY, 500*time.Millisecond)
-	r.write8(R92C_HMETFR, 0x0f)
+	if r.chip != rtl8192cu {
+		r.write8(R92C_HMETFR, 0x0f)
+	}
 }
 
-func (c chip) loadFirmware() (microcode, error) {
+func (b Board) loadFirmware() (microcode, error) {
+	c := b.chip
 	cfg := &chips[c]
-	img, err := firmware.Load(cfg.firmwareName, cfg.image, "rtlwifi")
+	name, data := cfg.firmwareName, cfg.image
+	if c == rtl8192cu {
+		name, data = b.firmware92C()
+	}
+	img, err := firmware.Load(name, data, "rtlwifi")
 	if err != nil {
 		return microcode{}, err
 	}
@@ -178,6 +214,9 @@ func (r *registerIO) start(fw microcode) {
 		r.setupQueues8188()
 	} else {
 		r.initPages(255)
+		if r.chip == rtl8192cu {
+			r.setupQueues92C()
+		}
 	}
 	r.download(fw)
 }
@@ -194,7 +233,7 @@ func Boot(ctx context.Context, u *usr.USB) (Board, uint16, uint16, error) {
 	if u == nil || u.ControlIn == nil || u.ControlOut == nil {
 		return Board{}, 0, 0, errors.New("rtl8812au: missing USB control endpoint")
 	}
-	fw, err := rtl8812.loadFirmware()
+	fw, err := (Board{chip: rtl8812}).loadFirmware()
 	if err != nil {
 		return Board{}, 0, 0, err
 	}
