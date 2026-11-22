@@ -9,3 +9,12 @@ python3 tools/regtable/gen_mt792x.py --chips /path/to/wifit3/src/wifit3/chips --
 ```
 
 The two reference capability requests in the tests come from `mcu.build_mcu_frame(*mcu.get_nic_capability(), 1)`. The receive tests compare all 32 descriptor-group layouts, every header padding value and 15 antenna masks against each reference decoder. They include the different RCPI rounding and diversity rules. The USB probes require the WLAN function of a composite device.
+
+Cold startup loads the unmodified linux-firmware patch and RAM files through the shared firmware search path. The USB driver validates the RAM chip marker, CRC32, release-info boundary and region lengths before powering on WLAN. Download commands use endpoint 8, firmware chunks use endpoint 4, and endpoint 0x84 carries the sequence-matched MCU responses. Compare the [Connac firmware loader](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76_connac_mcu.c) and [mt792x USB DMA startup](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt792x_usb.c).
+
+| Chip | Firmware directory | ROM patch | RAM firmware |
+|---|---|---|---|
+| MT7921AU | `mediatek/` | `WIFI_MT7961_patch_mcu_1_2_hdr.bin` | `WIFI_RAM_CODE_MT7961_1.bin` |
+| MT7925AU | `mediatek/mt7925/` | `WIFI_MT7925_PATCH_MCU_1_1_hdr.bin` | `WIFI_RAM_CODE_MT7925_1_1.bin` |
+
+Both files may also sit directly in `BETTERCAP_WIFI_FIRMWARE_DIR`. To repeat the full-image USB emulation, set `BETTERCAP_TEST_WIFIT3_CHIPS` to the pinned source tree's `src/wifit3/chips` and run `go test -race ./network/usr/chips/mt792x`. The emulator checks the 196 MT7921AU and 313 MT7925AU scatter transfers against reference digests and checks the cold and resume DMA register traces on both families.

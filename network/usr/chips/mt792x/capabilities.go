@@ -20,35 +20,6 @@ func (f Family) eventHeader() int {
 	return 36
 }
 
-func capabilityRequest(f Family, seq byte) []byte {
-	// The capability command is a legacy 64-byte CE descriptor on Connac2,
-	// and a 48-byte unified descriptor with an eight-byte TLV on Connac3.
-	size := 64
-	d1 := uint32(C2_TXD1_CMD)
-	if f == MT7925AU {
-		size = 56
-		d1 = C3_TXD1_CMD
-	}
-	b := make([]byte, 4+size+4)
-	le := binary.LittleEndian
-	le.PutUint32(b, uint32(size))
-	d := b[4:]
-	le.PutUint32(d, TXD0_BASE|uint32(size))
-	le.PutUint32(d[4:], d1)
-	le.PutUint16(d[32:], uint16(size-32))
-	d[37], d[39] = MCU_PKT_ID, seq
-	if f == MT7925AU {
-		le.PutUint16(d[34:], MCU_UNI_CMD_CHIP_CONFIG)
-		d[43] = 6 // UNI | SET
-		le.PutUint16(d[52:], UNI_CHIP_CONFIG_NIC_CAPA)
-		le.PutUint16(d[54:], 4)
-	} else {
-		le.PutUint16(d[34:], MCU_PQ_ID)
-		d[36], d[38] = CE_CMD_GET_NIC_CAPAB, 1
-	}
-	return b
-}
-
 func capabilityTLV(f Family, b []byte) (tag uint32, data, rest []byte, ok bool) {
 	le := binary.LittleEndian
 	if f == MT7925AU {
@@ -146,7 +117,7 @@ func queryCapabilities(ctx context.Context, f Family, read, write bulkTransfer) 
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	const seq = 1
-	request := capabilityRequest(f, seq)
+	request := capabilityCommand(f).wire(f, seq)
 	n, err := write(ctx, request)
 	if err != nil {
 		return Capabilities{}, err
@@ -164,15 +135,14 @@ func queryCapabilities(ctx context.Context, f Family, read, write bulkTransfer) 
 			continue
 		}
 		data := buf[:n]
-		d0 := binary.LittleEndian.Uint32(data)
-		size := int(uint16(d0))
-		if d0>>27 != PKT_TYPE_RX_EVENT || (d0>>16)&15 == 1 || size < f.eventHeader()+4 || size > n {
+		data = eventBytes(f, data)
+		if data == nil {
 			continue
 		}
 		if data[f.eventHeader()-7] != seq {
 			continue
 		}
-		return parseCapabilities(f, data[:size])
+		return parseCapabilities(f, data)
 	}
 	return Capabilities{}, ctx.Err()
 }

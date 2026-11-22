@@ -10,6 +10,23 @@ MT_HW_CHIPID MT_HW_REV MT_CONN_ON_MISC MT_TOP_MISC2_FW_N9_RDY MT_TOP_MISC2_FW_PW
 MT_REQ_IN_VENDOR MT_VEND_READ_EXT EP_IN_BULK EP_OUT_MCU TXD0_BASE MCU_PKT_ID MCU_PQ_ID
 PKT_TYPE_NORMAL PKT_TYPE_RX_EVENT MT_NIC_CAP_MAC_ADDR MT_NIC_CAP_PHY MT_NIC_CAP_6G
 MCU_UNI_CMD_CHIP_CONFIG UNI_CHIP_CONFIG_NIC_CAPA
+FW_TRAILER_SIZE FW_REGION_SIZE PATCH_HDR_SIZE PATCH_SEC_SIZE PATCH_SEC_TYPE_MASK PATCH_SEC_TYPE_INFO
+DL_MODE_NEED_RSP DL_MODE_RESET_SEC_IV DL_MODE_ENCRYPT DL_MODE_KEY_IDX DL_CONFIG_ENCRY_MODE_SEL
+FW_FEATURE_SET_ENCRYPT FW_FEATURE_SET_KEY_IDX FW_FEATURE_ENCRY_MODE FW_FEATURE_OVERRIDE_ADDR FW_FEATURE_NON_DL
+PATCH_SEC_NOT_SUPPORT PATCH_SEC_ENC_TYPE_AES PATCH_SEC_ENC_TYPE_SCRAMBLE
+MCU_CMD_PATCH_START_REQ MCU_CMD_TARGET_ADDRESS_LEN_REQ MCU_CMD_FW_START_REQ MCU_CMD_PATCH_FINISH_REQ MCU_CMD_PATCH_SEM_CONTROL
+PATCH_IS_DL PATCH_NOT_DL_SEM_SUCCESS PATCH_REL_SEM_SUCCESS
+MT_REQ_OUT_VENDOR MT_VEND_WRITE_EXT MT_VEND_POWER_ON MT_REQ_IN_UHW_VENDOR MT_REQ_OUT_UHW_VENDOR MT_VEND_DEV_MODE MT_VEND_WRITE
+MT_WPDMA0_MAX_CNT_MASK MT_WPDMA0_BASE_PTR_MASK MT_UWFDMA0_GLO_CFG MT_WFDMA0_GLO_CFG_TX_DMA_EN
+MT_WFDMA0_GLO_CFG_RX_DMA_EN MT_WFDMA0_GLO_CFG_RX_DMA_BUSY MT_WFDMA0_GLO_CFG_FW_DWLD_BYPASS_DMASHDL
+MT_WFDMA0_GLO_CFG_OMIT_RX_INFO_PFET2 MT_WFDMA0_GLO_CFG_OMIT_RX_INFO MT_WFDMA0_GLO_CFG_OMIT_TX_INFO
+MT_WFDMA_HOST_CONFIG MT_WFDMA_HOST_CONFIG_USB_RXEVT_EP4_EN MT_DMASHDL_PAGE MT_DMASHDL_GROUP_SEQ_ORDER
+MT_DMASHDL_REFILL MT_DMASHDL_REFILL_MASK MT_DMASHDL_PKT_MAX_SIZE MT_DMASHDL_PKT_MAX_SIZE_PLE MT_DMASHDL_PKT_MAX_SIZE_PSE
+MT_DMASHDL_GROUP_QUOTA_VAL MT_WFDMA_DUMMY_CR MT_WFDMA_NEED_REINIT MT_UDMA_WLCFG_0 MT_UDMA_WLCFG_1
+MT_WL_RX_AGG_PKT_LMT MT_WL_RX_AGG_TO MT_WL_RX_AGG_LMT MT_WL_RX_MPSZ_PAD0 MT_WL_RX_FLUSH
+MT_TICK_1US_EN MT_WL_RX_EN MT_WL_TX_EN MT_SSUSB_EPCTL_CSR_EP_RST_OPT MT_EPCTL_EP_RST_OPT_MASK
+MT_SWDEF_MODE MT_UDMA_TX_QSEL MT_FW_DL_EN MAX_FW_CHUNK EP_OUT_FW
+MT_CBTOP_RGU_WF_SUBSYS_RST MT_CBTOP_RGU_WF_SUBSYS_RST_WF_WHOLE_PATH MT_UDMA_CONN_INFRA_STATUS_SEL MT_UDMA_CONN_INFRA_STATUS MT_UDMA_CONN_WFSYS_INIT_DONE
 """
 RX = """
 TXD1_CMD MT_RXD1_NORMAL_GROUP_1 MT_RXD1_NORMAL_GROUP_2 MT_RXD1_NORMAL_GROUP_3
@@ -43,7 +60,27 @@ def main():
         for prefix, names in groups.items():
             for name in names.split():
                 lines.append(f"\t{prefix}{name} = {value(nodes[name]):#x}")
-    args.out.write_text("\n".join(lines + [")", ""]))
+    lines.append(")")
+    # The scheduler tables and register-block bases come from the same register map.
+    tree = ast.parse((args.chips / "mt7925au/constants.py").read_text())
+    assignments = {s.targets[0].id: s.value for s in tree.body
+                   if isinstance(s, ast.Assign) and isinstance(s.targets[0], ast.Name)}
+    for source, target in [("MT_DMASHDL_Q_MAP_VALS", "queueMap"), ("MT_DMASHDL_SCHED_SET_VALS", "scheduler")]:
+        items = ", ".join(hex(v) for v in ast.literal_eval(assignments[source]))
+        lines.append(f"var {target} = [...]uint32{{{items}}}")
+    entries = ast.literal_eval(assignments["MT_DMA_PREFETCH_CONF"])
+    lines.append("var prefetch = [...][3]uint32{")
+    lines.extend(f"{{{ring}, {count}, {base:#x}}}," for ring, count, base in entries)
+    lines.append("}")
+    for s in tree.body:
+        if isinstance(s, ast.FunctionDef) and s.name in (
+                "MT_UWFDMA0_TX_RING_EXT_CTRL", "MT_DMASHDL_GROUP_QUOTA", "MT_DMASHDL_Q_MAP", "MT_DMASHDL_SCHED_SET"):
+            expr = s.body[0].value
+            if not (isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add)
+                    and ast.unparse(expr.right) == "n << 2"):
+                raise ValueError(s.name)
+            lines.append(f"const {s.name}_BASE = {value(expr.left):#x}")
+    args.out.write_text("\n".join(lines + [""]))
     subprocess.run(["gofmt", "-w", args.out], check=True)
 
 if __name__ == "__main__":

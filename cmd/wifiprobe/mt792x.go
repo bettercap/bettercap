@@ -15,19 +15,20 @@ import (
 )
 
 type options792x struct {
-	list    bool
-	inspect *string
+	list          bool
+	inspect, boot *string
 }
 
 func add792xFlags(fs *flag.FlagSet) *options792x {
 	o := new(options792x)
 	fs.BoolVar(&o.list, "list-mt792x", false, "list attached MT7921AU and MT7925AU USB devices")
 	fs.Func("inspect-mt792x", "read the board at decimal BUS:ADDRESS (add -timeout to sample a running monitor)", func(s string) error { o.inspect = &s; return nil })
+	fs.Func("boot-mt792x", "verify firmware startup on the board at decimal BUS:ADDRESS", func(s string) error { o.boot = &s; return nil })
 	return o
 }
 
 func (o *options792x) run(fs *flag.FlagSet, duration time.Duration) (bool, error) {
-	if !o.list && o.inspect == nil {
+	if !o.list && o.inspect == nil && o.boot == nil {
 		return false, nil
 	}
 	sample := false
@@ -50,7 +51,23 @@ func (o *options792x) run(fs *flag.FlagSet, duration time.Duration) (bool, error
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	return true, withAdapterClass(*o.inspect, label, gousb.ClassVendorSpec, matches, func(u *usr.USB) error {
+	address := o.inspect
+	if o.boot != nil {
+		address = o.boot
+	}
+	return true, withAdapterClass(*address, label, gousb.ClassVendorSpec, matches, func(u *usr.USB) error {
+		if o.boot != nil {
+			b, caps, version, err := mt792x.Boot(ctx, u)
+			if err != nil {
+				return err
+			}
+			state := "resident firmware"
+			if version != "" {
+				state = "firmware " + version + ", WLAN reset"
+			}
+			fmt.Printf("USB %s  %s rev %02x  %s  MAC %s  receive antenna mask %#x\n", *address, b.Family, b.Revision, state, caps.MAC, caps.AntennaMask)
+			return nil
+		}
 		board, err := mt792x.Inspect(u)
 		if err != nil {
 			return err
