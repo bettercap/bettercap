@@ -11,14 +11,16 @@ const (
 	macGates = macRX | macTX
 )
 
-// Both three-bulk-OUT layouts reserve the last 52 pages for firmware and the
-// driver. The command ring occupies eight pages before the last four.
-type macFIFO struct{ txPages, queuePages, rxBytes uint32 }
+// Each three-bulk-OUT layout keeps the command ring before the four firmware
+// pages and, on 8822C, the reserved channel-state information buffer.
+type macFIFO struct{ txPages, queuePages, rxBytes, driverPages, csiPages uint32 }
 
-var fifo8822B = macFIFO{2048, 64, 24576}
-var fifo8821C = macFIFO{512, 16, 16384}
+var fifo8822B = macFIFO{2048, 64, 24576, 8, 0}
+var fifo8821C = macFIFO{512, 16, 16384, 8, 0}
+var fifo8822C = macFIFO{2048, 64, 24576, 16, 50}
 
-func (f macFIFO) ringStart() uint32 { return (f.txPages - 12) * 128 }
+func (f macFIFO) ringStart() uint32 { return (f.txPages - f.csiPages - 12) * 128 }
+func (f macFIFO) boundary() uint32  { return f.txPages - f.csiPages - 44 - f.driverPages }
 
 // Initialize internal DMA queues while the over-the-air MAC gates are closed.
 func (r *registers) initQueues(f macFIFO, resetWidth int) {
@@ -34,12 +36,15 @@ func (r *registers) initQueues(f macFIFO, resetWidth int) {
 	r.write(reg_fwff_ctrl, 2, r.read(reg_fwff_pkt_info, 2))
 	r.write(reg_cr, 1, 0x3f)
 	r.write(reg_h2cq_csr, 4, 1<<31)
-	boundary := f.txPages - 52
+	boundary := f.boundary()
 	for i, pages := range [...]uint32{f.queuePages, f.queuePages, f.queuePages, 0, boundary - 3*f.queuePages - 1} {
 		r.write(reg_fifopage_info_1+uint16(4*i), 2, pages)
 	}
 	r.update(reg_rqpn_ctrl_2, 4, 1<<31, 1<<31)
 	r.write(reg_fifopage_ctrl_2, 2, boundary)
+	if f.csiPages != 0 {
+		r.write(0x169c, 2, f.txPages-f.csiPages)
+	}
 	r.update(reg_fwhw_txq_ctrl+2, 1, 0x10, 0x10)
 	for _, reg := range [...]uint16{reg_bcnq_bdny_v1, reg_fifopage_ctrl_2 + 2, reg_bcnq1_bdny_v1} {
 		r.write(reg, 2, boundary)

@@ -68,13 +68,18 @@ func (r *registers) readPackage8821C(b Board8821CU, fw microcode, send sendFirmw
 	r.download(fw, send)
 	r.initQueues(fifo8821C, 1)
 	r.sendRadioInfo(b.Board, fifo8821C, fwRadioInfo{phyRF: 4, antennas: 0x11}, send)
+	report := r.capabilityReport()
+	return report[4] >> 4 & 7
+}
+
+func (r *registers) capabilityReport() [13]byte {
 	r.poll(reg_c2hevt_msg_normal, 1, 0xff, 0x19, time.Second)
 	var report [13]byte
 	for i := range report {
 		report[i] = byte(r.read(reg_c2hevt_msg_normal+2+uint16(i), 1))
 	}
 	r.write(reg_c2hevt_msg_normal, 1, 0)
-	return report[4] >> 4 & 7
+	return report
 }
 
 func boot8821C(ctx context.Context, u *usr.USB, fw microcode, send sendFirmware, checkPHY bool) (Board8821CU, error) {

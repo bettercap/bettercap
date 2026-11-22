@@ -54,3 +54,9 @@ The PHY diagnostic selects the antenna switch, gain and RF programs from the fac
 ## RTL8822CU
 
 The factory probe reads chip ID 0x13, disables the eFuse programming voltage at 0x29 and reads all 512 physical bytes. The decoder excludes the 124-byte protected tail and expands the factory settings into a 768-byte EEPROM map. The MAC begins at 0x157. Bluetooth combo boards use the 7-bit crystal trim at 0xb9, with 0x110 and 0x111 as alternatives. The probe reports the factory path mask before firmware imposes its own antenna limits. [Factory layout](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8822cu/efuse.py) · [USB identification](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/device/manager.py)
+
+The firmware probe transfers the three memory segments of Realtek NIC firmware 9.17 in 50 USB pages, checks the MCU checksums and reads the 13-byte capability report before powering down WLAN. It uses the RTL8822C platform reset and reserves 50 FIFO pages for the channel-state information buffer. The unmodified binary has SHA-256 `87291ebb20f46c75b16bbab85572eb1d7487dc550814f5f4cba4e9f465a85b51` and ships under the Realtek notice in `firmware/LICENSE`. [Firmware and redistribution notice](https://github.com/derv82/wifit3/tree/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8822cu/assets) · [Firmware transfer and report format](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8822cu/firmware.py)
+
+```sh
+python3 tools/regtable/gen_rtl8822cu.py /path/to/wifit3/src/wifit3/chips/rtl8822cu network/usr/chips/rtw88/regs_8822c_gen.go
+```

@@ -88,6 +88,7 @@ type factoryLayout struct {
 	name                 string
 	chipID               uint32
 	maxCut               byte
+	testModeMask         uint32
 	physical, logical    int
 	protected, macOffset int
 	voltageReg           uint16
@@ -106,7 +107,7 @@ func readFactory(ctx context.Context, u *usr.USB, layout factoryLayout) (factory
 	if r.err != nil {
 		return factoryMap{}, r.err
 	}
-	if id != layout.chipID || cfg&(1<<23) != 0 || cut > layout.maxCut || cut != byte(cfg>>12&15) {
+	if id != layout.chipID || cfg&((1<<23)|layout.testModeMask) != 0 || cut > layout.maxCut || cut != byte(cfg>>12&15) {
 		return factoryMap{}, fmt.Errorf("unsupported %s silicon (chip ID %#02x, SYS_CFG1 %#08x, cut %d)", layout.name, id, cfg, cut)
 	}
 	bt := r.read(reg_wl_bt_pwr_ctrl, 4)

@@ -21,7 +21,7 @@ func (r *registers) sendRadioInfo(b Board, fifo macFIFO, info fwRadioInfo, send 
 		cmd := pkt[fwDescSize:]
 		cmd[0], cmd[1], cmd[2], cmd[4], cmd[6] = 1, 0xff, sub, 12, byte(seq)
 		if seq == 0 {
-			cmd[10] = 48
+			cmd[10] = byte(fifo.txPages - fifo.csiPages - 4 - fifo.boundary())
 		} else {
 			cmd[4], cmd[8], cmd[9], cmd[10], cmd[11], cmd[13] = 16, b.RFE, info.phyRF, b.Cut, info.antennas, info.pkg
 		}

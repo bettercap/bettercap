@@ -9,12 +9,6 @@ import (
 	"github.com/google/gousb"
 )
 
-// Wi-Fi-mode USB IDs in the wifit3 RTL8822CU profile.
-var ids8822CU = [...][2]uint16{
-	{0x0bda, 0xc82c}, {0x0bda, 0xc82e}, {0x0bda, 0xc812}, {0x0bda, 0xd820},
-	{0x0bda, 0xd82b}, {0x2357, 0x0137}, {0x2001, 0x3329},
-}
-
 // Matches8822CU uses endpoint descriptors to resolve the TP-Link ID shared
 // with MT7612U before either chip receives a vendor-specific control request.
 func Matches8822CU(desc *gousb.DeviceDesc) bool {
@@ -48,15 +42,16 @@ func Matches8822CU(desc *gousb.DeviceDesc) bool {
 // package and antenna limits. A zero PathBitmap means no factory override.
 type Board8822CU struct {
 	Board
-	Autoload, Bluetooth, TwoChains bool
-	PathBitmap                     byte
+	Autoload, Bluetooth, TwoChains             bool
+	PathBitmap                                 byte
+	PackageType, HardwareSubtype, AntennaCount byte
 }
 
 func Inspect8822CU(ctx context.Context, u *usr.USB) (Board8822CU, error) {
 	if u != nil && u.Intf != nil && u.Intf.Setting.Class != gousb.ClassVendorSpec {
 		return Board8822CU{}, errors.New("RTL8822CU requires its WLAN interface")
 	}
-	f, err := readFactory(ctx, u, factoryLayout{name: "RTL8822CU", chipID: 0x13, maxCut: 15, physical: 512, logical: 768, protected: 124, macOffset: 0x157, voltageReg: 0x29, voltageMask: 1})
+	f, err := readFactory(ctx, u, factoryLayout{name: "RTL8822CU", chipID: 0x13, testModeMask: 1 << 20, maxCut: 15, physical: 512, logical: 768, protected: 124, macOffset: 0x157, voltageReg: 0x29, voltageMask: 1})
 	if err != nil {
 		return Board8822CU{}, err
 	}

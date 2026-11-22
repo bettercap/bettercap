@@ -36,13 +36,15 @@ def number(node, names):
     return ast.literal_eval(node)
 
 
-def power_sequences(out, path, chip):
+def power_sequences(out, path, chip, flows=None):
     seq = assignments(path)
     commands = {1: "powerWrite", 2: "powerPoll", 3: "powerDelay"}
-    for name, source in [(f"enable{chip}", "CARD_EN_FLOW"), (f"disable{chip}", "CARD_DIS_FLOW")]:
-        out.append(f"var {name} = [...]powerStep{{")
-        for table in seq[source].elts:
-            for row in seq[table.id].elts:
+    if flows is None:
+        flows = [[table.id for table in seq[key].elts] for key in ("CARD_EN_FLOW", "CARD_DIS_FLOW")]
+    for name, tables in zip(("enable", "disable"), flows, strict=True):
+        out.append(f"var {name}{chip} = [...]powerStep{{")
+        for table in tables:
+            for row in seq[table].elts:
                 reg, cuts, interfaces, base, cmd, mask, value = [number(n, seq) for n in row.elts]
                 if not interfaces & 2:
                     continue

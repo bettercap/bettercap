@@ -83,6 +83,10 @@ func (r *registers) preparePower() {
 func (r *registers) enablePlatform(clocks uint32) {
 	r.update(reg_cpu_dmem_con, 4, 1<<16, 1<<16)
 	r.update(reg_sys_func_en+1, 1, clocks, clocks)
+	r.disableFlashBoot()
+}
+
+func (r *registers) disableFlashBoot() {
 	v := r.read(reg_mcufw_ctrl, 4)
 	if v&(1<<20) != 0 {
 		r.write(reg_mcufw_ctrl, 4, v&^(1<<20))

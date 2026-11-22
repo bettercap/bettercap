@@ -20,6 +20,9 @@ var nic8822B []byte
 //go:embed firmware/rtl8821cu_fw_nic.bin
 var nic8821C []byte
 
+//go:embed firmware/rtl8822c_fw_nic.bin
+var nic8822C []byte
+
 const fwDescSize = 48
 
 type segment struct {
@@ -27,18 +30,21 @@ type segment struct {
 	data []byte
 }
 type microcode struct {
+	syncClock        bool // 8821C and 8822B require a clock-sync pulse during CPU reset
 	major, minor     uint16
 	dmem, imem, emem segment
 }
 
-func parse8822B(b []byte) (microcode, error) { return parseMicrocode(b, 0x8822) }
-func parse8821C(b []byte) (microcode, error) { return parseMicrocode(b, 0x8821) }
+func parse8822B(b []byte) (microcode, error) { return parseMicrocode(b, 0x8822, false) }
+func parse8821C(b []byte) (microcode, error) { return parseMicrocode(b, 0x8821, true) }
 
-// Both NICs use the HALMAC 64-byte header. Segment sizes omit their eight
+func parse8822C(b []byte) (microcode, error) { return parseMicrocode(b, 0x8822, true) }
+
+// These NICs use the HALMAC 64-byte header. Segment sizes omit their eight
 // checksum bytes. Restrict DMA to the memory windows of the selected chip.
-func parseMicrocode(b []byte, signature uint16) (microcode, error) {
+func parseMicrocode(b []byte, signature uint16, hasEMEM bool) (microcode, error) {
 	var fw microcode
-	hasEMEM := signature == 0x8821
+	fw.syncClock = signature == 0x8821 || !hasEMEM
 	if len(b) < 64 || binary.LittleEndian.Uint16(b) != signature || (b[24]&0x10 != 0) != hasEMEM {
 		return fw, fmt.Errorf("unexpected RTL%04x firmware signature or segment layout", signature)
 	}
@@ -200,9 +206,13 @@ func (r *registers) download(fw microcode, send sendFirmware) {
 	beacon := r.read(reg_bcn_ctrl, 1)
 	r.write(reg_bcn_ctrl, 1, (beacon&^8)|16)
 	r.update(reg_cpu_dmem_con+2, 1, 1, 0)
-	r.update(reg_sys_clk_ctrl+1, 1, 0x40, 0)
+	if fw.syncClock {
+		r.update(reg_sys_clk_ctrl+1, 1, 0x40, 0)
+	}
 	r.update(reg_cpu_dmem_con+2, 1, 1, 1)
-	r.update(reg_sys_clk_ctrl+1, 1, 0x40, 0x40)
+	if fw.syncClock {
+		r.update(reg_sys_clk_ctrl+1, 1, 0x40, 0x40)
+	}
 	r.write(reg_mcufw_ctrl, 2, r.read(reg_mcufw_ctrl, 2)&0x3800|1)
 	r.copyFirmware(send, fw.dmem)
 	r.copyFirmware(send, fw.imem)
