@@ -63,7 +63,7 @@ Only the monitor mode paths are ported, matching what bettercap needs:
 
 Not ported: STA/AP/IBSS state machines, rate control (AMRR), crypto/key
 tables, aggregation, beaconing, TSF sync, LEDs, 40MHz and 5GHz txpower
-compensation, RT3593/RT5390/RT5592 specific paths.
+compensation, and RT3593-specific paths.
 
 ## Firmware
 
@@ -114,3 +114,27 @@ both chains, and the pre-C and C channel sequences. Physical validation is
 pending.
 [FreeBSD RT5392 register and channel programming](https://github.com/freebsd/freebsd-src/blob/9dbdb1fb4f5a5f83e2163327280c0a6b76cb01fd/sys/dev/usb/wlan/if_run.c)
 [wifit3 RT5372 board and eFUSE notes](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rt5372/RT5372.md)
+
+## RT5572
+
+The `148f:5572` adapter contains an RT5592 MAC with an integrated dual-band
+RF. The receiver reads the factory MAC, frequency offset, receive paths,
+per-band RSSI offsets, LNA gains and global I/Q compensation controls.
+It uses the PAU09 single-chain fallback when its antenna word is unprogrammed.
+The crystal strap selects the 20 or 40 MHz reference oscillator. Both tables
+tune 20 MHz receive channels. USB records on this chip have a 24-byte RXWI.
+
+Generate the BBP, GLRT, RF and synthesizer tables from the pinned FreeBSD
+source with the following command. The two input files must be in the same
+directory. The emulator tests use both crystal settings, the PAU09 antenna
+word, a two-chain board, several 5 GHz channel groups, a padded MPDU and a
+USB read that spans a channel hop. The embedded Ralink firmware's upper
+half also matches wifit3's RT5572 firmware image.
+
+```sh
+python3 tools/regtable/gen_rt5592.py /path/to/freebsd/sys/dev/usb/wlan network/usr/chips/run/rt5592_tables_gen.go
+```
+
+[FreeBSD run(4) calibration and channel programming](https://github.com/freebsd/freebsd-src/blob/9dbdb1fb4f5a5f83e2163327280c0a6b76cb01fd/sys/dev/usb/wlan/if_run.c)
+[FreeBSD RF and crystal tables](https://github.com/freebsd/freebsd-src/blob/9dbdb1fb4f5a5f83e2163327280c0a6b76cb01fd/sys/dev/usb/wlan/if_runreg.h)
+[wifit3 RT5572 board notes and monitor validation](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rt5572/RT5572.md)

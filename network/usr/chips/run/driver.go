@@ -13,7 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"sort"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -60,13 +60,14 @@ type Driver struct {
 	rfRev      uint16
 	mac        net.HardwareAddr
 
-	iqControl uint16 // RT5392 EEPROM bytes for RF I/Q compensation
+	iqControl uint16 // EEPROM bytes for RF I/Q compensation
 	freq      uint8
 	ntxchains uint8
 	nrxchains uint8
 	rf24      uint8 // calibrated 20MHz RF filter value (reg 24/31)
 
 	ext2ghzLNA bool
+	ext5ghzLNA bool
 	patchDAC   bool
 	txmixgain  uint8
 	txmixgain5 uint8
@@ -88,10 +89,10 @@ type Driver struct {
 
 	srom sromReader
 
-	channels []int
-	channel  atomic.Int32
+	channels       []int
+	channel        atomic.Int32
+	tuneGeneration atomic.Uint64
 
-	in     *gousb.InEndpoint
 	out    *gousb.OutEndpoint
 	frames chan usr.Frame
 	done   chan struct{}
@@ -168,6 +169,14 @@ func (d *Driver) MAC() net.HardwareAddr { return d.mac }
 func (d *Driver) Channels() []int { return d.channels }
 
 func (d *Driver) supportedChannels() []int {
+	if d.macVer == 0x5592 {
+		chans := make([]int, 0, len(pll5592))
+		for ch := range pll5592 {
+			chans = append(chans, ch)
+		}
+		slices.Sort(chans)
+		return chans
+	}
 	chans := make([]int, 0, 54)
 
 	dualBand := d.rfRev == rt2860RF2850 || d.rfRev == rt2860RF2750 || d.rfRev == rt3070RF3052
@@ -179,12 +188,44 @@ func (d *Driver) supportedChannels() []int {
 		}
 	}
 
-	sort.Ints(chans)
+	slices.Sort(chans)
 	return chans
 }
 
 // Open loads the firmware, runs the init path and starts the RX reader.
-func (d *Driver) Open(ctx context.Context) (err error) {
+func (d *Driver) Open(ctx context.Context) error {
+	return d.openReceiver(ctx, d.openRXEndpoint)
+}
+
+type readBulk func(context.Context, []byte) (int, error)
+
+func (d *Driver) openRXEndpoint() (readBulk, error) {
+	num := 1
+	if d.usb.Intf != nil {
+		num = 0
+		for _, ep := range d.usb.Intf.Setting.Endpoints {
+			if ep.Direction == gousb.EndpointDirectionIn && ep.TransferType == gousb.TransferTypeBulk && (num == 0 || ep.Number < num) {
+				num = ep.Number
+			}
+		}
+		if num == 0 {
+			return nil, errors.New("run: missing bulk IN endpoint")
+		}
+	}
+	if d.usb.In == nil {
+		return nil, errors.New("run: USB interface has no bulk IN accessor")
+	}
+	ep, err := d.usb.In(num)
+	if err != nil {
+		return nil, fmt.Errorf("run: opening bulk IN endpoint %d: %w", num, err)
+	}
+	if ep == nil {
+		return nil, fmt.Errorf("run: missing bulk IN endpoint %d", num)
+	}
+	return ep.ReadContext, nil
+}
+
+func (d *Driver) openReceiver(ctx context.Context, openRX func() (readBulk, error)) (err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
@@ -216,29 +257,17 @@ func (d *Driver) Open(ctx context.Context) (err error) {
 		return fmt.Errorf("run: init: %w", err)
 	}
 
-	// RX endpoint: the first bulk IN endpoint of the interface.
-	epNum := 1
-	if d.usb.Intf != nil && d.usb.Intf.Setting.Endpoints != nil {
-		for _, ep := range d.usb.Intf.Setting.Endpoints {
-			if ep.Direction == gousb.EndpointDirectionIn && ep.TransferType == gousb.TransferTypeBulk {
-				epNum = ep.Number
-				break
-			}
-		}
-	}
-
-	in, err := d.usb.In(epNum)
+	read, err := openRX()
 	if err != nil {
-		return fmt.Errorf("run: could not open RX endpoint %d: %w", epNum, err)
+		return err
 	}
-	d.in = in
 
 	d.ctx, d.cancel = context.WithCancel(ctx)
 	d.frames = make(chan usr.Frame, 64)
 	d.done = make(chan struct{})
 	d.open.Store(true)
 
-	go d.rxLoop()
+	go d.rxLoop(read)
 
 	d.progress(1, "monitor mode ready")
 	return nil
@@ -255,14 +284,15 @@ func (d *Driver) SetChannel(channel int, scan bool) error {
 		if !d.open.Load() || d.closed.Load() {
 			return errors.New("run: receiver is closed")
 		}
-		if channel < 1 || channel > 14 {
-			return fmt.Errorf("rt53xx: unsupported channel %d", channel)
+		if !slices.Contains(d.channels, channel) {
+			return fmt.Errorf("RT%04X: unsupported channel %d", d.macVer, channel)
 		}
+		d.tuneGeneration.Add(1)
 		d.channel.Store(0)
 		if err := d.write(RT2860_MAC_SYS_CTRL, 0); err != nil {
 			return err
 		}
-		if err := d.tune53xx(channel); err != nil {
+		if err := d.tuneMonitor(channel); err != nil {
 			return err
 		}
 		if err := d.write(RT2860_MAC_SYS_CTRL, RT2860_MAC_RX_EN); err != nil {

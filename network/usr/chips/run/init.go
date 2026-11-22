@@ -78,7 +78,7 @@ func (d *Driver) initChip() error {
 		}
 	}
 
-	if d.monitorMAC == 0x5392 {
+	if d.monitorMAC >= 0x5392 {
 		if err := d.write(RT2860_MAX_LEN_CFG, 0x00002fff); err != nil {
 			return err
 		}
@@ -196,7 +196,7 @@ func (d *Driver) initChip() error {
 		if err := d.rfSetup53xx(); err != nil {
 			return err
 		}
-		if err := d.tune53xx(1); err != nil {
+		if err := d.tuneMonitor(1); err != nil {
 			return err
 		}
 		return d.enableMonitor53xx()

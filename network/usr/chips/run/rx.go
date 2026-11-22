@@ -12,26 +12,27 @@ import (
 // record laid out as:
 //
 //	u32 dma_len (low 16 bits = RXWI + MPDU length)
-//	u8  rxwi[16]
-//	u8  mpdu[dma_len-16]
+//	u8  rxwi[16] (24 on RT5592)
+//	u8  mpdu[dma_len-sizeof(rxwi)]
 //	u32 rxd (flags)
 //
 // See run_bulk_rx_callback() and run_rx_frame().
 
 const rxwiSize = 16
 
-func (d *Driver) rxLoop() {
+func (d *Driver) rxLoop(read readBulk) {
 	defer close(d.done)
 	defer close(d.frames)
 
 	buf := make([]byte, 8192)
 	for {
+		generation := d.tuneGeneration.Load()
 		ch := d.channel.Load()
-		n, err := d.in.ReadContext(d.ctx, buf)
+		n, err := read(d.ctx, buf)
 		if err != nil {
 			return
 		}
-		if n <= 0 || ch == 0 || ch != d.channel.Load() {
+		if n <= 0 || ch == 0 || ch != d.channel.Load() || generation != d.tuneGeneration.Load() {
 			continue
 		}
 		d.handleRX(buf[:n], int(ch))
@@ -55,7 +56,11 @@ func (d *Driver) handleRX(buf []byte, channel int) {
 }
 
 func (d *Driver) deliver(record []byte, rxd uint32, channel int) {
-	if len(record) < rxwiSize+10 {
+	headerSize := rxwiSize
+	if d.macVer == 0x5592 {
+		headerSize = 24
+	}
+	if len(record) < headerSize+10 {
 		return
 	}
 
@@ -66,22 +71,22 @@ func (d *Driver) deliver(record []byte, rxd uint32, channel int) {
 		return
 	}
 
-	rxwi := record[:rxwiSize]
+	rxwi := record[:headerSize]
 	frameLen := int(binary.LittleEndian.Uint16(rxwi[2:4]) & 0x0fff)
-	if frameLen <= 0 || rxwiSize+frameLen > len(record) {
+	if frameLen < 10 || headerSize+frameLen > len(record) {
 		return
 	}
 
-	mpdu := record[rxwiSize : rxwiSize+frameLen]
+	mpdu := record[headerSize : headerSize+frameLen]
 
 	l2pad := rxd&RT2860_RX_L2PAD != 0
 	if l2pad {
 		// The MAC pads the 802.11 header to a 32-bit boundary; radiotap
 		// tells gopacket to remove the two bytes again.
-		if len(mpdu)+2 > len(record)-rxwiSize {
+		if len(mpdu)+2 > len(record)-headerSize {
 			return
 		}
-		mpdu = record[rxwiSize : rxwiSize+frameLen+2]
+		mpdu = record[headerSize : headerSize+frameLen+2]
 	}
 
 	// RT5370 has already stripped the FCS. The older parts sometimes
@@ -96,7 +101,7 @@ func (d *Driver) deliver(record []byte, rxd uint32, channel int) {
 	rssi := int8(rxwi[8+ant])
 
 	signal := d.rssiToDBM(rssi, ant, channel)
-	if d.monitorMAC == 0x5392 {
+	if d.monitorMAC != 0 && d.nrxchains == 2 {
 		// The stronger calibrated signal can have the smaller raw AGC byte.
 		signal = max(d.rssiToDBM(int8(rxwi[8]), 0, channel), d.rssiToDBM(int8(rxwi[9]), 1, channel))
 	}
@@ -149,7 +154,11 @@ func (d *Driver) rssiToDBM(rssi int8, chain, channel int) int8 {
 		if rssi == 0 {
 			return -128
 		}
-		return int8(max(-128, min(127, -12-int(d.rssi2ghz[chain])-int(d.lna[0])-int(rssi))))
+		offset, gain := d.rssi2ghz[chain], d.lna[0]
+		if channel > 14 {
+			offset, gain = d.rssi5ghz[chain], d.lna[lnaGroup5592(channel)]
+		}
+		return int8(max(-128, min(127, -12-int(offset)-int(gain)-int(rssi))))
 	}
 
 	if channel > 14 {

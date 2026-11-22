@@ -1,4 +1,4 @@
-// Ralink RT5370 and RT5372 (RT5390 and RT5392 MACs). Register sequencing follows FreeBSD run(4).
+// Shared Ralink monitor setup for RT5390, RT5392 and RT5592 MACs.
 // The ISC copyright notice and source revision are in PROVENANCE.md.
 package run
 
@@ -33,23 +33,30 @@ func (d *Driver) readBoard53xx() error {
 	if ctrl&RT3070_SEL_EFUSE != 0 {
 		read = d.efuseRead2
 	}
-	id, err := read(0)
-	if err != nil {
-		return err
-	}
-	wantRF, paths := uint16(RT5390_RF_5370), byte(1)
-	if d.monitorMAC == 0x5392 {
-		wantRF, paths = RT5390_RF_5372, 2
-	}
-	if id != wantRF {
-		return fmt.Errorf("rt53xx: unexpected EEPROM RF ID %#04x", id)
-	}
 	antenna, err := read(RT2860_EEPROM_ANTENNA)
 	if err != nil {
 		return err
 	}
-	if byte(antenna) != paths<<4|paths {
-		return fmt.Errorf("rt53xx: unexpected antenna configuration %#04x", antenna)
+	if d.macVer == 0x5592 {
+		// RT5592 has a fixed RF. Some PAU09 boards store 0x0f0f in NIC_CONF0.
+		d.rfRev = RT5592_RF_5592
+		d.ntxchains, d.nrxchains = byte(antenna>>4)&15, byte(antenna)&15
+		if d.ntxchains == 0 || d.ntxchains > 2 || d.nrxchains == 0 || d.nrxchains > 2 {
+			d.ntxchains, d.nrxchains = 1, 1
+		}
+	} else {
+		id, err := read(0)
+		if err != nil {
+			return err
+		}
+		wantRF, paths := uint16(RT5390_RF_5370), byte(1)
+		if d.monitorMAC == 0x5392 {
+			wantRF, paths = RT5390_RF_5372, 2
+		}
+		if id != wantRF || byte(antenna) != paths<<4|paths {
+			return fmt.Errorf("rt53xx: unexpected RF %#04x or antenna configuration %#04x", id, antenna)
+		}
+		d.rfRev, d.ntxchains, d.nrxchains = id, paths, paths
 	}
 	mac := make(net.HardwareAddr, 6)
 	for i := 0; i < 3; i++ {
@@ -78,7 +85,7 @@ func (d *Driver) readBoard53xx() error {
 	if err != nil {
 		return err
 	}
-	d.mac, d.rfRev, d.ntxchains, d.nrxchains = mac, id, paths, paths
+	d.mac = mac
 	d.ext2ghzLNA = byte(conf) != 0xff && conf&4 != 0
 	if byte(freq) != 0xff {
 		d.freq = byte(freq)
@@ -86,11 +93,14 @@ func (d *Driver) readBoard53xx() error {
 	if byte(lna) != 0xff {
 		d.lna[0] = byte(lna)
 	}
-	for chain := range paths {
+	for chain := range d.nrxchains {
 		raw := byte(rssi >> (8 * chain))
 		if offset := int8(raw); offset >= -10 && offset <= 10 && raw != 0xff {
 			d.rssi2ghz[chain] = offset
 		}
+	}
+	if d.macVer == 0x5592 {
+		return d.readBoard5592(read, conf, lna)
 	}
 	if d.macVer == 0x5392 {
 		// These are byte offsets of the two controls in one EEPROM word.
@@ -127,7 +137,11 @@ func (d *Driver) bbp53xx() error {
 	if err := d.updateBBP(4, 0, RT5390_MAC_IF_CTRL); err != nil {
 		return err
 	}
-	for _, p := range defBBP5390 {
+	defaults := defBBP5390
+	if d.macVer == 0x5592 {
+		defaults = bbp5592
+	}
+	for _, p := range defaults {
 		if err := d.bbpWrite(p.reg, p.val); err != nil {
 			return err
 		}
@@ -135,6 +149,17 @@ func (d *Driver) bbp53xx() error {
 	if d.macVer == 0x5392 {
 		for _, p := range []bbpEntry{{88, 0x90}, {95, 0x9a}, {98, 0x12}, {106, 0x12}, {134, 0xd0}, {135, 0xf6}, {148, 0x84}} {
 			if err := d.bbpWrite(p.reg, p.val); err != nil {
+				return err
+			}
+		}
+	} else if d.macVer == 0x5592 {
+		for i, val := range glrt5592 {
+			if err := d.bbpIndexed(195, 0x80+byte(i), val); err != nil {
+				return err
+			}
+		}
+		if d.macRev >= 0x0221 {
+			if err := d.updateBBP(254, 0, 0x80); err != nil {
 				return err
 			}
 		}
@@ -166,8 +191,11 @@ func (d *Driver) rescal5370() error {
 
 func (d *Driver) rfInit53xx() error {
 	defaults := defRF5390
-	if d.macVer == 0x5392 {
+	if d.macVer != 0x5390 {
 		defaults = defRF5392
+		if d.macVer == 0x5592 {
+			defaults = rf5592
+		}
 		if err := d.rfWrite(2, RT5390_RESCAL); err != nil {
 			return err
 		}
@@ -180,7 +208,11 @@ func (d *Driver) rfInit53xx() error {
 			return err
 		}
 	}
-	if d.macVer == 0x5392 && d.macRev >= 0x0223 {
+	if d.macVer == 0x5592 {
+		if err := d.adjustFreqOffset(); err != nil {
+			return err
+		}
+	} else if d.macVer == 0x5392 && d.macRev >= 0x0223 {
 		for _, p := range []rfEntry{{23, 0x0f}, {24, 0x3e}, {51, 0x32}, {53, 0x22}, {56, 0xc1}, {59, 0x0f}} {
 			if err := d.rfWrite(p.reg, p.val); err != nil {
 				return err
@@ -210,8 +242,10 @@ func (d *Driver) rfSetup53xx() error {
 		if err := d.bbpWrite(103, 0xc0); err != nil {
 			return err
 		}
-		if err := d.updateBBP(31, 3, 0); err != nil {
-			return err
+		if d.macVer != 0x5592 {
+			if err := d.updateBBP(31, 3, 0); err != nil {
+				return err
+			}
 		}
 	}
 	if d.nrxchains == 1 {
@@ -257,15 +291,8 @@ func (d *Driver) tune53xx(channel int) error {
 			return err
 		}
 	}
-	old, err := d.rfRead(17)
-	if err != nil {
+	if err := d.adjustFreqOffset(); err != nil {
 		return err
-	}
-	trim := min(old&0x80|d.freq&0x7f, 0x5f)
-	if old != trim {
-		if err := d.mcuCmd(0x74, uint16(old)<<8|uint16(trim)); err != nil {
-			return err
-		}
 	}
 	if err := d.channelRFTrim(channel); err != nil {
 		return err
@@ -318,6 +345,18 @@ func (d *Driver) tune53xx(channel int) error {
 		}
 	}
 	d.channel.Store(int32(channel))
+	return nil
+}
+
+func (d *Driver) adjustFreqOffset() error {
+	old, err := d.rfRead(17)
+	if err != nil {
+		return err
+	}
+	trim := min(old&0x80|d.freq&0x7f, 0x5f)
+	if old != trim {
+		return d.mcuCmd(0x74, uint16(old)<<8|uint16(trim))
+	}
 	return nil
 }
 
