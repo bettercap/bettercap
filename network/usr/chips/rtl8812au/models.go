@@ -32,7 +32,7 @@ type chipConfig struct {
 }
 
 var chips = [...]chipConfig{
-	rtl8814: {name: "RTL8814AU"}, // diagnostic only until cold monitor startup is available
+	rtl8814: {bands: []int{2, 5}, name: "RTL8814AU", firmwareName: "rtl8814au_fw.bin", ids: ids8814AU[:], modules: []string{"rtw88_8814au", "8814au", "88XXau"}},
 	rtl8812: {
 		bands: []int{2, 5}, name: "RTL8812AU", firmwareName: firmwareName, image: nicImage, signature: 0x950,
 		pageBoundary: 0xf7, mcuReset: 8, ids: usbIDs[:], modules: []string{"rtw88_8812au", "8812au", "88XXau", "rtl8812au"},

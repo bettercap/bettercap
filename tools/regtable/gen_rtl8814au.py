@@ -22,6 +22,24 @@ def generate(profile):
                  "EEPROM_XTAL", "EEPROM_RFE_OPTION", "EEPROM_TRX_ANTENNA_OPTION", "EEPROM_THERMAL_METER_8814"):
         out.append(f"r14a_{name.lower()} = {ast.literal_eval(constants[name]):#x}")
     out.append(")")
+    out.append("var antennaMux8814 = [2][3][3]uint32{")
+    for band in ("2G", "5G"):
+        name = "RFE_PINMUX_" + band
+        default = ast.literal_eval(constants[name + "_DEFAULT"])
+        boards = ast.literal_eval(constants[name])
+        out.append("{")
+        for rfe in range(3):
+            out.append("{" + ",".join(hex(v or 0) for v in boards.get(rfe, default)) + "},")
+        out.append("},")
+    out.append("}")
+    chan = assignments(profile / "chan.py")
+    tones = ast.literal_eval(chan["_NBI_128"])
+    spur = ast.literal_eval(chan["_SPUR_INTF"])
+    indices = [0] * 15
+    for ch, freq in spur.items():
+        offset = abs(2412 + (ch - 1) * 5 - freq) * 32
+        indices[ch] = next((i + 1 for i, threshold in enumerate(tones) if offset < threshold), 0)
+    out.append("var spurIndex8814 = [...]byte{" + ",".join(map(str, indices)) + "}")
     return subprocess.check_output(["gofmt"], input="\n".join(out).encode())
 
 

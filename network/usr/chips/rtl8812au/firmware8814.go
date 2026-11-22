@@ -177,7 +177,7 @@ func (r *registerIO) checkFirmware8814(fw firmware8814, send send8814, board *Bo
 	r.powerOn8814()
 	r.download8814(fw, send)
 	if board != nil {
-		r.phy8814(*board)
+		r.phy8814(board.radioBoard())
 	}
 	r.cleanup((*registerIO).powerOff8814)
 	return r.err
@@ -193,40 +193,52 @@ func CheckPHY8814AU(ctx context.Context, u *usr.USB) (Board8814AU, uint16, uint1
 	return check8814AU(ctx, u, true)
 }
 
+func loadFirmware8814() (firmware8814, error) {
+	img, err := firmware.Load("rtl8814au_fw.bin", nic8814, "rtw88")
+	if err != nil {
+		return firmware8814{}, err
+	}
+	return parseFirmware8814(img.Data)
+}
+
+func openFirmwarePipe8814(u *usr.USB) (send8814, error) {
+	if u.Intf == nil || u.Out == nil || u.Intf.Setting.Endpoints[2].TransferType != gousb.TransferTypeBulk {
+		return nil, errors.New("RTL8814AU firmware requires bulk OUT endpoint 2")
+	}
+	ep, err := u.Out(2)
+	if err != nil {
+		return nil, err
+	}
+	if ep == nil {
+		return nil, errors.New("RTL8814AU firmware endpoint 2 unavailable")
+	}
+	return func(ctx context.Context, p []byte) error {
+		n, err := ep.WriteContext(ctx, p)
+		if err == nil && n != len(p) {
+			return io.ErrShortWrite
+		}
+		return err
+	}, nil
+}
+
 func check8814AU(ctx context.Context, u *usr.USB, phy bool) (Board8814AU, uint16, uint16, error) {
 	b, err := Inspect8814AU(ctx, u)
 	if err != nil {
 		return b, 0, 0, err
 	}
-	img, err := firmware.Load("rtl8814au_fw.bin", nic8814, "rtw88")
+	fw, err := loadFirmware8814()
 	if err != nil {
 		return b, 0, 0, err
 	}
-	fw, err := parseFirmware8814(img.Data)
+	send, err := openFirmwarePipe8814(u)
 	if err != nil {
 		return b, 0, 0, err
-	}
-	if u.Intf == nil || u.Out == nil || u.Intf.Setting.Endpoints[2].TransferType != gousb.TransferTypeBulk {
-		return b, 0, 0, errors.New("RTL8814AU firmware requires bulk OUT endpoint 2")
-	}
-	ep, err := u.Out(2)
-	if err != nil {
-		return b, 0, 0, err
-	}
-	if ep == nil {
-		return b, 0, 0, errors.New("RTL8814AU firmware endpoint 2 unavailable")
 	}
 	var board *Board8814AU
 	if phy {
 		board = &b
 	}
 	r := registerIO{ctx: ctx, usb: u, chip: rtl8814}
-	err = r.checkFirmware8814(fw, func(ctx context.Context, p []byte) error {
-		n, err := ep.WriteContext(ctx, p)
-		if err == nil && n != len(p) {
-			return io.ErrShortWrite
-		}
-		return err
-	}, board)
+	err = r.checkFirmware8814(fw, send, board)
 	return b, fw.version, fw.subversion, err
 }

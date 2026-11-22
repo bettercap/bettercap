@@ -104,6 +104,11 @@ func (r *registerIO) logicalMap(limit int, read func(int) byte) []byte {
 }
 
 func (r *registerIO) board() (b Board) {
+	if r.chip == rtl8814 {
+		var data Board8814AU
+		data, r.err = Inspect8814AU(r.ctx, r.usb)
+		return data.radioBoard()
+	}
 	b.chip = r.chip
 	b.SysConfig = r.read32(R92C_SYS_CFG)
 	if r.err != nil {

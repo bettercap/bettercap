@@ -6,7 +6,7 @@ import "time"
 var rfWritePort8814 = [...]uint16{0xc90, 0xe90, 0x1890, 0x1a90}
 var rfReadBase8814 = [...]uint16{0x2800, 0x2c00, 0x3800, 0x3c00}
 
-func (b Board8814AU) program(rows []tableRow, write func(uint16, uint32)) {
+func (b Board) program8814(rows []tableRow, write func(uint16, uint32)) {
 	// The USB PHY profile uses cut/package selector 15. Zero in a table
 	// selector is a wildcard, except for the exact-match RFE byte.
 	const usbBoard = uint32(0x0f08f200)
@@ -28,26 +28,26 @@ func (r *registerIO) rfRead8814(path int, reg uint16) uint32 {
 	return r.read32(rfReadBase8814[path]+reg*4) & 0xfffff
 }
 
-func (r *registerIO) phy8814(b Board8814AU) {
+func (r *registerIO) phy8814(b Board) {
 	if r.err != nil {
 		return
 	}
 	r.update8(0x100, 0xc0, 0)
-	b.program(macTable8814, func(reg uint16, v uint32) { r.write8(reg, byte(v)) })
+	b.program8814(macTable8814, func(reg uint16, v uint32) { r.write8(reg, byte(v)) })
 	r.update8(0x02, 4, 4)
 	r.update8(0x1002, 3, 3)
 	r.write8(0x1f, 7)
 	r.write16(0x20, 0x707)
 	r.write8(0x76, 7)
-	b.program(bbTable8814, r.write32)
-	b.program(agcTable8814, r.write32)
+	b.program8814(bbTable8814, r.write32)
+	b.program8814(agcTable8814, r.write32)
 	cap := uint32(b.CrystalCap & 63)
 	r.update32(0x2c, 0xfff<<15, (cap|cap<<6)<<15)
 	r.update32(0xa2c, 1<<18|1<<22, 0)
 	r.update32(0xa04, 0xff000000, 0x45000000)
 	for path, table := range [...][]tableRow{rfTableA8814, rfTableB8814, rfTableC8814, rfTableD8814} {
 		var synth uint32
-		b.program(table, func(reg uint16, v uint32) {
+		b.program8814(table, func(reg uint16, v uint32) {
 			if reg == 0xfe || reg == 0xffe {
 				r.delay(50 * time.Millisecond)
 				return

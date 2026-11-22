@@ -20,7 +20,9 @@ func init() {
 			usr.Register(usr.Device{VID: id.vid, PID: id.pid, InterfaceClass: cfg.interfaceClass,
 				Info: usr.Info{Name: "Realtek " + cfg.name, Bands: cfg.bands, NeedsFirmware: true, FirmwareName: cfg.firmwareName,
 					ReceiveOnly: true, ActiveMonitor: usr.ActiveMonitorNone, ConflictingModules: cfg.modules},
-				New: func() usr.Driver { return &driver{chip: chip(i), openRX: bulkReceiver} },
+				New: func() usr.Driver {
+					return &driver{chip: chip(i), openRX: bulkReceiver, openFW8814: openFirmwarePipe8814}
+				},
 			})
 		}
 	}
@@ -28,16 +30,17 @@ func init() {
 
 type bulkRead func(context.Context, []byte) (int, error)
 type driver struct {
-	chip   chip
-	mu     sync.Mutex
-	usb    *usr.USB
-	board  Board
-	openRX func(*usr.USB) (bulkRead, error)
-	ctx    context.Context
-	cancel context.CancelFunc
-	frames chan usr.Frame
-	done   chan struct{}
-	tuned  atomic.Pointer[int]
+	chip       chip
+	mu         sync.Mutex
+	usb        *usr.USB
+	board      Board
+	openRX     func(*usr.USB) (bulkRead, error)
+	openFW8814 func(*usr.USB) (send8814, error)
+	ctx        context.Context
+	cancel     context.CancelFunc
+	frames     chan usr.Frame
+	done       chan struct{}
+	tuned      atomic.Pointer[int]
 }
 
 func bulkReceiver(u *usr.USB) (bulkRead, error) {
@@ -118,14 +121,34 @@ func (d *driver) Open(ctx context.Context) error {
 	if d.usb == nil || d.cancel != nil {
 		return fmt.Errorf("%s: prepare before opening the receiver", d.chip)
 	}
-	fw, err := d.board.loadFirmware()
-	if err != nil {
-		return err
-	}
 	r := registerIO{ctx: ctx, usb: d.usb, chip: d.chip}
-	r.start(fw)
-	if r.err == nil {
-		d.board.initializeMonitor(&r)
+	if d.chip == rtl8814 {
+		fw, err := loadFirmware8814()
+		if err != nil {
+			return err
+		}
+		send, err := d.openFW8814(d.usb)
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		r.powerOn8814()
+		r.download8814(fw, send)
+		r.phy8814(d.board)
+		if r.err == nil {
+			d.board.monitor8814(&r)
+		}
+	} else {
+		fw, err := d.board.loadFirmware()
+		if err != nil {
+			return err
+		}
+		r.start(fw)
+		if r.err == nil {
+			d.board.initializeMonitor(&r)
+		}
 	}
 	if r.err != nil {
 		return errors.Join(r.err, d.stop())
@@ -184,6 +207,10 @@ func (d *driver) SetChannel(ch int, _ bool) error {
 func (d *driver) stop() error {
 	d.tuned.Store(nil)
 	r := registerIO{ctx: context.Background(), usb: d.usb, chip: d.chip}
+	if d.chip == rtl8814 {
+		r.powerOff8814()
+		return r.err
+	}
 	if d.chip == rtl8192fu {
 		r.powerOff92F()
 		return r.err

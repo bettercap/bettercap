@@ -130,6 +130,8 @@ The seven RTL8814A MAC, baseband, gain and RF tables contain 14,671 register and
 python3 tools/regtable/gen_rtl8812au_tables.py --model 8814 /path/to/linux/drivers/net/wireless/realtek/rtw88/rtw8814a_table.c network/usr/chips/rtl8812au/tables_8814_gen.go
 ```
 
+The monitor driver boots firmware before applying the four radio programs. It posts the USB receiver before enabling the MAC receive gate. A failed retune closes the gate, and the receive loop discards transfers spanning a channel change. Tests compare 26 receive-related MAC, baseband and RF registers with the Python channel routines across 280 channel selections, including the return from 5 GHz. An emulated adapter exercises startup, hopping, interrupted tuning, disconnect and warm reopen. The two-second gain update covers all four paths, CCK packet detection and EDCCA. The USB receive burst setting comes from the negotiated bus speed and endpoint packet size. Physical capture on an RTL8814AU remains pending. [Channel and notch settings](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8814au_dkms/chan.py) · [Receive gain and packet detection](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8814au_dkms/watchdog.py) · [USB burst configuration](https://github.com/morrownr/8814au/blob/b1866ce2b857a8dfe2e147e19eb8eca0a842ce18/hal/rtl8814a/usb/usb_halinit.c)
+
 ## BSD notices
 
 The shared register and firmware definitions and the eFuse and firmware protocols appear in `rtl8192c/r92c_reg.h`, `if_rtwn_fw.h`, `if_rtwn_fw.c` and `if_rtwn_efuse.c`. The common RX fields appear in `rtl8192c/r92c_rx_desc.h`.

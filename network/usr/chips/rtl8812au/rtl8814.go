@@ -22,6 +22,10 @@ type Board8814AU struct {
 	Autoload                               bool
 }
 
+func (b Board8814AU) radioBoard() Board {
+	return Board{chip: rtl8814, MAC: b.MAC, SysConfig: b.SysConfig, Cut: b.Cut, RFE: b.RFE, CrystalCap: b.CrystalCap}
+}
+
 func Matches8814AU(vid, pid uint16) bool {
 	return slices.Contains(ids8814AU[:], usbID{vid, pid})
 }

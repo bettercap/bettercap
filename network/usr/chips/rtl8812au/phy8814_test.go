@@ -13,10 +13,10 @@ func Test8814PHYPrograms(t *testing.T) {
 	// RFE values, including boards which take the default branch.
 	hash := sha256.New()
 	for rfe := range 128 {
-		b := Board8814AU{RFE: byte(rfe)}
+		b := Board{RFE: byte(rfe)}
 		for _, table := range [...][]tableRow{macTable8814, bbTable8814, agcTable8814, rfTableA8814, rfTableB8814, rfTableC8814, rfTableD8814} {
 			var data []byte
-			b.program(table, func(reg uint16, value uint32) {
+			b.program8814(table, func(reg uint16, value uint32) {
 				data = binary.LittleEndian.AppendUint32(data, uint32(reg))
 				data = binary.LittleEndian.AppendUint32(data, value)
 			})
@@ -54,7 +54,7 @@ func Test8814RadioPaths(t *testing.T) {
 			return nil
 		}
 		r := registerIO{ctx: context.Background(), usb: &f.usb, chip: rtl8814}
-		r.phy8814(Board8814AU{RFE: 1, CrystalCap: 0x2a})
+		r.phy8814(Board{RFE: 1, CrystalCap: 0x2a})
 		if (r.err != nil) != (missing >= 0) {
 			t.Fatalf("path %d, result %v", missing, r.err)
 		}
