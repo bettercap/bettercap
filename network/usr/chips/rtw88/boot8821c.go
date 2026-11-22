@@ -110,11 +110,7 @@ func check8821CU(ctx context.Context, u *usr.USB, checkPHY bool) (Board8821CU, u
 	if err := checkLayout(u); err != nil {
 		return Board8821CU{}, 0, 0, err
 	}
-	img, err := firmware.Load("rtl8821cu_fw_nic.bin", nic8821C, "rtw88")
-	if err != nil {
-		return Board8821CU{}, 0, 0, err
-	}
-	fw, err := parse8821C(img.Data)
+	fw, err := load8821C()
 	if err != nil {
 		return Board8821CU{}, 0, 0, err
 	}
@@ -124,4 +120,12 @@ func check8821CU(ctx context.Context, u *usr.USB, checkPHY bool) (Board8821CU, u
 	}
 	b, err := boot8821C(ctx, u, fw, send, checkPHY)
 	return b, fw.major, fw.minor, err
+}
+
+func load8821C() (microcode, error) {
+	img, err := firmware.Load("rtl8821cu_fw_nic.bin", nic8821C, "rtw88")
+	if err != nil {
+		return microcode{}, err
+	}
+	return parse8821C(img.Data)
 }

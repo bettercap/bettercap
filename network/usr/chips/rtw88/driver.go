@@ -29,7 +29,7 @@ type readUSB func(context.Context, []byte) (int, error)
 func openRX(u *usr.USB) (readUSB, error) {
 	ep, ok := u.Intf.Setting.Endpoints[0x84]
 	if !ok || ep.TransferType != gousb.TransferTypeBulk || u.In == nil {
-		return nil, errors.New("RTL8822BU requires bulk IN endpoint 4")
+		return nil, errors.New("rtw88 requires WLAN bulk IN endpoint 4")
 	}
 	in, err := u.In(4)
 	if err != nil {
