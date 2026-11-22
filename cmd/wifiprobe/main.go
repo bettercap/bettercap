@@ -37,6 +37,7 @@ func run() error {
 	boot := flag.String("boot-mt7612", "", "start firmware on one MT7612U reference adapter at USB BUS:ADDRESS")
 	ar9271Options := addAR9271Flags(flag.CommandLine)
 	rtl8822buOptions := add8822BUFlags(flag.CommandLine)
+	rtl8814auOptions := add8814AUFlags(flag.CommandLine)
 	list8812 := flag.Bool("list-rtl8812", false, "list connected RTL8812AU USB addresses for firmware bring-up")
 	var boot8812 *string
 	flag.Func("boot-rtl8812", "boot firmware on one RTL8812AU at decimal USB BUS:ADDRESS", func(address string) error {
@@ -48,6 +49,9 @@ func run() error {
 	txCount := flag.Int("tx", 0, "inject N probe requests and report the hardware TX counter delta, then exit")
 	flag.Parse()
 
+	if handled, err := rtl8814auOptions.run(flag.CommandLine, *timeout); handled {
+		return err
+	}
 	if handled, err := rtl8822buOptions.run(flag.CommandLine, *timeout); handled {
 		return err
 	}

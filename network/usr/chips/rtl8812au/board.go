@@ -77,6 +77,9 @@ func (r *registerIO) logicalMap(limit int, read func(int) byte) []byte {
 				}
 				break
 			}
+			if r.chip == rtl8814 && ext&15 == 15 {
+				break // this profile ends the map on an empty extended record
+			}
 			section = int(ext&0xf0)>>1 | int(h>>5)
 			mask = ext & 15
 		}

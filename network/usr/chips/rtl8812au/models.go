@@ -13,6 +13,7 @@ const (
 	rtl8188ftv
 	rtl8192eu
 	rtl8192fu
+	rtl8814
 )
 
 type chipConfig struct {
@@ -31,6 +32,7 @@ type chipConfig struct {
 }
 
 var chips = [...]chipConfig{
+	rtl8814: {name: "RTL8814AU"}, // diagnostic only until cold monitor startup is available
 	rtl8812: {
 		bands: []int{2, 5}, name: "RTL8812AU", firmwareName: firmwareName, image: nicImage, signature: 0x950,
 		pageBoundary: 0xf7, mcuReset: 8, ids: usbIDs[:], modules: []string{"rtw88_8812au", "8812au", "88XXau", "rtl8812au"},

@@ -103,6 +103,11 @@ func (b Board) cckRSSI(agc byte) int8 {
 		if b.Cut >= 8 {
 			base = [...]int{17, -1, -13, -29, -32, -35, -38, -41}
 		}
+	} else if b.chip == rtl8814 {
+		if lna != 2 && lna != 3 && lna != 5 && lna != 7 {
+			return 0
+		}
+		base = [...]int{0, 0, -1, -8, 0, -28, 0, -38}
 	} else if b.chip == rtl8821 {
 		if lna == 3 || lna > 5 {
 			return 0

@@ -110,6 +110,14 @@ python3 tools/regtable/gen_rtl8188eu.py --model 8192FU \
     network/usr/chips/rtl8812au/tables_92f_gen.go
 ```
 
+## RTL8814AU
+
+The USB ID list, physical eFuse protocol, 512-byte logical map, antenna-option decoding and Jaguar receive descriptor follow the pinned RTL8814AU USB profile. The USB 2 probe reports four receive paths. SuperSpeed boards with autoloaded antenna options 0xee or 0xff use three. The probe closes the eFuse access gate on transfer failure. Monitor sampling checks the running firmware, MAC receive gate, receive filter, channel and bandwidth before opening the bulk endpoint. [Board profile](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8814au_dkms/efuse.py) · [Receive descriptors and signal decoding](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rtl8814au_dkms/rx.py)
+
+```sh
+python3 tools/regtable/gen_rtl8814au.py /path/to/wifit3/src/wifit3/chips/rtl8814au_dkms network/usr/chips/rtl8812au/regs_8814_gen.go
+```
+
 ## BSD notices
 
 The shared register and firmware definitions and the eFuse and firmware protocols appear in `rtl8192c/r92c_reg.h`, `if_rtwn_fw.h`, `if_rtwn_fw.c` and `if_rtwn_efuse.c`. The common RX fields appear in `rtl8192c/r92c_rx_desc.h`.
