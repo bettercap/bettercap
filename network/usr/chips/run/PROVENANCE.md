@@ -77,9 +77,9 @@ copyright notice and disclaimer to ship with it: that text is
 `firmware/LICENSE` and must stay next to the blob in the source tree and in any
 binary distribution.
 
-Users can override the embedded copy with `BETTERCAP_WIFI_FIRMWARE` or by
-placing a file in one of the standard firmware locations; the embedded blob is
-the last resort.
+Users can override the embedded copy with `BETTERCAP_WIFI_FIRMWARE` or
+`BETTERCAP_WIFI_FIRMWARE_DIR`. A file in a system firmware location does not
+replace it. Both 4 KiB halves of an override must carry a valid Ralink CRC.
 
 Upstream source of the blob: `linux-firmware` (`rt2870.bin`), sha256
 `251b8918391eac6415d60dca239e415aad0177e885376f2a17782e64fcbbe317`.

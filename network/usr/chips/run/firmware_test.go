@@ -1,6 +1,7 @@
 package run
 
 import (
+	"bytes"
 	"encoding/binary"
 	"os"
 	"testing"
@@ -25,5 +26,26 @@ func TestEmbeddedFirmware(t *testing.T) {
 	// terms require the notice and disclaimer alongside it.
 	if _, err := os.Stat("firmware/LICENSE"); err != nil {
 		t.Errorf("firmware/LICENSE is missing: %v", err)
+	}
+}
+
+// Both halves of the blob carry their own checksum, and the driver uploads
+// only one of them depending on the chip: damage to either must be caught.
+func TestFirmwareChecksum(t *testing.T) {
+	if err := checkFirmware(embeddedFirmware); err != nil {
+		t.Fatalf("embedded firmware: %v", err)
+	}
+	for _, offset := range []int{100, firmwareImageSize - 1, firmwareImageSize + 100, len(embeddedFirmware) - 2} {
+		damaged := bytes.Clone(embeddedFirmware)
+		damaged[offset] ^= 0x01
+		if err := checkFirmware(damaged); err == nil {
+			t.Errorf("a flipped bit at offset %d was accepted", offset)
+		}
+	}
+	if err := checkFirmware(embeddedFirmware[:firmwareImageSize]); err == nil {
+		t.Error("a truncated blob was accepted")
+	}
+	if err := checkFirmware(make([]byte, 2*firmwareImageSize)); err == nil {
+		t.Error("a blank blob was accepted")
 	}
 }

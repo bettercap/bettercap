@@ -2,6 +2,7 @@ package run
 
 import (
 	_ "embed"
+	"encoding/binary"
 	"fmt"
 	"time"
 
@@ -20,6 +21,42 @@ const firmwareFile = "rt2870.bin"
 //go:embed firmware/rt2870.bin
 var embeddedFirmware []byte
 
+const firmwareImageSize = 4096
+
+// firmwareCRC is the checksum Ralink stores, low byte first, in the last two
+// bytes of each 4 KiB image: reflected CRC-16/CCITT seeded with 0xffff.
+func firmwareCRC(data []byte) uint16 {
+	crc := uint16(0xffff)
+	for _, b := range data {
+		crc ^= uint16(b)
+		for range 8 {
+			if crc&1 != 0 {
+				crc = crc>>1 ^ 0x8408
+			} else {
+				crc >>= 1
+			}
+		}
+	}
+	return crc
+}
+
+// checkFirmware rejects a truncated or corrupted blob before any of it is
+// written to the chip, where it would only show up as an MCU that never
+// becomes ready.
+func checkFirmware(fw []byte) error {
+	if len(fw) != 2*firmwareImageSize {
+		return fmt.Errorf("invalid firmware size %d (expected %d bytes)", len(fw), 2*firmwareImageSize)
+	}
+	for i := 0; i < len(fw); i += firmwareImageSize {
+		image := fw[i : i+firmwareImageSize]
+		body, want := image[:firmwareImageSize-2], binary.LittleEndian.Uint16(image[firmwareImageSize-2:])
+		if got := firmwareCRC(body); got != want {
+			return fmt.Errorf("firmware image at offset %d is corrupted (CRC %#04x, expected %#04x)", i, got, want)
+		}
+	}
+	return nil
+}
+
 // loadFirmware ports run_load_microcode().
 func (d *Driver) loadFirmware() error {
 	img, err := firmware.Load(firmwareFile, embeddedFirmware, "ralink")
@@ -28,8 +65,8 @@ func (d *Driver) loadFirmware() error {
 	}
 
 	fw := img.Data
-	if len(fw) != 8192 {
-		return fmt.Errorf("run: invalid firmware size %d in %s (expected 8192 bytes)", len(fw), img.Source)
+	if err := checkFirmware(fw); err != nil {
+		return fmt.Errorf("run: %s: %w", img.Source, err)
 	}
 
 	base := fw
