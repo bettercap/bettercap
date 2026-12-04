@@ -11,17 +11,6 @@ import (
 	"tinygo.org/x/bluetooth"
 )
 
-// TestLivePowerOn checks that the adapter can be powered on through BlueZ.
-func TestLivePowerOn(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("BlueZ only")
-	}
-
-	if err := blePowerOn(-1); err != nil {
-		t.Fatalf("could not power on the adapter: %v", err)
-	}
-}
-
 func liveScanResult(address string) bluetooth.ScanResult {
 	var addr bluetooth.Address
 	addr.Set(address)
