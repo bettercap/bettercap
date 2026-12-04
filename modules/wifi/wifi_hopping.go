@@ -29,9 +29,13 @@ func (mod *WiFiModule) isInterfaceConnected() bool {
 }
 
 func (mod *WiFiModule) hopUnlocked(channel int) (mustStop bool) {
+	return mod.tuneUnlocked(channel, mod.radio.SetChannel)
+}
+
+func (mod *WiFiModule) tuneUnlocked(channel int, tune func(int) error) (mustStop bool) {
 	// mod.Debug("hopping on channel %d", channel)
 
-	if err := mod.radio.SetChannel(channel); err != nil {
+	if err := tune(channel); err != nil {
 		mod.State.Store("channel", network.NO_CHANNEL)
 		// check if the device has been disconnected
 		if !mod.radio.Healthy() {
@@ -98,7 +102,13 @@ func (mod *WiFiModule) hopNext(index int) (next int, delay time.Duration, stop b
 			return next, delay, false
 		}
 	}
-	return next, delay, mod.hopUnlocked(channel)
+	// A sweep only visits each channel briefly, so a radio with a lighter
+	// tuning path may use it. A pinned or selected channel is tuned in full.
+	tune := mod.radio.SetChannel
+	if hopper, ok := mod.radio.(network.ChannelHopper); ok && mod.stickChan == 0 && n > 1 {
+		tune = hopper.HopChannel
+	}
+	return next, delay, mod.tuneUnlocked(channel, tune)
 }
 
 // Readers schedule this after returning from their loop. Stop joins those

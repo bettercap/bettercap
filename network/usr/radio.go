@@ -251,14 +251,20 @@ func (r *radio) Channels() ([]int, error) {
 	return freqs, nil
 }
 
-func (r *radio) SetChannel(channel int) error {
+func (r *radio) SetChannel(channel int) error { return r.setChannel(channel, false) }
+
+// HopChannel tunes for one stop of a channel sweep, which lets a driver skip
+// the per-channel calibration it runs before dwelling on a channel.
+func (r *radio) HopChannel(channel int) error { return r.setChannel(channel, true) }
+
+func (r *radio) setChannel(channel int, scan bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.drv == nil {
 		return errors.New("usb: radio not prepared")
 	}
 
-	if err := r.drv.SetChannel(channel, false); err != nil {
+	if err := r.drv.SetChannel(channel, scan); err != nil {
 		return err
 	}
 	r.channel = channel
@@ -498,6 +504,7 @@ func (r *radio) closeLocked() error {
 func (r *radio) Info() Info { return r.info }
 
 var _ network.Radio = (*radio)(nil)
+var _ network.ChannelHopper = (*radio)(nil)
 
 // ChannelFreq is the 2.4GHz channel to frequency mapping the chip drivers use.
 func ChannelFreq(channel int) int {

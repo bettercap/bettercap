@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -460,5 +461,41 @@ func TestStartupTxPower(t *testing.T) {
 				t.Fatalf("got %d, %d, %v", dbm, mode, err)
 			}
 		})
+	}
+}
+
+type sweepingMonitor struct {
+	hoppingMonitor
+	sweeps []int
+}
+
+func (r *sweepingMonitor) HopChannel(channel int) error {
+	r.sweeps = append(r.sweeps, channel)
+	return r.testMonitor.SetChannel(channel)
+}
+
+// A sweep visits each channel briefly and may take the radio's lighter tuning
+// path. A channel recon stays on is tuned in full.
+func TestHopperUsesLightTuningOnlyWhenSweeping(t *testing.T) {
+	mod := NewWiFiModule(createMockSession())
+	r := &sweepingMonitor{}
+	mod.radio = r
+	mod.setFrequenciesLocked([]int{2412, 5180})
+	next, _, stop := mod.hopNext(0)
+	if _, _, again := mod.hopNext(next); stop || again {
+		t.Fatal("sweep stopped the module")
+	}
+	if !slices.Equal(r.sweeps, []int{1, 36}) || len(r.hops) != 0 {
+		t.Fatalf("sweep: light tunes %v, full tunes %v", r.sweeps, r.hops)
+	}
+
+	mod.stickChan = 1
+	if _, _, stop := mod.hopNext(0); stop || !slices.Equal(r.hops, []int{1}) {
+		t.Fatalf("selected AP channel: full tunes %v, stop %v", r.hops, stop)
+	}
+	mod.stickChan = 0
+	mod.setFrequenciesLocked([]int{5180})
+	if _, _, stop := mod.hopNext(0); stop || !slices.Equal(r.hops, []int{1, 36}) || len(r.sweeps) != 2 {
+		t.Fatalf("single channel: full tunes %v, light tunes %v, stop %v", r.hops, r.sweeps, stop)
 	}
 }

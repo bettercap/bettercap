@@ -92,6 +92,13 @@ type Radio interface {
 	Close() error
 }
 
+// ChannelHopper is implemented by radios with a lighter tuning path for the
+// brief visits of a channel sweep. SetChannel stays the full path, used when
+// the radio is going to dwell on a channel or transmit on it.
+type ChannelHopper interface {
+	HopChannel(channel int) error
+}
+
 // RadioFactory builds a Radio out of an interface specification. Factories are
 // registered by optional backends (see network/usr) so that this package does
 // not need to import them, which would be an import cycle.
