@@ -863,6 +863,68 @@ func TestArpSpooferSpoofedParam(t *testing.T) {
 	}
 }
 
+func TestArpSpooferShouldImpersonate(t *testing.T) {
+	mockSess, _, _ := createMockSession()
+	mod := NewArpSpoofer(mockSess.Session)
+
+	tests := []struct {
+		name     string
+		address  net.IP
+		expected bool
+	}{
+		{"gateway must be impersonated", net.ParseIP("192.168.1.1"), true},
+		{"loopback must not be impersonated", net.ParseIP("127.0.0.1"), false},
+		{"own interface address must not be impersonated", net.ParseIP("192.168.1.100"), false},
+		{"any other host must be impersonated", net.ParseIP("192.168.1.50"), true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := mod.shouldImpersonate(tt.address); got != tt.expected {
+				t.Errorf("shouldImpersonate(%s) = %v, expected %v", tt.address, got, tt.expected)
+			}
+		})
+	}
+}
+
+// TestArpSpooferDefaultSpoofedIsImpersonated reproduces the regression reported
+// in issue #1329: arp.spoof.spoofed defaults to the gateway, but
+// session.Session.Skip() excludes the gateway, so the spoofing loop used to
+// skip every address and no ARP packet was ever sent.
+func TestArpSpooferDefaultSpoofedIsImpersonated(t *testing.T) {
+	mockSess, _, _ := createMockSession()
+	mod := NewArpSpoofer(mockSess.Session)
+
+	targetIP := "192.168.1.10"
+	targetMAC, _ := net.ParseMAC("aa:aa:aa:aa:aa:aa")
+	mockSess.Lan.AddIfNew(targetIP, targetMAC.String())
+	mockSess.findMACResults[targetIP] = targetMAC
+
+	mockSess.Env.Set("arp.spoof.targets", targetIP)
+
+	if err := mod.Configure(); err != nil {
+		t.Fatalf("Configure: %v", err)
+	}
+
+	gatewayIP := mockSess.Session.Gateway.IP
+
+	if len(mod.sAddresses) != 1 {
+		t.Fatalf("expected the default spoofed list to hold 1 address, got %d", len(mod.sAddresses))
+	}
+
+	if !mod.sAddresses[0].Equal(gatewayIP) {
+		t.Fatalf("expected the default spoofed address to be the gateway %s, got %s", gatewayIP, mod.sAddresses[0])
+	}
+
+	if !mockSess.Session.Skip(gatewayIP) {
+		t.Fatal("expected session.Skip() to exclude the gateway")
+	}
+
+	if !mod.shouldImpersonate(mod.sAddresses[0]) {
+		t.Error("the gateway must be impersonated, otherwise arp.spoof sends no packets at all")
+	}
+}
+
 func TestArpSpooferIntervalParam(t *testing.T) {
 	mockSess, _, _ := createMockSession()
 	mod := NewArpSpoofer(mockSess.Session)

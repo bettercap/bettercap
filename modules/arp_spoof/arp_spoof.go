@@ -225,7 +225,7 @@ func (mod *ArpSpoofer) Start() error {
 		myMAC := mod.Session.Interface.HW
 		for mod.Running() {
 			for _, address := range spoofed {
-				if !mod.Session.Skip(address) {
+				if mod.shouldImpersonate(address) {
 					mod.arpSpoofTargets(address, myMAC, true, false)
 				}
 			}
@@ -241,7 +241,7 @@ func (mod *ArpSpoofer) unSpoof() error {
 		mod.Info("restoring ARP cache of %d targets.", nTargets)
 
 		for _, address := range mod.sAddresses {
-			if !mod.Session.Skip(address) {
+			if mod.shouldImpersonate(address) {
 				if realMAC, err := mod.Session.FindMAC(address, false); err == nil {
 					mod.arpSpoofTargets(address, realMAC, false, false)
 				} else {
@@ -283,6 +283,18 @@ func (mod *ArpSpoofer) Stop() error {
 		}
 		mod.waitGroup.Wait()
 	})
+}
+
+// shouldImpersonate tells whether the given address must be spoofed.
+//
+// session.Session.Skip() excludes the gateway because the gateway is a valid
+// *target* to attack, but the gateway is the default address to *impersonate*
+// (see the arp.spoof.spoofed parameter), so it must never be skipped here.
+func (mod *ArpSpoofer) shouldImpersonate(address net.IP) bool {
+	if net.IP.Equal(address, mod.Session.Gateway.IP) {
+		return true
+	}
+	return !mod.Session.Skip(address)
 }
 
 func (mod *ArpSpoofer) isWhitelisted(ip string, mac net.HardwareAddr) bool {
