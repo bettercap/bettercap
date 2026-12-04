@@ -51,6 +51,8 @@ func newTestModule(t *testing.T) *BLERecon {
 	// keep Configure from touching the real Bluetooth stack
 	mod.adapter = &bluetooth.Adapter{}
 	mod.powerOn = func(int) error { return nil }
+	// the prompt can't be rendered without a started session
+	mod.refresh = func() {}
 
 	return mod
 }
@@ -635,6 +637,32 @@ func TestEnumerateResetsStateOnConnectionError(t *testing.T) {
 
 	if mod.enum.current() != nil {
 		t.Error("expected the enumeration state to be reset")
+	}
+}
+
+// TestEnumerationCanRunAgain is a regression test for the old GATT stack, where
+// only the first ble.enum or ble.write of a process would work and later ones
+// hung the module.
+func TestEnumerationCanRunAgain(t *testing.T) {
+	mod := newTestModule(t)
+	mod.SetRunning(true, nil)
+	defer mod.SetRunning(false, nil)
+
+	client := &fakeClient{device: &fakeDevice{}}
+	mod.client = client
+
+	dev := mod.Session.BLE.AddIfNew(bleTestScanResult())
+
+	for i := 1; i <= 3; i++ {
+		mod.enum.begin(dev)
+		mod.enumerate(dev, nil)
+
+		if mod.enum.current() != nil {
+			t.Fatalf("enumeration %d did not reset the state", i)
+		}
+		if client.connectN != i {
+			t.Fatalf("expected %d connections, got %d", i, client.connectN)
+		}
 	}
 }
 

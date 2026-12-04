@@ -165,7 +165,7 @@ func (mod *BLERecon) onConnected(dev *network.BLEDevice, device bleDevice, write
 
 	mod.explore(dev, services, write)
 	mod.showServices(dev)
-	mod.Session.Refresh()
+	mod.refresh()
 }
 
 // explore enumerates the services and the characteristics of a connected

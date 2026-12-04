@@ -37,6 +37,8 @@ type BLERecon struct {
 	scanner  bleScanner
 	client   bleClient
 	powerOn  func(id int) error
+	// refresh redraws the prompt, a no-op in the tests
+	refresh func()
 
 	// enumeration in progress, if any
 	enum bleEnumState
@@ -55,6 +57,7 @@ func NewBLERecon(s *session.Session) *BLERecon {
 		connTimeout:   15,
 		devTTL:        30,
 		powerOn:       blePowerOn,
+		refresh:       s.Refresh,
 	}
 
 	mod.InitState("scanning")
