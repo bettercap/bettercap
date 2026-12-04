@@ -10,7 +10,13 @@ import (
 	"github.com/evilsocket/islazy/data"
 )
 
+// BLEMacValidator matches the address of a device: a MAC address on Linux, a
+// UUID on macOS.
 const BLEMacValidator = "([a-fA-F0-9:\\-]+)"
+
+// BLEUUIDValidator matches the short or long form of a characteristic or
+// service UUID, for instance 2a19 or 00002a19-0000-1000-8000-00805f9b34fb.
+const BLEUUIDValidator = "([a-fA-F0-9\\-]+)"
 
 // BLEDevice is a placeholder for the platforms that tinygo.org/x/bluetooth does
 // not support. The fields are the ones the rest of the session renders, so that

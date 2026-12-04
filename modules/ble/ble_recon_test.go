@@ -274,6 +274,38 @@ func TestNewBLERecon(t *testing.T) {
 	}
 }
 
+func TestWriteHandlerAcceptsUUIDs(t *testing.T) {
+	mod := NewBLERecon(createMockSession(t))
+
+	handlers := mod.Handlers()
+	var handler *session.ModuleHandler
+	for i := range handlers {
+		if handlers[i].Name == "ble.write MAC UUID HEX_DATA" {
+			handler = &handlers[i]
+			break
+		}
+	}
+	if handler == nil {
+		t.Fatal("the ble.write handler was not found")
+	}
+
+	for _, uuid := range []string{
+		"2a19",
+		"8667556c-9a37-4c91-84ed-54ee27d90049",
+		"00002A19-0000-1000-8000-00805F9B34FB",
+	} {
+		line := "ble.write 633ff02d-b447-0d96-259e-7164c76d895d " + uuid + " aa"
+		parsed, args := handler.Parse(line)
+		if !parsed {
+			t.Errorf("expected %q to be parsed", line)
+			continue
+		}
+		if len(args) != 3 || args[1] != uuid || args[2] != "aa" {
+			t.Errorf("unexpected arguments for %q: %v", line, args)
+		}
+	}
+}
+
 func TestStartStopLifecycle(t *testing.T) {
 	mod := newTestModule(t)
 	scanner := newFakeScanner()

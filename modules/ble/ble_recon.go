@@ -98,7 +98,7 @@ func NewBLERecon(s *session.Session) *BLERecon {
 
 	mod.AddHandler(enum)
 
-	write := session.NewModuleHandler("ble.write MAC UUID HEX_DATA", "ble.write "+network.BLEMacValidator+" ([a-fA-F0-9]+) ([a-fA-F0-9]+)",
+	write := session.NewModuleHandler("ble.write MAC UUID HEX_DATA", "ble.write "+network.BLEMacValidator+" "+network.BLEUUIDValidator+" ([a-fA-F0-9]+)",
 		"Write the HEX_DATA buffer to the BLE device with the specified MAC address, to the characteristics with the given UUID.",
 		func(args []string) error {
 			data, err := hex.DecodeString(args[2])

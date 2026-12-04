@@ -12,7 +12,13 @@ import (
 	"tinygo.org/x/bluetooth"
 )
 
+// BLEMacValidator matches the address of a device: a MAC address on Linux, a
+// UUID on macOS.
 const BLEMacValidator = "([a-fA-F0-9:\\-]+)"
+
+// BLEUUIDValidator matches the short or long form of a characteristic or
+// service UUID, for instance 2a19 or 00002a19-0000-1000-8000-00805f9b34fb.
+const BLEUUIDValidator = "([a-fA-F0-9\\-]+)"
 
 // NormalizeBLEAddress normalizes a BLE device address. On Linux it is the MAC
 // address of the device, while on macOS CoreBluetooth identifies peripherals
