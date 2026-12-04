@@ -213,6 +213,10 @@ func openFirmwarePipe8814(u *usr.USB) (send8814, error) {
 		return nil, errors.New("RTL8814AU firmware endpoint 2 unavailable")
 	}
 	return func(ctx context.Context, p []byte) error {
+		// gousb has no per-transfer timeout: an endpoint that keeps NAKing
+		// would otherwise block the firmware download forever.
+		ctx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
 		n, err := ep.WriteContext(ctx, p)
 		if err == nil && n != len(p) {
 			return io.ErrShortWrite

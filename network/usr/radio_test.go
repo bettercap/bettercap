@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -191,5 +192,160 @@ func TestHandleWritePacketDataPreservesMPDU(t *testing.T) {
 func TestUSBRegulatoryRegionUnsupported(t *testing.T) {
 	if err := (&radio{}).SetRegion("US"); !errors.Is(err, errors.ErrUnsupported) {
 		t.Fatalf("explicit region: %v", err)
+	}
+}
+
+// slowDriver blocks in the step under test until released, optionally
+// returning as soon as its context is cancelled.
+type slowDriver struct {
+	fakeDriver
+	honorCancel bool
+	release     chan struct{}
+	ctx         context.Context
+	closed      chan struct{}
+	slowClose   bool
+}
+
+func (d *slowDriver) Open(ctx context.Context) error {
+	d.ctx = ctx
+	if d.release == nil {
+		return d.fakeDriver.Open(ctx)
+	}
+	if d.honorCancel {
+		select {
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		case <-d.release:
+		}
+	} else {
+		<-d.release
+	}
+	return nil
+}
+
+func (d *slowDriver) Close() error {
+	if d.slowClose {
+		<-d.release
+	}
+	close(d.closed)
+	return nil
+}
+
+func shortLimits(t *testing.T) {
+	t.Helper()
+	prepare, open, grace, nudge, limit := prepareLimit, openLimit, overrunGrace, closeGrace, closeLimit
+	prepareLimit, openLimit, overrunGrace = 40*time.Millisecond, 40*time.Millisecond, 40*time.Millisecond
+	closeGrace, closeLimit = 20*time.Millisecond, 40*time.Millisecond
+	t.Cleanup(func() {
+		prepareLimit, openLimit, overrunGrace, closeGrace, closeLimit = prepare, open, grace, nudge, limit
+	})
+}
+
+// Drivers keep the Open context for their receiver: it must survive a
+// successful bring-up for as long as the radio is open, and end with it.
+func TestOpenContextOutlivesBringUp(t *testing.T) {
+	shortLimits(t)
+	drv := &slowDriver{closed: make(chan struct{})}
+	r := &radio{drv: drv, prepared: true}
+	if _, err := r.Open(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(3 * openLimit)
+	if err := drv.ctx.Err(); err != nil {
+		t.Fatalf("receiver context ended after bring-up: %v", err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if drv.ctx.Err() == nil {
+		t.Fatal("receiver context is still alive after Close")
+	}
+}
+
+func TestOpenOverrunIsCancelled(t *testing.T) {
+	shortLimits(t)
+	drv := &slowDriver{honorCancel: true, release: make(chan struct{}), closed: make(chan struct{})}
+	r := &radio{drv: drv, prepared: true}
+	start := time.Now()
+	if _, err := r.Open(); err == nil || !strings.Contains(err.Error(), "did not finish") {
+		t.Fatalf("stalled bring-up: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("stalled bring-up held the radio for %s", elapsed)
+	}
+	select {
+	case <-drv.closed:
+	case <-time.After(time.Second):
+		t.Fatal("driver was not closed after a cancelled bring-up")
+	}
+	if r.Healthy() || r.drv != nil {
+		t.Fatal("radio is still usable after a failed bring-up")
+	}
+}
+
+// A step that ignores its context is abandoned, and the driver is only closed
+// once that step has returned.
+func TestOpenOverrunIsAbandoned(t *testing.T) {
+	shortLimits(t)
+	drv := &slowDriver{release: make(chan struct{}), closed: make(chan struct{})}
+	r := &radio{drv: drv, prepared: true}
+	start := time.Now()
+	if _, err := r.Open(); err == nil || !strings.Contains(err.Error(), "not responding") {
+		t.Fatalf("wedged bring-up: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("wedged bring-up held the radio for %s", elapsed)
+	}
+	select {
+	case <-drv.closed:
+		t.Fatal("driver closed while Open was still running")
+	case <-time.After(3 * closeLimit):
+	}
+	close(drv.release)
+	select {
+	case <-drv.closed:
+	case <-time.After(time.Second):
+		t.Fatal("driver was not closed once Open returned")
+	}
+}
+
+func TestCloseDoesNotWaitForAWedgedDriver(t *testing.T) {
+	shortLimits(t)
+	drv := &slowDriver{slowClose: true, release: make(chan struct{}), closed: make(chan struct{})}
+	life, stop := context.WithCancelCause(context.Background())
+	r := &radio{drv: drv, prepared: true, opened: true, life: life, stop: stop}
+	start := time.Now()
+	if err := r.Close(); err == nil || !strings.Contains(err.Error(), "not responding") {
+		t.Fatalf("wedged close: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("wedged close held the radio for %s", elapsed)
+	}
+	if life.Err() == nil {
+		t.Fatal("a slow Close did not get its context cancelled")
+	}
+	close(drv.release)
+	select {
+	case <-drv.closed:
+	case <-time.After(time.Second):
+		t.Fatal("teardown did not finish once the driver returned")
+	}
+}
+
+func TestGuardReportsStepErrors(t *testing.T) {
+	shortLimits(t)
+	ctx, stop := context.WithCancelCause(context.Background())
+	defer stop(nil)
+	busy, err := guard(ctx, stop, "step", time.Second, func(context.Context) error { return ErrUSBRestart })
+	if busy != nil || !errors.Is(err, ErrUSBRestart) || ctx.Err() != nil {
+		t.Fatalf("step error: busy=%v err=%v ctx=%v", busy != nil, err, ctx.Err())
+	}
+	// An overrun never looks like a restart request, whatever the step returns.
+	_, err = guard(ctx, stop, "step", 10*time.Millisecond, func(ctx context.Context) error {
+		<-ctx.Done()
+		return ErrUSBRestart
+	})
+	if err == nil || errors.Is(err, ErrUSBRestart) {
+		t.Fatalf("overrun: %v", err)
 	}
 }

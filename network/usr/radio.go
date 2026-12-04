@@ -42,6 +42,64 @@ type radio struct {
 	probeSeq uint16
 	closed   atomic.Bool
 	mu       sync.Mutex
+
+	// life is the context handed to the driver. Most drivers keep it for
+	// their receiver, so it lives until Close and never carries a deadline.
+	life context.Context
+	stop context.CancelCauseFunc
+	// busy is open while a bring-up step that overran is still inside the
+	// driver, which must not be closed or released underneath it.
+	busy <-chan struct{}
+}
+
+// Bring-up and teardown limits. A wedged adapter must not hold the wifi module
+// lifecycle lock forever: past these the radio gives the device up.
+var (
+	prepareLimit = 30 * time.Second
+	openLimit    = 60 * time.Second
+	// overrunGrace is how long a step gets to notice its cancelled context.
+	overrunGrace = 2 * time.Second
+	// closeGrace is when a slow Close gets its context cancelled, closeLimit
+	// when the radio stops waiting for it.
+	closeGrace = 5 * time.Second
+	closeLimit = 10 * time.Second
+)
+
+// guard runs one driver bring-up step under a watchdog. The step cannot simply
+// get a deadline: drivers derive their receiver context from the one passed to
+// Open, so it has to outlive a successful return. Instead the context is
+// cancelled only when the step overruns limit. A step that ignores even that is
+// abandoned: busy is then non-nil and is closed once the step finally returns.
+func guard(ctx context.Context, stop context.CancelCauseFunc, what string, limit time.Duration, step func(context.Context) error) (busy <-chan struct{}, err error) {
+	var result error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		result = step(ctx)
+	}()
+
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return nil, result
+	case <-timer.C:
+	}
+
+	overrun := fmt.Errorf("usb: %s did not finish within %s, unplug and replug the adapter", what, limit)
+	stop(overrun)
+	grace := time.NewTimer(overrunGrace)
+	defer grace.Stop()
+	select {
+	case <-done:
+		// Not wrapped: an overrun is final, whatever the step reports.
+		if result != nil {
+			return nil, fmt.Errorf("%w (%v)", overrun, result)
+		}
+		return nil, overrun
+	case <-grace.C:
+		return done, overrun
+	}
 }
 
 func newRadio(spec string) (network.Radio, bool, error) {
@@ -118,10 +176,17 @@ func (r *radio) Prepare() error {
 		return err
 	}
 	drv := profile.New()
+	life, stop := context.WithCancelCause(context.Background())
+	var busy <-chan struct{}
 	prepare := func() error {
-		return drv.Prepare(context.Background(), claim.USB, func(f float64, msg string) {
-			network.Debug("usb: %s (%.0f%%)", msg, f*100)
+		usb := claim.USB
+		var err error
+		busy, err = guard(life, stop, "identifying the adapter", prepareLimit, func(ctx context.Context) error {
+			return drv.Prepare(ctx, usb, func(f float64, msg string) {
+				network.Debug("usb: %s (%.0f%%)", msg, f*100)
+			})
 		})
+		return err
 	}
 	err = prepare()
 	if profile.Info.Reenumerates && errors.Is(err, ErrUSBRestart) {
@@ -138,12 +203,22 @@ func (r *radio) Prepare() error {
 		}
 	}
 	if err != nil {
-		if claim != nil {
-			claim.close()
+		stop(err)
+		release := func() {
+			if claim != nil {
+				claim.close()
+			}
+			ctx.Close()
 		}
-		ctx.Close()
+		if busy != nil {
+			// The driver is still using the device: release it when it lets go.
+			go func() { <-busy; release() }()
+		} else {
+			release()
+		}
 		return err
 	}
+	r.life, r.stop, r.busy = life, stop, nil
 	r.ctx = ctx
 	r.dev, r.cfg, r.intf, r.usb = claim.Dev, claim.cfg, claim.Intf, claim.USB
 	r.drv = drv
@@ -294,9 +369,13 @@ func (r *radio) Open() (network.Handle, error) {
 		return nil, errors.New("usb: radio already open")
 	}
 
-	if err := r.drv.Open(context.Background()); err != nil {
-		_ = r.closeLocked()
-		return nil, err
+	if r.life == nil {
+		r.life, r.stop = context.WithCancelCause(context.Background())
+	}
+	busy, err := guard(r.life, r.stop, "starting "+r.nameLocked(), openLimit, r.drv.Open)
+	if err != nil {
+		r.busy = busy
+		return nil, errors.Join(err, r.closeLocked())
 	}
 
 	r.opened = true
@@ -348,32 +427,71 @@ func (r *radio) Close() error {
 	return r.closeLocked()
 }
 
+// closeLocked stops the driver and releases the USB device. Neither may hang
+// the caller: teardown runs on its own goroutine, which always finishes the
+// release, while the radio waits for it no longer than closeLimit.
 func (r *radio) closeLocked() error {
 	if r.closed.Swap(true) {
 		return nil
 	}
 
-	var err error
-	if r.drv != nil {
-		err = r.drv.Close()
-	}
-	if r.intf != nil {
-		r.intf.Close()
-	}
-	if r.cfg != nil {
-		r.cfg.Close()
-	}
-	if r.dev != nil {
-		r.dev.Close()
-	}
-	if r.ctx != nil {
-		r.ctx.Close()
-	}
-
+	name := r.nameLocked()
+	drv, intf, cfg, dev, ctx := r.drv, r.intf, r.cfg, r.dev, r.ctx
+	stop, busy := r.stop, r.busy
 	r.opened, r.prepared = false, false
 	r.channel, r.probeSeq = 0, 0
 	r.drv, r.intf, r.cfg, r.dev, r.ctx, r.usb = nil, nil, nil, nil, nil, nil
-	return err
+	r.life, r.stop, r.busy = nil, nil, nil
+	if stop == nil {
+		stop = func(error) {}
+	}
+
+	stuck := fmt.Errorf("%s: the driver is not responding, the adapter stays claimed until it is unplugged", name)
+	done := make(chan error, 1)
+	go func() {
+		if busy != nil {
+			<-busy
+		}
+		var err error
+		if drv != nil {
+			// Shutdown sequences still need the context, so it is only
+			// cancelled early when Close itself is slow.
+			nudge := time.AfterFunc(closeGrace, func() { stop(stuck) })
+			err = drv.Close()
+			nudge.Stop()
+		}
+		stop(nil)
+		if intf != nil {
+			intf.Close()
+		}
+		if cfg != nil {
+			cfg.Close()
+		}
+		if dev != nil {
+			dev.Close()
+		}
+		if ctx != nil {
+			ctx.Close()
+		}
+		done <- err
+	}()
+
+	if busy != nil {
+		select {
+		case <-busy:
+		default:
+			// An abandoned bring-up step already used up its limit.
+			return stuck
+		}
+	}
+	timer := time.NewTimer(closeLimit)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-timer.C:
+		return stuck
+	}
 }
 
 // Info exposes the static description of the radio, for diagnostics.

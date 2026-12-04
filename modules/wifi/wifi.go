@@ -959,7 +959,9 @@ func (mod *WiFiModule) closeCaptureLocked() {
 		mod.handle = nil
 	}
 	if mod.radio != nil {
-		_ = mod.radio.Close()
+		if err := mod.radio.Close(); err != nil {
+			mod.Warning("error while closing the radio: %v", err)
+		}
 		mod.radio = nil
 	}
 }
