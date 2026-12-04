@@ -1,5 +1,5 @@
-//go:build !windows
-// +build !windows
+//go:build !windows && !freebsd && !openbsd && !netbsd
+// +build !windows,!freebsd,!openbsd,!netbsd
 
 package network
 
@@ -63,45 +63,49 @@ func (b *BLE) Get(id string) (dev *BLEDevice, found bool) {
 	return
 }
 
-func (b *BLE) AddIfNew(id string, scanResult bluetooth.ScanResult) *BLEDevice {
+// AddIfNew adds a device to the list from its advertisement, or refreshes the
+// existing one if it was already seen. The device is returned in both cases.
+func (b *BLE) AddIfNew(scanResult bluetooth.ScanResult) *BLEDevice {
+	id := NormalizeBLEAddress(scanResult.Address.String())
+
 	b.Lock()
-	defer b.Unlock()
-
-	id = NormalizeBLEAddress(id)
 	devAlias := b.aliases.GetOr(id, "")
-	if dev, found := b.devices[id]; found {
+	dev, found := b.devices[id]
+	if !found {
+		dev = NewBLEDevice(scanResult, devAlias)
+		b.devices[id] = dev
+	} else {
 		dev.Update(scanResult, devAlias)
-		return dev
 	}
+	b.Unlock()
 
-	dev := NewBLEDevice(scanResult)
-	dev.Update(scanResult, devAlias)
-
-	b.devices[id] = dev
-
-	if b.newCb != nil {
+	// the callback is invoked without holding the lock, since it can reach
+	// back into the tracker
+	if !found && b.newCb != nil {
 		b.newCb(dev)
 	}
 
-	return nil
+	return dev
 }
 
 func (b *BLE) Remove(id string) {
-	b.Lock()
-	defer b.Unlock()
-
 	id = NormalizeBLEAddress(id)
-	if dev, found := b.devices[id]; found {
+
+	b.Lock()
+	dev, found := b.devices[id]
+	if found {
 		delete(b.devices, id)
-		if b.lostCb != nil {
-			b.lostCb(dev)
-		}
+	}
+	b.Unlock()
+
+	if found && b.lostCb != nil {
+		b.lostCb(dev)
 	}
 }
 
 func (b *BLE) Devices() (devices []*BLEDevice) {
-	b.Lock()
-	defer b.Unlock()
+	b.RLock()
+	defer b.RUnlock()
 
 	devices = make([]*BLEDevice, 0)
 	for _, dev := range b.devices {
@@ -111,14 +115,14 @@ func (b *BLE) Devices() (devices []*BLEDevice) {
 }
 
 func (b *BLE) NumDevices() int {
-	b.Lock()
-	defer b.Unlock()
+	b.RLock()
+	defer b.RUnlock()
 	return len(b.devices)
 }
 
 func (b *BLE) EachDevice(cb func(mac string, d *BLEDevice)) {
-	b.Lock()
-	defer b.Unlock()
+	b.RLock()
+	defer b.RUnlock()
 
 	for m, dev := range b.devices {
 		cb(m, dev)

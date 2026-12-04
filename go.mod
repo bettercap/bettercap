@@ -15,6 +15,7 @@ require (
 	github.com/evilsocket/islazy v1.11.0
 	github.com/florianl/go-nfqueue/v2 v2.0.0
 	github.com/gobwas/glob v0.0.0-20181002190808-e7a84e9525fe
+	github.com/godbus/dbus/v5 v5.1.0
 	github.com/google/go-github v17.0.0+incompatible
 	github.com/google/gousb v1.1.3
 	github.com/gopacket/gopacket v1.7.2
@@ -47,7 +48,6 @@ require (
 	github.com/antchfx/xpath v1.3.6 // indirect
 	github.com/chzyer/logex v1.2.1 // indirect
 	github.com/go-ole/go-ole v1.2.6 // indirect
-	github.com/godbus/dbus/v5 v5.1.0 // indirect
 	github.com/golang/groupcache v0.0.0-20241129210726-2c02b8208cf8 // indirect
 	github.com/golang/mock v1.6.0 // indirect
 	github.com/google/go-cmp v0.7.0 // indirect

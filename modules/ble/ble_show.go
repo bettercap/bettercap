@@ -1,3 +1,6 @@
+//go:build !windows && !freebsd && !openbsd && !netbsd
+// +build !windows,!freebsd,!openbsd,!netbsd
+
 package ble
 
 import (
@@ -101,10 +104,10 @@ func (mod *BLERecon) doSelection() (devices []*network.BLEDevice, err error) {
 
 func (mod *BLERecon) colNames(withName bool) []string {
 	colNames := []string{"RSSI", "MAC", "Vendor", "Seen"}
-	seenIdx := 5
+	seenIdx := len(colNames) - 1
 	if withName {
 		colNames = []string{"RSSI", "MAC", "Name", "Vendor", "Seen"}
-		seenIdx = 6
+		seenIdx = len(colNames) - 1
 	}
 	switch mod.selector.SortField {
 	case "rssi":
