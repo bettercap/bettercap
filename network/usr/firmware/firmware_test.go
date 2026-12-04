@@ -182,8 +182,11 @@ func TestInstalledFirmwareDoesNotReplaceEmbedded(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("BETTERCAP_WIFI_FIRMWARE", "")
 	t.Setenv("BETTERCAP_WIFI_FIRMWARE_DIR", "")
+	// The home and configuration directories come from these on Windows.
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("APPDATA", t.TempDir())
 	installed := filepath.Join(home, ".bettercap", "vendor")
 	if err := os.MkdirAll(installed, 0o755); err != nil {
 		t.Fatal(err)

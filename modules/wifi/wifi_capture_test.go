@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"testing"
 	"testing/synctest"
@@ -15,6 +16,7 @@ import (
 	"github.com/bettercap/bettercap/v2/network/usr"
 	"github.com/gopacket/gopacket"
 	"github.com/gopacket/gopacket/layers"
+	"github.com/gopacket/gopacket/pcap"
 	"github.com/gopacket/gopacket/pcapgo"
 )
 
@@ -51,6 +53,13 @@ func writeReplayFixture(t *testing.T) string {
 
 func TestOfflineReplayAccountingAndBadFCS(t *testing.T) {
 	path := writeReplayFixture(t)
+	// Replaying a capture needs the libpcap runtime, which Windows only has
+	// once Npcap is installed. The build needs just the SDK.
+	if handle, err := pcap.OpenOffline(path); err == nil {
+		handle.Close()
+	} else if runtime.GOOS == "windows" {
+		t.Skipf("libpcap runtime unavailable: %v", err)
+	}
 	for _, skip := range []bool{false, true} {
 		t.Run(strconv.FormatBool(skip), func(t *testing.T) {
 			s := createMockSession()
