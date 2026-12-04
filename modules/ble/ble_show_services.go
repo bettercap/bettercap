@@ -1,16 +1,15 @@
-//go:build !windows && !freebsd && !openbsd && !netbsd
-// +build !windows,!freebsd,!openbsd,!netbsd
+//go:build !freebsd && !openbsd && !netbsd
+// +build !freebsd,!openbsd,!netbsd
 
 package ble
 
 import (
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"strconv"
-	"strings"
 
 	"github.com/bettercap/bettercap/v2/network"
-	"github.com/bettercap/gatt"
 
 	"github.com/evilsocket/islazy/tui"
 )
@@ -168,41 +167,10 @@ var appearances = map[uint16]string{
 	5188: "Location and Navigation Pod",
 }
 
-func parseProperties(ch *gatt.Characteristic) (props []string, isReadable bool, isWritable bool, withResponse bool) {
-	isReadable = false
-	isWritable = false
-	withResponse = false
-	props = make([]string, 0)
-	mask := ch.Properties()
-
-	if (mask & gatt.CharBroadcast) != 0 {
-		props = append(props, "BCAST")
-	}
-	if (mask & gatt.CharRead) != 0 {
-		isReadable = true
-		props = append(props, "READ")
-	}
-	if (mask&gatt.CharWriteNR) != 0 || (mask&gatt.CharWrite) != 0 {
-		props = append(props, tui.Bold("WRITE"))
-		isWritable = true
-		withResponse = (mask & gatt.CharWriteNR) == 0
-	}
-	if (mask & gatt.CharNotify) != 0 {
-		props = append(props, "NOTIFY")
-	}
-	if (mask & gatt.CharIndicate) != 0 {
-		props = append(props, "INDICATE")
-	}
-	if (mask & gatt.CharSignedWrite) != 0 {
-		props = append(props, tui.Yellow("SIGN WRITE"))
-		isWritable = true
-		withResponse = true
-	}
-	if (mask & gatt.CharExtended) != 0 {
-		props = append(props, "X")
-	}
-
-	return
+// charValue returns the value of a characteristic as text.
+func charValue(char network.BLECharacteristic) string {
+	raw, _ := hex.DecodeString(char.Data)
+	return string(raw)
 }
 
 func parseRawData(raw []byte) string {
@@ -269,149 +237,83 @@ func parsePrivacyFlag(raw []byte) string {
 	return tui.Red("Privacy Enabled")
 }
 
-func (mod *BLERecon) showServices(p gatt.Peripheral, services []*gatt.Service) {
-	dev := mod.currentDevice()
-	if dev == nil {
-		return
-	}
-
-	columns := []string{"Handles", "Service > Characteristics", "Properties", "Data"}
+// showServices prints the services and the characteristics enumerated for a device.
+func (mod *BLERecon) showServices(dev *network.BLEDevice) {
+	columns := []string{"Service > Characteristics", "Properties", "Data"}
 	rows := make([][]string, 0)
 
-	wantsToWrite := mod.writeUUID != nil
-	foundToWrite := false
-
-	dev.Services = make([]network.BLEService, 0)
-
-	for _, svc := range services {
-		service := network.BLEService{
-			UUID:            svc.UUID().String(),
-			Name:            svc.Name(),
-			Handle:          svc.Handle(),
-			EndHandle:       svc.EndHandle(),
-			Characteristics: make([]network.BLECharacteristic, 0),
-		}
-
-		mod.Session.Events.Add("ble.device.service.discovered", svc)
-
-		name := svc.Name()
+	for _, svc := range dev.Services {
+		name := svc.Name
 		if name == "" {
-			name = svc.UUID().String()
+			name = svc.UUID
 		} else {
-			name = fmt.Sprintf("%s (%s)", tui.Green(name), tui.Dim(svc.UUID().String()))
+			name = fmt.Sprintf("%s (%s)", tui.Green(name), tui.Dim(svc.UUID))
 		}
 
-		row := []string{
-			fmt.Sprintf("%04x -> %04x", svc.Handle(), svc.EndHandle()),
-			name,
-			"",
-			"",
+		rows = append(rows, []string{name, "", ""})
+
+		for _, char := range svc.Characteristics {
+			rows = append(rows, characteristicRows(char)...)
 		}
 
-		rows = append(rows, row)
-
-		chars, err := p.DiscoverCharacteristics(nil, svc)
-		if err != nil {
-			mod.Error("error while enumerating chars for service %s: %s", svc.UUID(), err)
-		} else {
-			for _, ch := range chars {
-				props, isReadable, isWritable, withResponse := parseProperties(ch)
-
-				char := network.BLECharacteristic{
-					UUID:       ch.UUID().String(),
-					Name:       ch.Name(),
-					Handle:     ch.VHandle(),
-					Properties: props,
-				}
-
-				mod.Session.Events.Add("ble.device.characteristic.discovered", ch)
-
-				name = ch.Name()
-				if name == "" {
-					name = "    " + ch.UUID().String()
-				} else {
-					name = fmt.Sprintf("    %s (%s)", tui.Green(name), tui.Dim(ch.UUID().String()))
-				}
-
-				if wantsToWrite && mod.writeUUID.Equal(ch.UUID()) {
-					foundToWrite = true
-					if isWritable {
-						mod.Debug("writing %d bytes to characteristics %s ...", len(mod.writeData), mod.writeUUID)
-					} else {
-						mod.Warning("attempt to write %d bytes to non writable characteristics %s ...", len(mod.writeData), mod.writeUUID)
-					}
-
-					if err := p.WriteCharacteristic(ch, mod.writeData, !withResponse); err != nil {
-						mod.Error("error while writing: %s", err)
-					}
-				}
-
-				sz := 0
-				raw := ([]byte)(nil)
-				err := error(nil)
-				if isReadable {
-					if raw, err = p.ReadCharacteristic(ch); raw != nil {
-						sz = len(raw)
-					}
-				}
-
-				data := ""
-				multi := ([]string)(nil)
-				if err != nil {
-					data = tui.Red(err.Error())
-				} else if ch.Name() == "Appearance" && sz >= 2 {
-					data = parseAppearance(raw)
-				} else if ch.Name() == "PnP ID" && sz >= 7 {
-					multi = parsePNPID(raw)
-				} else if ch.Name() == "Peripheral Preferred Connection Parameters" && sz >= 8 {
-					multi = parseConnectionParams(raw)
-				} else if ch.Name() == "Peripheral Privacy Flag" && sz >= 1 {
-					data = parsePrivacyFlag(raw)
-				} else {
-					data = parseRawData(raw)
-				}
-
-				if ch.Name() == "Device Name" && data != "" && dev.DeviceName == "" {
-					dev.DeviceName = data
-				}
-
-				if multi == nil {
-					char.Data = data
-					rows = append(rows, []string{
-						fmt.Sprintf("%04x", ch.VHandle()),
-						name,
-						strings.Join(props, ", "),
-						data,
-					})
-				} else {
-					char.Data = multi
-					for i, m := range multi {
-						if i == 0 {
-							rows = append(rows, []string{
-								fmt.Sprintf("%04x", ch.VHandle()),
-								name,
-								strings.Join(props, ", "),
-								m,
-							})
-						} else {
-							rows = append(rows, []string{"", "", "", m})
-						}
-					}
-				}
-
-				service.Characteristics = append(service.Characteristics, char)
-			}
-			// blank row after every service, bleah style
-			rows = append(rows, []string{"", "", "", ""})
-		}
-
-		dev.Services = append(dev.Services, service)
+		// blank row after every service
+		rows = append(rows, []string{"", "", ""})
 	}
 
-	if wantsToWrite && !foundToWrite {
-		mod.Error("writable characteristics %s not found.", mod.writeUUID)
+	tui.Table(mod.Session.Events.Stdout, columns, rows)
+}
+
+// characteristicRows returns the table rows describing a characteristic: more
+// than one when the value it holds is made of multiple fields.
+func characteristicRows(char network.BLECharacteristic) [][]string {
+	name := char.Name
+	if name == "" {
+		name = "    " + char.UUID
 	} else {
-		tui.Table(mod.Session.Events.Stdout, columns, rows)
-		mod.Session.Refresh()
+		name = fmt.Sprintf("    %s (%s)", tui.Green(name), tui.Dim(char.UUID))
 	}
+
+	props := ""
+	for i, prop := range char.Properties {
+		if i > 0 {
+			props += ", "
+		}
+		if prop == "WRITE" || prop == "WRITE NR" {
+			prop = tui.Bold(prop)
+		}
+		props += prop
+	}
+
+	raw, _ := hex.DecodeString(char.Data)
+	data := []string{parseRawData(raw)}
+
+	switch char.UUID {
+	case uuidAppearance:
+		if len(raw) >= 2 {
+			data = []string{parseAppearance(raw)}
+		}
+	case uuidPnPID:
+		if len(raw) >= 7 {
+			data = parsePNPID(raw)
+		}
+	case uuidConnectionParams:
+		if len(raw) >= 8 {
+			data = parseConnectionParams(raw)
+		}
+	case uuidPrivacyFlag:
+		if len(raw) >= 1 {
+			data = []string{parsePrivacyFlag(raw)}
+		}
+	}
+
+	rows := make([][]string, 0, len(data))
+	for i, value := range data {
+		if i == 0 {
+			rows = append(rows, []string{name, props, value})
+		} else {
+			rows = append(rows, []string{"", "", value})
+		}
+	}
+
+	return rows
 }
