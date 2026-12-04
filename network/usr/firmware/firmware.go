@@ -1,18 +1,26 @@
 // Package firmware implements the lookup policy every userland chip driver
 // uses for its firmware and other binary assets.
 //
-// Each driver embeds its assets (go:embed) so a stock build works out of the
-// box, but a user can override any of them, which matters when a card needs a
-// different revision of a blob or when a distro already ships one:
+// Drivers embed the assets whose license allows it (go:embed), so a stock
+// build works out of the box and always programs the image it was tested
+// with. Only an explicit override replaces an embedded image, which matters
+// when a card needs a different revision of a blob:
 //
 //	BETTERCAP_WIFI_FIRMWARE=/path/to/file.bin   (single file override)
-//	BETTERCAP_WIFI_FIRMWARE_DIR=/some/dir        (directory searched first)
+//	BETTERCAP_WIFI_FIRMWARE=/some/dir            (directory searched first)
+//	BETTERCAP_WIFI_FIRMWARE_DIR=/some/dir        (directory searched next)
+//	embedded copy
+//
+// Assets that cannot be embedded are also looked up where a distribution or
+// the user installs them. These locations never replace an embedded image: a
+// same-named file from a linux-firmware update would otherwise silently
+// change what gets programmed into the chip.
+//
 //	/lib/firmware[/<vendor>]/<name>
 //	/usr/lib/firmware[/<vendor>]/<name>
 //	/usr/local/share/bettercap[/<vendor>]/<name>
 //	<user config>/bettercap[/<vendor>]/<name>
 //	~/.bettercap[/<vendor>]/<name>
-//	embedded copy (last resort)
 package firmware
 
 import (
@@ -37,19 +45,28 @@ type Image struct {
 func Load(name string, embedded []byte, vendor string) (*Image, error) {
 	var dirs []string
 	if override := os.Getenv("BETTERCAP_WIFI_FIRMWARE"); override != "" {
-		if filepath.Base(override) == name {
-			return readImage(override)
-		} else {
+		if info, err := os.Stat(override); err == nil && info.IsDir() {
 			dirs = append(dirs, override)
+		} else if filepath.Base(override) == name {
+			return readImage(override)
 		}
+		// A file override naming another asset does not apply to this one.
 	}
-	for _, path := range searchPaths(dirs, vendor, []string{name}) {
+	if dir := os.Getenv("BETTERCAP_WIFI_FIRMWARE_DIR"); dir != "" {
+		dirs = append(dirs, dir)
+	}
+	for _, path := range pathsIn(dirs, vendor, []string{name}) {
 		if img, err := readImage(path); err == nil {
 			return img, nil
 		}
 	}
 	if len(embedded) > 0 {
 		return &Image{Name: name, Data: embedded, Source: "embedded"}, nil
+	}
+	for _, path := range pathsIn(systemDirs(), vendor, []string{name}) {
+		if img, err := readImage(path); err == nil {
+			return img, nil
+		}
 	}
 	return nil, fmt.Errorf("%q not found; set BETTERCAP_WIFI_FIRMWARE=/path/to/%s or BETTERCAP_WIFI_FIRMWARE_DIR", name, name)
 }
@@ -93,17 +110,29 @@ func readImage(path string) (*Image, error) {
 	return &Image{Name: filepath.Base(path), Data: data, Source: path}, nil
 }
 
+// searchPaths lists every candidate for an asset that is not embedded:
+// explicit directories first, then the system and user locations.
 func searchPaths(dirs []string, vendor string, names []string) []string {
 	if dir := os.Getenv("BETTERCAP_WIFI_FIRMWARE_DIR"); dir != "" {
 		dirs = append(dirs, dir)
 	}
-	dirs = append(dirs, "/lib/firmware", "/usr/lib/firmware", "/usr/local/share/bettercap")
+	return pathsIn(append(dirs, systemDirs()...), vendor, names)
+}
+
+// systemDirs are the locations a distribution or the user installs firmware
+// to, as opposed to the ones named explicitly through the environment.
+func systemDirs() []string {
+	dirs := []string{"/lib/firmware", "/usr/lib/firmware", "/usr/local/share/bettercap"}
 	if dir, err := os.UserConfigDir(); err == nil {
 		dirs = append(dirs, filepath.Join(dir, "bettercap"))
 	}
 	if dir, err := os.UserHomeDir(); err == nil {
 		dirs = append(dirs, filepath.Join(dir, ".bettercap"))
 	}
+	return dirs
+}
+
+func pathsIn(dirs []string, vendor string, names []string) []string {
 	var paths []string
 	for _, dir := range dirs {
 		for _, name := range names {

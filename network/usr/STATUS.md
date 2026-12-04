@@ -106,10 +106,17 @@ used the failure counter.
 
 1. `BETTERCAP_WIFI_FIRMWARE` (single file, or a directory)
 2. `BETTERCAP_WIFI_FIRMWARE_DIR`
-3. `/lib/firmware[/<vendor>]/`, `/usr/lib/firmware[/<vendor>]/`
-4. `/usr/local/share/bettercap[/<vendor>]/`
-5. user config dir, `~/.bettercap[/<vendor>]/`
-6. the `go:embed` copy, when the license allows shipping it
+3. the `go:embed` copy, when the license allows shipping it
+
+Assets that are not embedded are then looked up in:
+
+4. `/lib/firmware[/<vendor>]/`, `/usr/lib/firmware[/<vendor>]/`
+5. `/usr/local/share/bettercap[/<vendor>]/`
+6. user config dir, `~/.bettercap[/<vendor>]/`
+
+An embedded image is the one the driver was tested with, so only the explicit
+overrides in 1 and 2 replace it. A same-named file from a distribution's
+linux-firmware package does not.
 
 Per-family decision:
 

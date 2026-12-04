@@ -53,9 +53,10 @@ bettercap -iface en0 -eval "set wifi.interface usb0; wifi.recon on; wifi.show"
   replug. `modprobe -r rt2800usb` (or a blacklist entry) avoids surprises.
 - Firmware: `rt2870.bin` for the Ralink family is **embedded** in the binary,
   so nothing has to be installed. To override it (different card revision,
-  distro blob), set `BETTERCAP_WIFI_FIRMWARE=/path/to/rt2870.bin` or place the
-  file in `./`, `/lib/firmware/`, `/usr/local/share/bettercap/` or
-  `~/.bettercap/`; those take precedence over the embedded copy.
+  distro blob), set `BETTERCAP_WIFI_FIRMWARE=/path/to/rt2870.bin` or point
+  `BETTERCAP_WIFI_FIRMWARE_DIR` at a directory containing it. Only these
+  explicit overrides replace an embedded image: a same-named file in
+  `/lib/firmware/` or `~/.bettercap/` does not.
 - Transfer heavy work draws more current than a laptop USB port may allow;
   use a powered hub.
 

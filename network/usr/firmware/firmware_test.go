@@ -175,3 +175,52 @@ func TestWorkingDirectoryNeedsExplicitOptIn(t *testing.T) {
 		t.Fatalf("missing explicit override: %v", err)
 	}
 }
+
+// A same-named file in a system or user firmware directory must not replace
+// the embedded image the driver was tested with. Only an explicit override may.
+func TestInstalledFirmwareDoesNotReplaceEmbedded(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("BETTERCAP_WIFI_FIRMWARE", "")
+	t.Setenv("BETTERCAP_WIFI_FIRMWARE_DIR", "")
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	installed := filepath.Join(home, ".bettercap", "vendor")
+	if err := os.MkdirAll(installed, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(installed, "blob.bin"), []byte("installed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	img, err := Load("blob.bin", []byte("embedded"), "vendor")
+	if err != nil || img.Source != "embedded" || string(img.Data) != "embedded" {
+		t.Fatalf("embedded asset: %+v, %v", img, err)
+	}
+	// An asset that is not shipped in the binary still comes from there.
+	img, err = Load("blob.bin", nil, "vendor")
+	if err != nil || string(img.Data) != "installed" {
+		t.Fatalf("external asset: %+v, %v", img, err)
+	}
+
+	explicit := t.TempDir()
+	if err := os.WriteFile(filepath.Join(explicit, "blob.bin"), []byte("explicit"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, variable := range []string{"BETTERCAP_WIFI_FIRMWARE", "BETTERCAP_WIFI_FIRMWARE_DIR"} {
+		t.Setenv("BETTERCAP_WIFI_FIRMWARE", "")
+		t.Setenv("BETTERCAP_WIFI_FIRMWARE_DIR", "")
+		t.Setenv(variable, explicit)
+		img, err = Load("blob.bin", []byte("embedded"), "vendor")
+		if err != nil || string(img.Data) != "explicit" {
+			t.Fatalf("%s: %+v, %v", variable, img, err)
+		}
+	}
+
+	// A file override for a different asset leaves this one alone.
+	t.Setenv("BETTERCAP_WIFI_FIRMWARE_DIR", "")
+	t.Setenv("BETTERCAP_WIFI_FIRMWARE", filepath.Join(explicit, "other.bin"))
+	img, err = Load("blob.bin", []byte("embedded"), "vendor")
+	if err != nil || img.Source != "embedded" {
+		t.Fatalf("unrelated file override: %+v, %v", img, err)
+	}
+}
