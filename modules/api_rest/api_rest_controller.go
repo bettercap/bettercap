@@ -5,15 +5,20 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"io/ioutil"
 	"net/http"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/bettercap/bettercap/v2/session"
+	"github.com/evilsocket/islazy/fs"
 
 	"github.com/gorilla/mux"
+)
+
+var (
+	ansiEscapeRegex = regexp.MustCompile(`\x1b\[[0-9;]*[a-zA-Z]`)
 )
 
 type CommandRequest struct {
@@ -220,6 +225,19 @@ func (mod *RestAPI) runSessionCommand(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Bad Request", 400)
 	}
 
+	rescueStdout := os.Stdout
+	stdoutReader, stdoutWriter, _ := os.Pipe()
+	os.Stdout = stdoutWriter
+	// Always restore the real stdout and release the capture pipe, even when
+	// a command fails: leaving the pipe installed would silently swallow
+	// everything the process writes afterwards, including the interactive
+	// prompt. Closing an already-closed writer just returns an error.
+	defer func() {
+		os.Stdout = rescueStdout
+		stdoutWriter.Close()
+		stdoutReader.Close()
+	}()
+
 	for _, aCommand := range session.ParseCommands(cmd.Command) {
 		if err = mod.Session.Run(aCommand); err != nil {
 			http.Error(w, err.Error(), 400)
@@ -227,7 +245,11 @@ func (mod *RestAPI) runSessionCommand(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	mod.toJSON(w, APIResponse{Success: true})
+	stdoutWriter.Close()
+	out, _ := io.ReadAll(stdoutReader)
+
+	// remove ANSI escape sequences (bash color codes) from output
+	mod.toJSON(w, APIResponse{Success: true, Message: ansiEscapeRegex.ReplaceAllString(string(out), "")})
 }
 
 func (mod *RestAPI) getEvents(limit int) []session.Event {
@@ -379,7 +401,7 @@ func (mod *RestAPI) readFile(fileName string, w http.ResponseWriter, r *http.Req
 }
 
 func (mod *RestAPI) writeFile(fileName string, w http.ResponseWriter, r *http.Request) {
-	data, err := ioutil.ReadAll(r.Body)
+	data, err := io.ReadAll(r.Body)
 	if err != nil {
 		msg := fmt.Sprintf("invalid file upload: %s", err)
 		mod.Warning(msg)
@@ -387,7 +409,7 @@ func (mod *RestAPI) writeFile(fileName string, w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	err = ioutil.WriteFile(fileName, data, 0666)
+	err = os.WriteFile(fileName, data, 0666)
 	if err != nil {
 		msg := fmt.Sprintf("can't write to %s: %s", fileName, err)
 		mod.Warning(msg)
@@ -426,7 +448,14 @@ func (mod *RestAPI) fileRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var err error
+
 	fileName := r.URL.Query().Get("name")
+	if fileName, err = fs.Expand(fileName); err != nil {
+		mod.Warning("can't expand %s: %v", fileName, err)
+		http.Error(w, "Bad Request", 400)
+		return
+	}
 
 	if fileName != "" && r.Method == "GET" {
 		mod.readFile(fileName, w, r)

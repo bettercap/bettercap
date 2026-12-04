@@ -114,19 +114,19 @@ func NewBLERecon(s *session.Session) *BLERecon {
 	mod.AddHandler(enum)
 
 	/*
-			write := session.NewModuleHandler("ble.write MAC UUID HEX_DATA", "ble.write "+network.BLEMacValidator+" ([a-fA-F0-9]+) ([a-fA-F0-9]+)",
-				"Write the HEX_DATA buffer to the BLE device with the specified MAC address, to the characteristics with the given UUID.",
-				func(args []string) error {
-					mac := mod.normalizeAddress(args[0])
-					uuid := args[1]
-					data, err := hex.DecodeString(args[2])
-					if err != nil {
-						return fmt.Errorf("Error parsing %s: %s", args[2], err)
-					}
-					return mod.writeBuffer(mac, uuid, data)
-				})
+		write := session.NewModuleHandler("ble.write MAC UUID HEX_DATA", "ble.write "+network.BLEMacValidator+" ([a-fA-F0-9]+) ([a-fA-F0-9]+)",
+			"Write the HEX_DATA buffer to the BLE device with the specified MAC address, to the characteristics with the given UUID.",
+			func(args []string) error {
+				mac := mod.normalizeAddress(args[0])
+				uuid := args[1]
+				data, err := hex.DecodeString(args[2])
+				if err != nil {
+					return fmt.Errorf("Error parsing %s: %s", args[2], err)
+				}
+				return mod.writeBuffer(mac, uuid, data)
+			})
 
-			write.Complete("ble.write", s.BLECompleter)
+		write.Complete("ble.write", s.BLECompleter)
 
 
 		mod.AddHandler(write)
@@ -201,10 +201,14 @@ func (mod *BLERecon) onDevice(adapter *bluetooth.Adapter, scanResult bluetooth.S
 	mod.Session.BLE.AddIfNew(mod.normalizeAddress(scanResult.Address.String()), scanResult)
 }
 
+const blePrompt = "{blb}{fw}BLE {fb}{reset} {bold}» {reset}"
+
 func (mod *BLERecon) Start() error {
 	if err := mod.Configure(); err != nil {
 		return err
 	}
+
+	mod.SetPrompt(blePrompt)
 
 	return mod.SetRunning(true, func() {
 		go mod.pruner()
@@ -218,6 +222,8 @@ func (mod *BLERecon) Start() error {
 }
 
 func (mod *BLERecon) Stop() error {
+	mod.SetPrompt(session.DefaultPrompt)
+
 	return mod.SetRunning(false, func() {
 		if mod.adapter != nil {
 			mod.Debug("stopping scan")

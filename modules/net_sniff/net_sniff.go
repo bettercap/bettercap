@@ -6,8 +6,8 @@ import (
 
 	"github.com/bettercap/bettercap/v2/session"
 
-	"github.com/google/gopacket"
-	"github.com/google/gopacket/layers"
+	"github.com/gopacket/gopacket"
+	"github.com/gopacket/gopacket/layers"
 )
 
 type Sniffer struct {
@@ -28,8 +28,6 @@ func NewSniffer(s *session.Session) *Sniffer {
 		SessionModule: session.NewSessionModule("net.sniff", s),
 		Stats:         nil,
 	}
-
-	mod.SessionModule.Requires("net.recon")
 
 	mod.AddParam(session.NewBoolParameter("net.sniff.verbose",
 		"false",
@@ -58,6 +56,11 @@ func NewSniffer(s *session.Session) *Sniffer {
 		"",
 		"",
 		"If set, the sniffer will read from this pcap file instead of the current interface."))
+
+	mod.AddParam(session.NewStringParameter("net.sniff.interface",
+		"",
+		"",
+		"Interface to sniff on."))
 
 	mod.AddHandler(session.NewModuleHandler("net.sniff stats", "",
 		"Print sniffer session configuration and statistics.",
@@ -173,11 +176,25 @@ func (mod *Sniffer) Start() error {
 		return err
 	}
 
+	// net.recon is only needed for live captures, not when reading from a pcap file (#1292)
+	if mod.Ctx.Source == "" && !mod.Session.IsOn("net.recon") {
+		mod.Info("starting net.recon as a requirement for net.sniff")
+		if err := mod.Session.Run("net.recon on"); err != nil {
+			mod.Ctx.Close()
+			return fmt.Errorf("error while starting module net.recon as a requirement for net.sniff: %v", err)
+		}
+	}
+
 	return mod.SetRunning(true, func() {
 		mod.Stats = NewSnifferStats()
 
 		src := gopacket.NewPacketSource(mod.Ctx.Handle, mod.Ctx.Handle.LinkType())
 		mod.pktSourceChan = src.Packets()
+
+		if mod.Ctx.OutputWriter != nil {
+			defer mod.Ctx.OutputWriter.Flush()
+		}
+
 		for packet := range mod.pktSourceChan {
 			if !mod.Running() {
 				mod.Debug("end pkt loop (pkt=%v filter='%s')", packet, mod.Ctx.Filter)

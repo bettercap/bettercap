@@ -5,6 +5,7 @@ package network
 
 import (
 	"encoding/json"
+	"strings"
 	"sync"
 
 	"github.com/evilsocket/islazy/data"
@@ -12,6 +13,16 @@ import (
 )
 
 const BLEMacValidator = "([a-fA-F0-9:\\-]+)"
+
+// NormalizeBLEAddress normalizes a BLE device address. On Linux it is the MAC
+// address of the device, while on macOS CoreBluetooth identifies peripherals
+// by UUID, since it does not expose their real address.
+func NormalizeBLEAddress(address string) string {
+	if strings.ContainsRune(address, '-') {
+		return strings.ToLower(address)
+	}
+	return NormalizeMac(address)
+}
 
 type BLEDevNewCallback func(dev *BLEDevice)
 type BLEDevLostCallback func(dev *BLEDevice)
@@ -48,7 +59,7 @@ func (b *BLE) Get(id string) (dev *BLEDevice, found bool) {
 	b.RLock()
 	defer b.RUnlock()
 
-	dev, found = b.devices[id]
+	dev, found = b.devices[NormalizeBLEAddress(id)]
 	return
 }
 
@@ -56,6 +67,7 @@ func (b *BLE) AddIfNew(id string, scanResult bluetooth.ScanResult) *BLEDevice {
 	b.Lock()
 	defer b.Unlock()
 
+	id = NormalizeBLEAddress(id)
 	devAlias := b.aliases.GetOr(id, "")
 	if dev, found := b.devices[id]; found {
 		dev.Update(scanResult, devAlias)
@@ -78,6 +90,7 @@ func (b *BLE) Remove(id string) {
 	b.Lock()
 	defer b.Unlock()
 
+	id = NormalizeBLEAddress(id)
 	if dev, found := b.devices[id]; found {
 		delete(b.devices, id)
 		if b.lostCb != nil {
@@ -95,6 +108,12 @@ func (b *BLE) Devices() (devices []*BLEDevice) {
 		devices = append(devices, dev)
 	}
 	return
+}
+
+func (b *BLE) NumDevices() int {
+	b.Lock()
+	defer b.Unlock()
+	return len(b.devices)
 }
 
 func (b *BLE) EachDevice(cb func(mac string, d *BLEDevice)) {

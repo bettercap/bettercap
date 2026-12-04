@@ -65,7 +65,7 @@ type BLEDevice struct {
 	Services         []BLEService
 }
 
-type bleDeviceJSON struct {
+type BLEDeviceJSON struct {
 	LastSeen    time.Time    `json:"last_seen"`
 	Name        string       `json:"name"`
 	MAC         string       `json:"mac"`
@@ -181,11 +181,11 @@ func (dev *BLEDevice) Update(scanResult bluetooth.ScanResult, alias string) {
 	}
 }
 
-func (d *BLEDevice) MarshalJSON() ([]byte, error) {
+func (d *BLEDevice) ToJSON() BLEDeviceJSON {
 	d.RLock()
 	defer d.RUnlock()
 
-	doc := bleDeviceJSON{
+	return BLEDeviceJSON{
 		LastSeen:    d.LastSeen,
 		Name:        d.Name,
 		MAC:         d.Address,
@@ -196,5 +196,8 @@ func (d *BLEDevice) MarshalJSON() ([]byte, error) {
 		Flags:       "",
 		Services:    d.Services,
 	}
-	return json.Marshal(doc)
+}
+
+func (d *BLEDevice) MarshalJSON() ([]byte, error) {
+	return json.Marshal(d.ToJSON())
 }
