@@ -3,8 +3,10 @@ package network
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/bettercap/bettercap/v2/core"
@@ -299,18 +301,40 @@ func ActivateInterface(name string) error {
 }
 
 func SetInterfaceTxPower(name string, txpower int) error {
-	if core.HasBinary("iw") {
-		Debug("SetInterfaceTxPower(%s, %d) iw based", name, txpower)
-		if _, err := core.Exec("iw", []string{"dev", name, "set", "txpower", "fixed", fmt.Sprintf("%d", txpower)}); err != nil {
-			return err
+	return setInterfaceTxPower(name, &txpower)
+}
+
+func setInterfaceTxPower(name string, dbm *int) error {
+	var program string
+	var args []string
+	switch {
+	case core.HasBinary("iw"):
+		program = "iw"
+		args = []string{"dev", name, "set", "txpower"}
+		if dbm == nil {
+			args = append(args, "auto")
+		} else {
+			if *dbm < math.MinInt32/100 || *dbm > math.MaxInt32/100 {
+				return fmt.Errorf("TX power %d dBm exceeds the iw mBm range", *dbm)
+			}
+			args = append(args, "fixed", strconv.Itoa(*dbm*100))
 		}
-	} else if core.HasBinary("iwconfig") {
-		Debug("SetInterfaceTxPower(%s, %d) iwconfig based", name, txpower)
-		if out, err := core.Exec("iwconfig", []string{name, "txpower", fmt.Sprintf("%d", txpower)}); err != nil {
-			return err
-		} else if out != "" {
-			return fmt.Errorf("unexpected output while setting txpower to %d for interface %s: %s", txpower, name, out)
+	case core.HasBinary("iwconfig"):
+		program = "iwconfig"
+		value := "auto"
+		if dbm != nil {
+			value = strconv.Itoa(*dbm)
 		}
+		args = []string{name, "txpower", value}
+	default:
+		return fmt.Errorf("kernel TX power control requires iw or iwconfig: %w", errors.ErrUnsupported)
+	}
+	out, err := core.Exec(program, args)
+	if err != nil {
+		return fmt.Errorf("%s: %s: %w", program, out, err)
+	}
+	if out != "" && program == "iwconfig" {
+		return fmt.Errorf("unexpected output while setting txpower for %s: %s", name, out)
 	}
 	return nil
 }

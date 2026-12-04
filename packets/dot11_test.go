@@ -204,6 +204,38 @@ func TestDot11ParseIDSSID(t *testing.T) {
 	}
 }
 
+// A partial capture may contain a complete SSID or none at all. If the
+// capture reader reports a name, it must match the one in the fixture.
+func FuzzBeaconCaptureSSID(f *testing.F) {
+	f.Add("test network", uint16(0xffff))
+	f.Add("", uint16(0xffff))
+	f.Add("test network", uint16(0))
+	f.Fuzz(func(t *testing.T, ssid string, captured uint16) {
+		if len(ssid) > 32 {
+			return
+		}
+		conf := BuildDot11ApConfig()
+		conf.SSID = ssid
+		err, fixture := NewDot11Beacon(conf, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := min(int(captured), len(fixture))
+		packet := gopacket.NewPacket(fixture[:n], layers.LayerTypeRadioTap, gopacket.Default)
+		found, name := Dot11ParseIDSSID(packet)
+		if n == len(fixture) && !found {
+			t.Fatal("complete capture lost its SSID")
+		}
+		want := ssid
+		if want == "" {
+			want = "<hidden>"
+		}
+		if found && name != want {
+			t.Fatalf("SSID changed after decoding %d captured bytes", n)
+		}
+	})
+}
+
 func TestDot11ParseEncryption(t *testing.T) {
 	ssid := "I still love Ruby, don't worry!"
 	bssid, _ := net.ParseMAC("pi:ca:tw:as:he:re")

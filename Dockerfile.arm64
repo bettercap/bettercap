@@ -35,8 +35,9 @@ ENV GOARCH=arm64
 ENV PKG_CONFIG_PATH=/usr/lib/aarch64-linux-gnu/pkgconfig
 
 # build with cgo enabled for native library bindings
-RUN --mount=type=cache,target=/gomod-cache --mount=type=cache,target=/go-cache make
+RUN --mount=type=cache,target=/gomod-cache --mount=type=cache,target=/go-cache make firmware-notices && make
 
-# output stage - minimal image containing only the binary
+# Export the binary with its firmware redistribution notices.
 FROM scratch AS output
 COPY --from=builder /src/bettercap /bettercap
+COPY --from=builder /src/build/firmware-notices/ /firmware-notices/

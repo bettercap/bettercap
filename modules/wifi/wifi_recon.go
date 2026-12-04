@@ -21,9 +21,6 @@ func radioTapValues(radiotap *layers.RadioTap) layers.RadioTapNamespace {
 }
 
 func (mod *WiFiModule) stationPruner() {
-	mod.reads.Add(1)
-	defer mod.reads.Done()
-
 	maxApTTL := time.Duration(mod.apTTL) * time.Second
 	maxStaTTL := time.Duration(mod.staTTL) * time.Second
 
@@ -68,7 +65,7 @@ func (mod *WiFiModule) discoverAccessPoints(radiotap *layers.RadioTap, dot11 *la
 		from := dot11.Address3
 
 		// skip stuff we're sending
-		if mod.apRunning && bytes.Equal(from, mod.apConfig.BSSID) {
+		if mod.apRunning.Load() && bytes.Equal(from, mod.apConfig.BSSID) {
 			return
 		}
 
@@ -99,15 +96,15 @@ func (mod *WiFiModule) discoverAccessPoints(radiotap *layers.RadioTap, dot11 *la
 }
 
 func (mod *WiFiModule) startProbing(staMac net.HardwareAddr, ssid string) error {
-	// if not already running, temporarily enable the pcap handle
-	// for packet injection
+	mod.lifecycle.Lock()
+	defer mod.lifecycle.Unlock()
 	if !mod.Running() {
-		if err := mod.Configure(); err != nil {
-			return err
-		}
-		defer mod.handle.Close()
+		return errNoRecon
 	}
 
+	if err := mod.requiresInjection("wifi.probe"); err != nil {
+		return err
+	}
 	for seq := uint16(0); seq < 5 && mod.Running(); seq++ {
 		if err, pkt := packets.NewDot11ProbeRequest(staMac, seq, ssid, network.GetInterfaceChannel(mod.iface.Name())); err != nil {
 			mod.Error("could not create probe packet: %s", err)

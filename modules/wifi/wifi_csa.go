@@ -43,13 +43,14 @@ func (mod *WiFiModule) sendBeaconWithCSAPacket(ap network.StationSnapshot, toCha
 }
 
 func (mod *WiFiModule) startCSA(to net.HardwareAddr, toChan int8) error {
-	// if not already running, temporarily enable the pcap handle
-	// for packet injection
+	mod.lifecycle.Lock()
+	defer mod.lifecycle.Unlock()
 	if !mod.Running() {
-		if err := mod.Configure(); err != nil {
-			return err
-		}
-		defer mod.handle.Close()
+		return errNoRecon
+	}
+
+	if err := mod.requiresInjection("wifi.csa"); err != nil {
+		return err
 	}
 
 	var ap *network.AccessPoint

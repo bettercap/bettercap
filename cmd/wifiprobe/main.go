@@ -1,0 +1,256 @@
+// Command wifiprobe brings up a userland WiFi radio and prints what it sees.
+//
+// It exists to debug chip bring-up without starting a whole bettercap session:
+//
+//	go run ./cmd/wifiprobe -iface usb0 -timeout 10s
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"time"
+
+	"github.com/gopacket/gopacket"
+
+	"github.com/bettercap/bettercap/v2/network"
+	"github.com/bettercap/bettercap/v2/network/usr"
+	_ "github.com/bettercap/bettercap/v2/network/usr/chips/all"
+	"github.com/bettercap/bettercap/v2/packets"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "[!]", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	iface := flag.String("iface", "usb0", "radio spec: usb0, usb1, usb:VID:PID")
+	timeout := flag.Duration("timeout", 10*time.Second, "how long to listen for frames")
+	list := flag.Bool("list", false, "list supported devices and exit")
+	inspect := flag.Bool("inspect-mt7612", false, "inspect attached MT7612U reference adapters (0e8d:7612) using read-only USB requests")
+	boot := flag.String("boot-mt7612", "", "start firmware on one MT7612U reference adapter at USB BUS:ADDRESS")
+	mt792xOptions := add792xFlags(flag.CommandLine)
+	ar9271Options := addAR9271Flags(flag.CommandLine)
+	rtl8822buOptions := add8822BUFlags(flag.CommandLine)
+	rtl8814auOptions := add8814AUFlags(flag.CommandLine)
+	rtl8821cuOptions := add8821CUFlags(flag.CommandLine)
+	rtl8922auOptions := add8922AUFlags(flag.CommandLine)
+	rtl8822cuOptions := add8822CUFlags(flag.CommandLine)
+	list8812 := flag.Bool("list-rtl8812", false, "list connected RTL8812AU USB addresses for firmware bring-up")
+	var boot8812 *string
+	flag.Func("boot-rtl8812", "boot firmware on one RTL8812AU at decimal USB BUS:ADDRESS", func(address string) error {
+		boot8812 = &address
+		return nil
+	})
+	prepareOnly := flag.Bool("prepare", false, "only claim the device and read its ROM, do not enter monitor mode")
+	channel := flag.Int("channel", 0, "listen or send diagnostic probes on this channel (default: driver startup channel)")
+	txCount := flag.Int("tx", 0, "inject N probe requests and report the hardware TX counter delta, then exit")
+	flag.Parse()
+
+	if handled, err := mt792xOptions.run(flag.CommandLine, *timeout); handled {
+		return err
+	}
+	if handled, err := rtl8814auOptions.run(flag.CommandLine, *timeout); handled {
+		return err
+	}
+	if handled, err := rtl8822buOptions.run(flag.CommandLine, *timeout); handled {
+		return err
+	}
+	if handled, err := ar9271Options.run(flag.CommandLine, *timeout, *channel); handled {
+		return err
+	}
+	if handled, err := rtl8922auOptions.run(flag.CommandLine, *timeout); handled {
+		return err
+	}
+	if handled, err := rtl8822cuOptions.run(flag.CommandLine, *timeout); handled {
+		return err
+	}
+	if handled, err := rtl8821cuOptions.run(flag.CommandLine, *timeout); handled {
+		return err
+	}
+	if *list8812 {
+		if flag.NFlag() != 1 || flag.NArg() != 0 {
+			return errors.New("-list-rtl8812 is a standalone USB listing")
+		}
+		return listRTL8812()
+	}
+	if boot8812 != nil {
+		if flag.NFlag() != 1 || flag.NArg() != 0 {
+			return errors.New("-boot-rtl8812 takes a single USB BUS:ADDRESS")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		return bootRTL8812(ctx, *boot8812)
+	}
+	if *boot != "" {
+		if flag.NFlag() != 1 || flag.NArg() != 0 {
+			return errors.New("-boot-mt7612 takes a single USB BUS:ADDRESS")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		return bootMT7612(ctx, *boot)
+	}
+	if *inspect {
+		if flag.NFlag() != 1 || flag.NArg() != 0 {
+			return errors.New("-inspect-mt7612 is a standalone inspection of all matching adapters")
+		}
+		return inspectMT7612()
+	}
+
+	if *list {
+		devs := usr.Devices()
+		if len(devs) == 0 {
+			fmt.Println("no userland drivers registered")
+			return nil
+		}
+		for _, d := range devs {
+			fmt.Printf("%04x:%04x\t%s\n", d.VID, d.PID, d.Info.Name)
+		}
+		return nil
+	}
+
+	radio, err := network.NewRadio(*iface)
+	if err != nil {
+		return fmt.Errorf("could not create radio: %v", err)
+	}
+
+	start := time.Now()
+	if err = radio.Prepare(); err != nil {
+		return fmt.Errorf("could not prepare radio: %v", err)
+	}
+	fmt.Printf("[+] %s ready in %s: %s (%s)\n",
+		radio.Name(), time.Since(start).Round(time.Millisecond),
+		radio.Endpoint().HwAddress, radio.Caps())
+
+	channels, _ := radio.Channels()
+	fmt.Printf("[+] %d frequencies: %v\n", len(channels), channels)
+
+	defer radio.Close()
+	if *prepareOnly {
+		return nil
+	}
+
+	handle, err := radio.Open()
+	if err != nil {
+		return fmt.Errorf("could not open radio: %v", err)
+	}
+	defer handle.Close()
+
+	if *channel == 0 && *txCount > 0 && radio.Caps().Inject {
+		*channel = 1 // startup channel for the RT3070 and MT7601U
+	}
+	if *channel != 0 {
+		if err := radio.SetChannel(*channel); err != nil {
+			return fmt.Errorf("could not tune channel %d: %v", *channel, err)
+		}
+	}
+	fmt.Printf("[+] monitor mode up\n")
+
+	if *txCount > 0 {
+		return testTX(radio, *txCount)
+	}
+
+	fmt.Printf("[+] listening for %s ...\n", *timeout)
+
+	src := gopacket.NewPacketSource(handle, handle.LinkType())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	packetsIn := src.PacketsCtx(ctx)
+	deadline := time.After(*timeout)
+
+	frames, bssids := 0, 0
+	seen := map[string]bool{}
+
+	for {
+		var packet gopacket.Packet
+		select {
+		case <-deadline:
+			fmt.Printf("[+] %d frames, %d BSSIDs\n", frames, bssids)
+			return nil
+		case p, ok := <-packetsIn:
+			if !ok {
+				return errors.New("capture stream closed")
+			}
+			packet = p
+		}
+		frames++
+
+		ok, radiotap, dot11 := packets.Dot11Parse(packet)
+		if !ok {
+			continue
+		}
+
+		bssid := dot11.Address3.String()
+		if seen[bssid] {
+			continue
+		}
+
+		ok, ssid := packets.Dot11ParseIDSSID(packet)
+		if !ok || ssid == "" {
+			continue
+		}
+
+		seen[bssid] = true
+		bssids++
+
+		rssi := int8(0)
+		freq := 0
+		if radiotap != nil && len(radiotap.RadioTapValues) > 0 {
+			rssi = radiotap.RadioTapValues[0].DBMAntennaSignal
+			freq = int(radiotap.RadioTapValues[0].ChannelFrequency)
+		}
+
+		fmt.Printf("[+] bssid=%s ssid=%q rssi=%d dBm chan=%d\n",
+			bssid, ssid, rssi, network.Dot11Freq2Chan(freq))
+	}
+}
+
+// testTX compares the hardware counter before and after the requested probe burst.
+func testTX(radio network.Radio, count int) error {
+	type diagnostics interface {
+		TXCount() (uint64, error)
+		SendDiagnosticProbe() error
+	}
+
+	stats, ok := radio.(diagnostics)
+	if !ok {
+		return errors.New("this radio does not expose transmit diagnostics")
+	}
+
+	before, err := stats.TXCount()
+	if err != nil {
+		return fmt.Errorf("could not read TX counter: %v", err)
+	}
+
+	injected := 0
+	for i := 0; i < count; i++ {
+		if err := stats.SendDiagnosticProbe(); err != nil {
+			return fmt.Errorf("diagnostic probe failed: %v", err)
+		}
+		injected++
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	time.Sleep(500 * time.Millisecond)
+
+	after, err := stats.TXCount()
+	if err != nil {
+		return fmt.Errorf("could not read TX counter: %v", err)
+	}
+
+	if after < before {
+		return fmt.Errorf("TX counter went backwards (%d to %d)", before, after)
+	}
+	fmt.Printf("[+] injected %d frames, chip TX counter delta: %d (before %d, after %d)\n",
+		injected, after-before, before, after)
+	if after == before {
+		return errors.New("the hardware TX counter did not advance")
+	}
+	return nil
+}

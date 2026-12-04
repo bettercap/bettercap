@@ -2,6 +2,7 @@ package wifi
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/bettercap/bettercap/v2/modules/net_recon"
 	"github.com/bettercap/bettercap/v2/network"
+	"github.com/bettercap/bettercap/v2/network/usr"
 	"github.com/bettercap/bettercap/v2/session"
 
 	"github.com/dustin/go-humanize"
@@ -17,8 +19,10 @@ import (
 	"github.com/evilsocket/islazy/tui"
 )
 
-func (mod *WiFiModule) isApSelected() bool {
-	return mod.ap != nil
+func (mod *WiFiModule) selectedAP() *network.AccessPoint {
+	mod.chanLock.Lock()
+	defer mod.chanLock.Unlock()
+	return mod.ap
 }
 
 func (mod *WiFiModule) getRow(station *network.Station) ([]string, bool) {
@@ -65,23 +69,16 @@ func (mod *WiFiModule) getRow(station *network.Station) ([]string, bool) {
 	sent := ops.Ternary(snapshot.Sent > 0, humanize.Bytes(snapshot.Sent), "").(string)
 	recvd := ops.Ternary(snapshot.Received > 0, humanize.Bytes(snapshot.Received), "").(string)
 
-	include := false
-	if mod.source == "" {
-		for _, frequencies := range mod.frequencies {
-			if frequencies == snapshot.Frequency {
-				include = true
-				break
-			}
-		}
-	} else {
-		include = true
-	}
+	mod.chanLock.Lock()
+	include := mod.source != "" || len(mod.frequencies) == 0 || slices.Contains(mod.frequencies, snapshot.Frequency)
+	apSelected := mod.ap != nil
+	mod.chanLock.Unlock()
 
 	if int(snapshot.RSSI) < mod.minRSSI {
 		include = false
 	}
 
-	if mod.isApSelected() {
+	if apSelected {
 		if mod.showManuf {
 			return []string{
 				rssi,
@@ -182,9 +179,8 @@ func (mod *WiFiModule) doSelection() (err error, stations []*network.Station) {
 		return
 	}
 
-	apSelected := mod.isApSelected()
-	if apSelected {
-		selectedBSSID := mod.ap.BSSID()
+	if selected := mod.selectedAP(); selected != nil {
+		selectedBSSID := selected.BSSID()
 		if ap, found := mod.Session.WiFi.Get(selectedBSSID); found {
 			stations = ap.Clients()
 		} else {
@@ -289,7 +285,7 @@ func (mod *WiFiModule) colDecorate(colNames []string, name string, dir string) {
 func (mod *WiFiModule) colNames(nrows int) []string {
 	columns := []string(nil)
 
-	if !mod.isApSelected() {
+	if selected := mod.selectedAP(); selected == nil {
 		if mod.showManuf {
 			columns = []string{"RSSI", "BSSID", "Manufacturer", "SSID", "Encryption", "WPS", "Ch", "Clients", "Sent", "Recvd", "Seen"}
 		} else {
@@ -301,9 +297,9 @@ func (mod *WiFiModule) colNames(nrows int) []string {
 		} else {
 			columns = []string{"RSSI", "BSSID", "Ch", "Sent", "Recvd", "Seen"}
 		}
-		mod.Printf("\n%s clients:\n", mod.ap.BSSID())
+		mod.Printf("\n%s clients:\n", selected.BSSID())
 	} else {
-		mod.Printf("\nNo authenticated clients detected for %s.\n", mod.ap.BSSID())
+		mod.Printf("\nNo authenticated clients detected for %s.\n", selected.BSSID())
 	}
 
 	if columns != nil {
@@ -333,8 +329,16 @@ func (mod *WiFiModule) colNames(nrows int) []string {
 }
 
 func (mod *WiFiModule) showStatusBar() {
+	name := ""
+	if mod.iface != nil {
+		name = mod.iface.Name()
+	} else if _, configured := mod.StringParam("wifi.interface"); configured != "" {
+		name = configured
+	} else if mod.Session.Interface != nil {
+		name = mod.Session.Interface.Name()
+	}
 	parts := []string{
-		fmt.Sprintf("%s (ch. %d)", mod.iface.Name(), network.GetInterfaceChannel(mod.iface.Name())),
+		fmt.Sprintf("%s (ch. %d)", name, network.GetInterfaceChannel(name)),
 		fmt.Sprintf("%s %s", tui.Red("↑"), humanize.Bytes(mod.Session.Queue.Stats.Sent)),
 		fmt.Sprintf("%s %s", tui.Green("↓"), humanize.Bytes(mod.Session.Queue.Stats.Received)),
 		fmt.Sprintf("%d pkts", mod.Session.Queue.Stats.PktReceived),
@@ -352,13 +356,6 @@ func (mod *WiFiModule) showStatusBar() {
 }
 
 func (mod *WiFiModule) Show() (err error) {
-	// module has not been started yet
-	if mod.iface == nil {
-		if err := mod.Configure(); err != nil {
-			return err
-		}
-	}
-
 	var stations []*network.Station
 	if err, stations = mod.doSelection(); err != nil {
 		return
@@ -381,7 +378,9 @@ func (mod *WiFiModule) Show() (err error) {
 
 	mod.showStatusBar()
 
-	mod.Session.Refresh()
+	if mod.Session.Input != nil {
+		mod.Session.Refresh()
+	}
 
 	return nil
 }
@@ -440,4 +439,25 @@ func (mod *WiFiModule) ShowWPS(bssid string) (err error) {
 	}
 
 	return nil
+}
+
+func (mod *WiFiModule) showRadios() error {
+	radios, scanErr := usr.AttachedRadios()
+	if len(radios) != 0 {
+		rows := make([][]string, 0, len(radios))
+		for _, radio := range radios {
+			selector := fmt.Sprintf("usb%d", radio.Index)
+			if scanErr != nil {
+				selector = fmt.Sprintf("usb:%04x:%04x", radio.VID, radio.PID)
+			}
+			rows = append(rows, []string{
+				selector,
+				fmt.Sprintf("%04x:%04x", radio.VID, radio.PID),
+				radio.Name,
+				fmt.Sprintf("%d:%d", radio.Bus, radio.Address),
+			})
+		}
+		tui.Table(mod.Session.Events.Stdout, []string{"wifi.interface", "VID:PID", "Driver", "Bus:Address"}, rows)
+	}
+	return scanErr
 }

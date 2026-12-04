@@ -83,13 +83,13 @@ func (mod *WiFiModule) startAssoc(target string) error {
 		mod.assocSkip = assocSkip
 	}
 
-	// if not already running, temporarily enable the pcap handle
-	// for packet injection
+	mod.lifecycle.Lock()
+	defer mod.lifecycle.Unlock()
 	if !mod.Running() {
-		if err := mod.Configure(); err != nil {
-			return err
-		}
-		defer mod.handle.Close()
+		return errNoRecon
+	}
+	if err := mod.requiresInjection("wifi.assoc"); err != nil {
+		return err
 	}
 
 	toAssoc := mod.assocTargetsFor(selector)
@@ -99,6 +99,10 @@ func (mod *WiFiModule) startAssoc(target string) error {
 			return nil
 		}
 		return fmt.Errorf("%q is an unknown BSSID or ESSID, or it is in the association skip list", selector.raw)
+	}
+
+	if err := mod.requiresInjection("wifi.assoc"); err != nil {
+		return err
 	}
 	mod.writes.Add(1)
 	go func() {

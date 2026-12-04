@@ -86,7 +86,19 @@ jobs:
         run: |
           file "${{ env.OUTPUT }}"
           openssl dgst -sha256 "${{ env.OUTPUT }}" | tee bettercap_${{ matrix.os.name }}_${{ matrix.arch }}.sha256
-          7z a "bettercap_${{ matrix.os.name }}_${{ matrix.arch }}.zip" "${{ env.OUTPUT }}" "bettercap_${{ matrix.os.name }}_${{ matrix.arch }}.sha256"
+          make firmware-notices SHELL=bash FIRMWARE_NOTICES=firmware-notices
+          7z a "bettercap_${{ matrix.os.name }}_${{ matrix.arch }}.zip" "${{ env.OUTPUT }}" "bettercap_${{ matrix.os.name }}_${{ matrix.arch }}.sha256" firmware-notices
+
+      - name: Verify firmware notices in the ZIP
+        shell: python
+        run: |
+          from pathlib import Path
+          from zipfile import ZipFile
+          with ZipFile("bettercap_${{ matrix.os.name }}_${{ matrix.arch }}.zip") as archive:
+              for source in Path("network/usr/chips").glob("*/firmware/LICENSE"):
+                  entry = f"firmware-notices/{source.parents[1].name}-LICENSE"
+                  if archive.read(entry) != source.read_bytes():
+                      raise ValueError(f"Incorrect firmware notice in {entry}")
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

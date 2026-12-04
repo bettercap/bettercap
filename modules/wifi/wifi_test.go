@@ -129,6 +129,13 @@ func TestNewWiFiModule(t *testing.T) {
 	// Check handlers
 	handlers := mod.Handlers()
 	expectedHandlers := []string{
+		"wifi.radio.show",
+		"wifi.radio.info",
+		"wifi.radio.channel [CHANNEL]",
+		"wifi.radio.txpower [DBM|auto]",
+		"wifi.radio.read",
+		"wifi.radio.probe",
+		"wifi.radio.write HEX",
 		"wifi.recon on",
 		"wifi.recon off",
 		"wifi.clear",
@@ -220,7 +227,7 @@ func TestWiFiModuleFrequencies(t *testing.T) {
 
 	// Test setting frequencies
 	freqs := []int{2412, 2437, 2462, 5180, 5200} // Channels 1, 6, 11, 36, 40
-	mod.setFrequencies(freqs)
+	mod.setFrequenciesLocked(freqs)
 
 	if len(mod.frequencies) != len(freqs) {
 		t.Errorf("expected %d frequencies, got %d", len(freqs), len(mod.frequencies))
@@ -385,8 +392,11 @@ func TestWiFiModuleShow(t *testing.T) {
 		t.Fatal("Show handler not found")
 	}
 
-	// Skip actual execution as it requires UI components
-	t.Log("Show handler found, skipping execution due to UI dependencies")
+	mod.iface = nil
+	sess.Env.Set("wifi.interface", "usb:0000:1234")
+	if err := mod.Show(); err != nil || mod.handle != nil || mod.radio != nil {
+		t.Fatalf("display opened hardware: %v", err)
+	}
 }
 
 func TestWiFiModuleShowWPS(t *testing.T) {
@@ -613,7 +623,7 @@ func BenchmarkWiFiModuleSetFrequencies(b *testing.B) {
 	b.ResetTimer()
 
 	for i := 0; i < b.N; i++ {
-		mod.setFrequencies(freqs)
+		mod.setFrequenciesLocked(freqs)
 	}
 }
 
