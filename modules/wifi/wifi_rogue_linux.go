@@ -3,6 +3,7 @@
 package wifi
 
 import (
+	"crypto/rand"
 	"encoding/hex"
 	"fmt"
 	"net"
@@ -397,6 +398,17 @@ func (mod *WiFiModule) startRogue() error {
 	}
 
 	bssid := mod.iface.HW
+	if len(bssid) != 6 || bssid.String() == "00:00:00:00:00:00" {
+		// monitor virtual interfaces have no MAC address of their own:
+		// fall back to a locally administered one or the rogue could not
+		// derive its BSSID (and the TAP its address) at all
+		bssid = make(net.HardwareAddr, 6)
+		bssid[0] = 0x02
+		if _, err := rand.Read(bssid[1:]); err != nil {
+			return fmt.Errorf("could not generate a fallback BSSID: %v", err)
+		}
+		mod.Debug("interface %s has no MAC address, using fallback BSSID %s", mod.iface.Name(), bssid)
+	}
 	if customBSSID != nil {
 		bssid = customBSSID
 		// a custom BSSID must be the shadow's MAC, or client frames addressed

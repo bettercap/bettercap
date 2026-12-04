@@ -33,9 +33,11 @@ func ForceMonitorMode(iface string) error {
 }
 
 func SetInterfaceChannel(iface string, channel int) error {
-	curr := GetInterfaceChannel(iface)
-	// the interface is already on this channel
-	if curr == channel {
+	// the interface is already on this channel; the live check also covers
+	// the case of another virtual interface on the same phy pinning it
+	// there (e.g. a monitor vif sibling owning the channel context), where
+	// a redundant set would fail with EBUSY on some drivers (brcmfmac)
+	if GetInterfaceChannel(iface) == channel || GetInterfaceLiveChannel(iface) == channel {
 		return nil
 	}
 
