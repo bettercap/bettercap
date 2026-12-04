@@ -499,3 +499,33 @@ func TestHopperUsesLightTuningOnlyWhenSweeping(t *testing.T) {
 		t.Fatalf("single channel: full tunes %v, light tunes %v, stop %v", r.hops, r.sweeps, stop)
 	}
 }
+
+// Kernel interfaces never failed recon over TX power: the default must stay
+// silent where the platform has no tool to set it, and 0 must not turn into
+// an error there.
+func TestStartupTxPowerFailure(t *testing.T) {
+	unsupported := fmt.Errorf("kernel TX power control requires iw or iwconfig: %w", errors.ErrUnsupported)
+	rejected := errors.New("iw: command failed: Operation not supported (-95)")
+	for _, test := range []struct {
+		name    string
+		usb     bool
+		setting string
+		err     error
+		want    powerFailure
+	}{
+		{"default without iw", false, "default", unsupported, powerQuiet},
+		{"auto without iw", false, "0", unsupported, powerQuiet},
+		{"explicit power without iw", false, "20", unsupported, powerWarn},
+		{"default rejected by the driver", false, "default", rejected, powerWarn},
+		{"auto rejected by the driver", false, "auto", rejected, powerWarn},
+		{"usb fixed power unsupported", true, "20", unsupported, powerFatal},
+	} {
+		_, mode, err := startupTxPower(test.setting, test.usb)
+		if err != nil {
+			t.Fatalf("%s: %v", test.name, err)
+		}
+		if got := startupTxPowerFailure(test.usb, test.setting, mode, test.err); got != test.want {
+			t.Errorf("%s: got %d, want %d", test.name, got, test.want)
+		}
+	}
+}

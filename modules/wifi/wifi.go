@@ -632,6 +632,29 @@ func startupTxPower(value string, usb bool) (int, powerMode, error) {
 	return dbm, fixedPower, nil
 }
 
+type powerFailure uint8
+
+const (
+	powerQuiet powerFailure = iota
+	powerWarn
+	powerFatal
+)
+
+// startupTxPowerFailure decides what a failed startup TX power setting means.
+// A USB driver reports precisely what it cannot do, so its failures stop the
+// module. A kernel interface never did: some drivers reject the request, and
+// macOS and Windows have no iw or iwconfig to make it with. That is only worth
+// a warning when a specific power was asked for and could not be applied.
+func startupTxPowerFailure(usb bool, setting string, mode powerMode, err error) powerFailure {
+	if usb {
+		return powerFatal
+	}
+	if errors.Is(err, errors.ErrUnsupported) && (setting == "default" || mode == autoPower) {
+		return powerQuiet
+	}
+	return powerWarn
+}
+
 func (mod *WiFiModule) Configure() error {
 	mod.lifecycle.Lock()
 	defer mod.lifecycle.Unlock()
@@ -741,10 +764,14 @@ func (mod *WiFiModule) configureLocked() (err error) {
 			powerErr = mod.radio.SetTxPower(dbm)
 		}
 		if powerErr != nil {
-			if network.IsUserlandSpec(ifName) || mode == autoPower {
+			switch startupTxPowerFailure(network.IsUserlandSpec(ifName), setting, mode, powerErr) {
+			case powerFatal:
 				return fmt.Errorf("%s: applying startup TX power %s: %w", ifName, setting, powerErr)
+			case powerWarn:
+				mod.Warning("could not set interface %s txpower to %s: %v", ifName, setting, powerErr)
+			default:
+				mod.Debug("interface %s txpower left unchanged: %v", ifName, powerErr)
 			}
-			mod.Warning("could not set interface %s txpower to %d dBm: %v", ifName, dbm, powerErr)
 		}
 
 		if mod.handle, err = mod.radio.Open(); err != nil {
