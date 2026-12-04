@@ -61,7 +61,7 @@ func NewBLERecon(s *session.Session) *BLERecon {
 
 	mod.selector = utils.ViewSelectorFor(&mod.SessionModule,
 		"ble.show",
-		[]string{"rssi", "mac", "seen"}, "rssi asc")
+		[]string{"rssi", "mac", "seen"}, "rssi desc")
 
 	mod.AddHandler(session.NewModuleHandler("ble.recon on", "",
 		"Start Bluetooth Low Energy devices discovery.",

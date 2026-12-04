@@ -5,6 +5,7 @@ package ble
 
 import (
 	"errors"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -72,6 +73,33 @@ func bleTestScanResult() bluetooth.ScanResult {
 		RSSI:                 -42,
 		AdvertisementPayload: bleTestPayload{},
 	}
+}
+
+func bleTestScanResultAt(address string, rssi int16) bluetooth.ScanResult {
+	var addr bluetooth.Address
+	// the stack reports MAC addresses in uppercase
+	addr.Set(strings.ToUpper(address))
+
+	return bluetooth.ScanResult{
+		Address:              addr,
+		RSSI:                 rssi,
+		AdvertisementPayload: bleTestPayload{},
+	}
+}
+
+// bleTestAddresses returns addresses of the right kind for the platform: MACs
+// on Linux, UUIDs on macOS.
+func bleTestAddresses() []string {
+	if runtime.GOOS == "darwin" {
+		return []string{
+			"11111111-1111-1111-1111-111111111111",
+			"22222222-2222-2222-2222-222222222222",
+			"33333333-3333-3333-3333-333333333333",
+		}
+	}
+	// the stack reports MAC addresses in uppercase, the tracker normalizes
+	// them back to lowercase
+	return []string{"AA:BB:CC:DD:EE:01", "AA:BB:CC:DD:EE:02", "AA:BB:CC:DD:EE:03"}
 }
 
 func waitFor(t *testing.T, what string, cond func() bool) {
@@ -271,6 +299,28 @@ func TestNewBLERecon(t *testing.T) {
 		if !handlers[expected] {
 			t.Errorf("handler '%s' not found", expected)
 		}
+	}
+}
+
+func TestBleAddressAcceptsNormalizedAddresses(t *testing.T) {
+	address := "aa:bb:cc:dd:ee:ff"
+	if runtime.GOOS == "darwin" {
+		// CoreBluetooth only knows UUIDs
+		address = "633ff02d-b447-0d96-259e-7164c76d895d"
+	}
+
+	// device addresses are normalized by the tracker (MACs are lowercased),
+	// while the stack only parses uppercase MACs
+	addr, err := bleAddress(address)
+	if err != nil {
+		t.Fatalf("bleAddress failed: %v", err)
+	}
+	if got := addr.String(); !strings.EqualFold(got, address) {
+		t.Errorf("unexpected address %q", got)
+	}
+
+	if _, err := bleAddress("not-an-address"); err == nil {
+		t.Error("expected an invalid address to be rejected")
 	}
 }
 
@@ -649,6 +699,35 @@ func TestColNames(t *testing.T) {
 			if suffixed != 1 {
 				t.Errorf("expected one sorted column for field %s (withName=%v), got %v", field, withName, cols)
 			}
+		}
+	}
+}
+
+func TestDefaultSortIsClosestFirst(t *testing.T) {
+	mod := newTestModule(t)
+
+	if mod.selector.SortField != "rssi" || mod.selector.Sort != "desc" {
+		t.Errorf("expected the default sorting to be 'rssi desc', got '%s %s'",
+			mod.selector.SortField, mod.selector.Sort)
+	}
+
+	addresses := bleTestAddresses()
+	for i, rssi := range []int16{-90, -40, -70} {
+		mod.Session.BLE.AddIfNew(bleTestScanResultAt(addresses[i], rssi))
+	}
+
+	devices, err := mod.doSelection()
+	if err != nil {
+		t.Fatalf("doSelection failed: %v", err)
+	}
+	if len(devices) != 3 {
+		t.Fatalf("expected 3 devices, got %d", len(devices))
+	}
+
+	expected := []int16{-40, -70, -90}
+	for i, rssi := range expected {
+		if devices[i].RSSI != rssi {
+			t.Errorf("expected device %d to have RSSI %d, got %d", i, rssi, devices[i].RSSI)
 		}
 	}
 }
