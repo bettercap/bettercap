@@ -1,6 +1,3 @@
-//go:build !windows
-// +build !windows
-
 package graph
 
 import "github.com/bettercap/bettercap/v2/network"

@@ -1,5 +1,5 @@
-//go:build windows || freebsd || netbsd || openbsd
-// +build windows freebsd netbsd openbsd
+//go:build freebsd || openbsd || netbsd
+// +build freebsd openbsd netbsd
 
 package ble
 

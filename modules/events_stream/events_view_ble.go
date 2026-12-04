@@ -1,6 +1,3 @@
-//go:build !windows
-// +build !windows
-
 package events_stream
 
 import (
