@@ -58,6 +58,14 @@ func TestLiveScan(t *testing.T) {
 		t.Error("no devices discovered")
 	}
 
+	// the addresses reported by the stack must be usable to connect, without
+	// actually connecting to anything
+	for _, dev := range devices {
+		if _, err := bleAddress(dev.Address); err != nil {
+			t.Errorf("address %q of a discovered device is not usable: %v", dev.Address, err)
+		}
+	}
+
 	if err := mod.Stop(); err != nil {
 		t.Fatalf("Stop failed: %v", err)
 	}

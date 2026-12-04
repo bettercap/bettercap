@@ -56,14 +56,18 @@ type bleClient interface {
 func bleAddress(address string) (bluetooth.Address, error) {
 	var addr bluetooth.Address
 
-	var err error
 	if strings.ContainsRune(address, '-') {
-		_, err = bluetooth.ParseUUID(address)
+		if _, err := bluetooth.ParseUUID(address); err != nil {
+			return addr, err
+		}
 	} else {
-		_, err = bluetooth.ParseMAC(address)
-	}
-	if err != nil {
-		return addr, err
+		// ParseMAC only accepts uppercase hexadecimal digits, and the address
+		// is what the stack turns into the BlueZ object path of the device, so
+		// the normalized (lowercase) form must be uppercased first.
+		address = strings.ToUpper(address)
+		if _, err := bluetooth.ParseMAC(address); err != nil {
+			return addr, err
+		}
 	}
 
 	addr.Set(address)
