@@ -67,7 +67,7 @@ Upstream source: linux-firmware `mediatek/mt7601u.bin`.
 
 The Go port handles the MT7610U reference USB IDs and MT7650 silicon behind
 the same descriptor. It implements 20 MHz monitor capture and a factory-address
-broadcast probe for hardware diagnostics. Hardware validation is pending.
+broadcast probe for hardware diagnostics.
 
 The MAC, BBP, RF and frequency tables come from Ralink's
 `chips/mt76x0.c` and `common/rtmp_init.c`. The generator reads their register
@@ -139,7 +139,7 @@ calibrates the receiver before enabling the MAC. It exposes the primary
 aggregation and MAC auto-response are disabled. The USB record decoder shares
 the MT76x02 RXWI layout with MT7610U. Per-channel EEPROM gain and RSSI
 corrections apply to the first receive chain. The Go tests exercise a simulated
-device. Physical MT7612U validation is pending.
+device.
 [wifit3 MAC initialization](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/mt76x2u/mac.py)
 [wifit3 channel sequence](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/mt76x2u/chan.py)
 [wifit3 PHY helpers](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/mt76x2u/phy.py)

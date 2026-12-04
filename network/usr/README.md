@@ -12,7 +12,7 @@ Userland radios are part of the default build: no build tag is required.
 go build ./...
 ```
 
-The `run` driver and its 8KB firmware add about 60KB to the binary.
+The drivers and their embedded firmware add about 5 MB to the binary.
 
 `libusb-1.0` is required at build time (it is already a bettercap dependency
 through the HID module): `libusb-1.0-0-dev` on Debian/Ubuntu, `libusb` on
@@ -46,45 +46,159 @@ keep it on your normal NIC and select the radio through the module:
 bettercap -iface en0 -eval "set wifi.interface usb0; wifi.recon on; wifi.show"
 ```
 
+## Radio commands
+
+`wifi.radio.show` lists the supported adapters that are connected and works at
+any time. The other commands act on the adapter recon has open.
+
+| Command | What it does |
+|---|---|
+| `wifi.radio.show` | List connected adapters with their `wifi.interface` selector, USB ID, driver and bus address. |
+| `wifi.radio.info` | Print the factory MAC, tuned channel, supported channels and driver capabilities as JSON. |
+| `wifi.radio.channel [CHANNEL]` | Show the tuned channel, or tune to a supported channel and pin recon to it. |
+| `wifi.radio.txpower [DBM\|auto]` | Show the TX power mode, set a fixed power or restore the factory-calibrated one. |
+| `wifi.radio.read` | Wait up to five seconds for the next captured frame and print it as JSON. |
+| `wifi.radio.probe` | Send one broadcast probe request from the factory MAC on the current channel. |
+| `wifi.radio.write HEX` | Transmit the given bytes as one raw MPDU, without radiotap header or FCS. |
+
+`wifi.radio.read` returns the 802.11 bytes in `hex` together with the selector,
+a UTC timestamp, the frequency in MHz, signal and noise in dBm, the rate in
+Mbit/s and the short-preamble, `l2_padding` and `bad_fcs` flags. When
+`l2_padding` is true, `hex` includes the hardware alignment bytes between the
+802.11 header and its payload. Drivers leave a measurement they do not have at
+zero. Recon receives the same frame.
+
+`wifi.radio.write` passes the bytes through without parsing them: the driver
+and the hardware choose the rate, retries and FCS. It needs an adapter whose
+`wifi.radio.info` reports `raw_tx`. To check a transmission without a second
+sniffer, compare `tx_success` in two `wifi.radio.info` calls.
+
+Scripts get the same primitives as `wifiRadioRead()`, `wifiRadioWrite(hex)`,
+`wifiRadioChannel([channel])` and `wifiRadioTxPower([dbm|"auto"])`.
+
+```javascript
+var frame = wifiRadioRead()
+if (frame) {
+    log_info(frame.radio + " received " + (frame.hex.length / 2) + " bytes at " + frame.frequency_mhz + " MHz")
+}
+```
+
 ## Requirements
 
 - The kernel driver must not own the device. On Linux the driver asks libusb to
   auto-detach it; a chip that was initialized by the kernel may still need a
   replug. `modprobe -r rt2800usb` (or a blacklist entry) avoids surprises.
-- Firmware: `rt2870.bin` for the Ralink family is **embedded** in the binary,
-  so nothing has to be installed. To override it (different card revision,
-  distro blob), set `BETTERCAP_WIFI_FIRMWARE=/path/to/rt2870.bin` or point
-  `BETTERCAP_WIFI_FIRMWARE_DIR` at a directory containing it. Only these
-  explicit overrides replace an embedded image: a same-named file in
-  `/lib/firmware/` or `~/.bettercap/` does not.
+- Some families need a firmware file that bettercap cannot ship, see below.
 - Transfer heavy work draws more current than a laptop USB port may allow;
   use a powered hub.
 
+## Firmware
+
+Ralink and Realtek firmware is embedded in the binary under the vendors'
+binary redistribution terms, so nothing has to be installed. The notices are
+in each driver's `firmware/LICENSE` and ship with every release as
+`firmware-notices`. MediaTek and Atheros firmware is not embedded and has to
+be installed by the distribution or the user. MediaTek's terms do not allow
+shipping it inside a GPL binary.
+
+An asset is looked up in this order:
+
+1. `BETTERCAP_WIFI_FIRMWARE`, a single file or a directory
+2. `BETTERCAP_WIFI_FIRMWARE_DIR`
+3. the embedded copy
+4. `/lib/firmware[/<vendor>]/` and `/usr/lib/firmware[/<vendor>]/`
+5. `/usr/local/share/bettercap[/<vendor>]/`
+6. the user configuration directory and `~/.bettercap[/<vendor>]/`
+
+An embedded image is the one its driver is tested with, so only the explicit
+overrides in 1 and 2 replace it. A same-named file from a distribution's
+linux-firmware package does not.
+
 ## Supported devices
 
-| Family | Chips | Firmware | Status |
-|---|---|---|---|
-| `run` (Ralink) | RT3070 / RT3071 / RT3072 | `rt2870.bin` (embedded) | RX/TX/hop, validated on RT3070 |
-| `run` (Ralink) | RT3572 / RT5572 | `rt2870.bin` (embedded, 2nd half) | dual-band, ported from upstream, unverified |
-| `mt76` (MediaTek) | MT7601U | `mt7601u.bin` (external) | 2.4 GHz RX/TX/hop, hardware validation pending |
-| `mt76` (MediaTek) | MT7610U (`0e8d:7610`, `148f:7610`) | `mt7610e.bin` or `mt7610u.bin` (external) | 20 MHz monitor capture and hopping, diagnostic probes only, hardware validation pending |
+Every driver captures in monitor mode on 20 MHz channels and hops. Transmit
+support is listed per family. The RT3070 (`148f:3070`) is the reference adapter
+the stack was developed against.
 
-For MT7610U, place the firmware under a `mediatek/` firmware directory or
-set `BETTERCAP_WIFI_FIRMWARE` to a file. To check a reference adapter, start
-from a cold plug, choose channels used by a known access point, and compare the
-hardware success counter before and after a diagnostic probe burst.
+| Package | Chips | Bands | Firmware | Transmit |
+|---|---|---|---|---|
+| `run` | Ralink RT2870, RT3070, RT3572 | 2.4 GHz, 5 GHz on RT3572 | embedded | raw frames, receive only on two D-Link IDs |
+| `run` | Ralink RT5370, RT5372, RT5572 | 2.4 GHz, 5 GHz on RT5572 | embedded | no |
+| `rt2500usb` | Ralink RT2570 | 2.4 GHz | none | no |
+| `mt76` | MediaTek MT7601U | 2.4 GHz | `mediatek/mt7601u.bin` | raw frames on the two reference IDs |
+| `mt76` | MediaTek MT7610U, MT7630, MT7650 | 2.4 and 5 GHz | `mediatek/mt7610e.bin` or `mt7610u.bin` | diagnostic probe only |
+| `mt76` | MediaTek MT7612U | 2.4 and 5 GHz | `mediatek/mt7662_rom_patch.bin` and `mt7662.bin` | no |
+| `mt792x` | MediaTek MT7921AU | 2.4 and 5 GHz | `WIFI_MT7961_patch_mcu_1_2_hdr.bin` and `WIFI_RAM_CODE_MT7961_1.bin` | no |
+| `mt792x` | MediaTek MT7925AU | 2.4 and 5 GHz | `WIFI_MT7925_PATCH_MCU_1_1_hdr.bin` and `WIFI_RAM_CODE_MT7925_1_1.bin` | no |
+| `ar9271` | Atheros AR9271 | 2.4 GHz | `ath9k_htc/htc_9271-1.4.0.fw` | no |
+| `rtl8187` | Realtek RTL8187L, RTL8187B | 2.4 GHz | none | no |
+| `rtl8812au` | Realtek RTL8188EUS, RTL8188FTV, RTL8192CU, RTL8188CU, RTL8192EU, RTL8192FU | 2.4 GHz | embedded | no |
+| `rtl8812au` | Realtek RTL8812AU, RTL8821AU, RTL8814AU | 2.4 and 5 GHz | embedded | no |
+| `rtw88` | Realtek RTL8822BU, RTL8821CU, RTL8822CU | 2.4 and 5 GHz | embedded | no |
+| `rtw89` | Realtek RTL8922AU | 2.4 and 5 GHz | embedded | no |
 
-```sh
-go run ./cmd/wifiprobe -iface usb:0e8d:7610 -prepare
-go run ./cmd/wifiprobe -iface usb:0e8d:7610 -channel 1 -timeout 10s
-go run ./cmd/wifiprobe -iface usb:0e8d:7610 -channel 36 -timeout 10s
-go run ./cmd/wifiprobe -iface usb:0e8d:7610 -channel 1 -tx 3
+RTL8822BU boards with RF front-end types 12, 18 and 19 also need the
+`rtl8822bu-calibration.bin` asset described in
+[the rtw88 notes](chips/rtw88/PROVENANCE.md). The registry holds 388 USB IDs,
+and [a test](chips/all/all_test.go) checks each of them against its chip
+family. Where every source file and table of a driver comes from is recorded in
+its `PROVENANCE.md`.
+
+## Architecture
+
 ```
-
-The remaining families are ported one at a time; each needs its own bring-up
-session on real hardware. Firmware lookup for every driver goes through
-`network/usr/firmware` (embed, then env override, then the usual paths).
+modules/wifi            commands, events, REST and caplets
+  └─ network.Radio      the seam between the module and a radio backend
+       ├─ network/radio_kernel.go     an operating system interface, through libpcap
+       └─ network/usr                 a USB adapter driven directly
+            ├─ driver.go              the Driver contract
+            ├─ radio.go               network.Radio, USB enumeration, capabilities
+            ├─ handle.go              adapts a driver to network.Handle for gopacket
+            ├─ radiotap.go            synthesizes the radiotap header bettercap reads
+            ├─ firmware/              firmware and asset lookup
+            └─ chips/                 one package per chip family, all/ imports them
+cmd/wifiprobe           bring-up and diagnostic tool
+tools/regtable/         C header to Go register and table generators
+```
 
 The contract a driver implements is in `network/usr/driver.go`. It is
 deliberately small (prepare, open, channels, set channel, inject, frames,
-close) because 802.11 parsing and crafting already live in `packets/`.
+close) because 802.11 parsing and crafting already live in `packets/`. Adding a
+chip does not touch discovery, handshakes, events or REST.
+
+- The radio owns the USB device while it is open. `Radio.Channels()` returns
+  frequencies in MHz, since channel numbers overlap between bands.
+- The synthesized radiotap header leaves the FCS flag clear, so gopacket
+  recomputes the CRC and `wifi.skip-broken` keeps working. A frame the hardware
+  flagged as damaged carries the bad-FCS flag.
+- `libusb_set_auto_detach_kernel_driver` is only used on Linux. On macOS it
+  fails the configuration claim.
+
+## Adding a driver
+
+1. Pick a permissively licensed or GPL-2.0-or-later source and record its
+   files, license and scope in a `PROVENANCE.md`.
+2. Generate registers and tables with `tools/regtable/gen*.py` instead of typing
+   values, and record the command.
+3. Keep the chip's register protocol behind read and write helpers so it can be
+   tested against a fake bus.
+4. Implement `Prepare` (identify the chip, read the ROM), `Open` (firmware,
+   init, calibration, monitor mode), `Channels`, `SetChannel`, `InjectFrame`,
+   `Frames` and `Close`.
+5. Test everything that needs no hardware: register sequences, eFUSE math, ROM
+   parsing, channel writes, RX framing, TX descriptors, firmware headers.
+6. Register the USB IDs in the chip package and import it from `chips/all`.
+7. Bring the adapter up with `wifiprobe`, then run `wifi.recon on`.
+
+```sh
+go test ./network/... ./modules/wifi/...
+
+# In-memory checks for truncated beacon captures and USB receive records
+go test ./packets -run '^$' -fuzz '^FuzzBeaconCaptureSSID$' -fuzztime=30s
+go test ./network/usr/chips/mt76 -run '^$' -fuzz '^Fuzz7610ReceiveRecord$' -fuzztime=30s
+
+go run ./cmd/wifiprobe -list
+go run ./cmd/wifiprobe -iface usb0 -prepare
+go run ./cmd/wifiprobe -iface usb0 -timeout 10s
+go run ./cmd/wifiprobe -iface usb0 -tx 20
+```

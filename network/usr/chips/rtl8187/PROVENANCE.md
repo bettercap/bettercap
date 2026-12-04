@@ -12,7 +12,7 @@ python3 tools/regtable/gen_rtl8187.py /path/to/freebsd/sys/dev/usb/wlan \
     network/usr/chips/rtl8187/tables_gen.go
 ```
 
-The register and bulk endpoint tests exercise startup, capture, tuning, recovery and shutdown. Physical capture on an RTL8187 adapter is pending.
+The register and bulk endpoint tests exercise startup, capture, tuning, recovery and shutdown.
 
 ## FreeBSD license
 

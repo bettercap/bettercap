@@ -10,7 +10,7 @@ The USB power sequence, eFuse read controller, DMA queue quotas and processor bo
 
 The operational MAC, PHY table selector, HWSI and baseband initialization follow `mac_be.c`, `phy.c` and `rtw8922a.c` in the same BSD-licensed Realtek driver. Both MAC register banks, firmware queue state and command streams are checked against wifit3 with two distinct initial register patterns. The PHY test compares every register write and firmware packet on a dual-PHY board. The embedded firmware has programs for front-end types 1 through 4. An unmatched front end returns an error before the PHY program runs.
 
-The registered receiver sets a no-link monitor role, demultiplexes calibration replies and frames from the same bulk pipe, and tunes 20 MHz channels in 2.4 and 5 GHz. The channel and coexistence setup also follows the [format-7 module definitions in Linux v6.18](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/realtek/rtw89/rtw8922a.c). USB emulation checks capture and hops on all 39 channels, error recovery and unplug. Physical capture is pending.
+The registered receiver sets a no-link monitor role, demultiplexes calibration replies and frames from the same bulk pipe, and tunes 20 MHz channels in 2.4 and 5 GHz. The channel and coexistence setup also follows the [format-7 module definitions in Linux v6.18](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/realtek/rtw89/rtw8922a.c). USB emulation checks capture and hops on all 39 channels, error recovery and unplug.
 
 Regenerate the constants with:
 

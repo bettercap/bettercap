@@ -110,8 +110,7 @@ channel trims and two EEPROM bytes for RF I/Q compensation. The receiver
 selects the stronger calibrated chain per frame. The eFUSE emulator uses
 16-bit word indices and the chip's reversed data register order. The tests
 exercise the MAC and RF identities, board trim at a nonzero eFUSE address,
-both chains, and the pre-C and C channel sequences. Physical validation is
-pending.
+both chains, and the pre-C and C channel sequences.
 [FreeBSD RT5392 register and channel programming](https://github.com/freebsd/freebsd-src/blob/9dbdb1fb4f5a5f83e2163327280c0a6b76cb01fd/sys/dev/usb/wlan/if_run.c)
 [wifit3 RT5372 board and eFUSE notes](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rt5372/RT5372.md)
 
