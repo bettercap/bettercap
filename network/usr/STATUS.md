@@ -14,8 +14,33 @@ what makes monitor mode **and frame injection** available on macOS and Windows,
 where the kernel path cannot inject at all, and it removes the dependency on
 `iw`/`iwlist`/nl80211 quirks on Linux.
 
-The kernel/libpcap path is untouched and remains the default on Linux for any
-card that has a normal driver.
+The kernel/libpcap path remains the default on Linux for any card that has a
+normal driver. It keeps its commands, events and REST output, with the changes
+listed below.
+
+## Changes for existing wifi users
+
+These apply to ordinary kernel interfaces too and belong in the release
+changelog.
+
+- **Injection commands need `wifi.recon on`.** `wifi.deauth`, `wifi.assoc`,
+  `wifi.probe`, `wifi.fake_auth` and `wifi.channel_switch_announce` used to open
+  the interface on their own when recon was off. They now return
+  `this command requires wifi.recon on`, as `wifi.ap` always did. A caplet that
+  injects after `wifi.recon off` has to keep recon running.
+- **Injection is refused up front where it cannot work.** On a radio that
+  cannot transmit (the macOS kernel driver, a pcap file, a receive-only USB
+  driver) these commands fail with one error instead of one per frame.
+- **`wifi.txpower` is applied in dBm.** The value was handed to `iw` as mBm, so
+  the default `30` asked for 0.3 dBm. It now asks for 30 dBm, within what the
+  regulatory domain allows. The parameter accepts `default`, `auto`, a number
+  or `<n>dBm`. `0` and `auto` select automatic power and `0dBm` an explicit
+  zero. A kernel driver that rejects the request logs a warning and recon
+  starts anyway. Without `iw` or `iwconfig` (macOS, Windows) the default and
+  automatic settings are skipped silently.
+- **`wifi.show` no longer opens the interface** when recon has not been started.
+- **Packet statistics count the wifi interface** even when it is not the
+  session interface.
 
 Non-goals (deliberate, they keep each port tractable): STA/AP/IBSS state
 machines, association logic, rate control, crypto/key offload, aggregation,
