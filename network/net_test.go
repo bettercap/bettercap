@@ -143,6 +143,8 @@ func TestParseTargets(t *testing.T) {
 
 	aliasMap.Set("aa:bb:cc:dd:ee:ff", "test_alias")
 	aliasMap.Set("11:22:33:44:55:66", "home_laptop")
+	aliasMap.Set("22:33:44:55:66:77", "phone")
+	aliasMap.Set("33:44:55:66:77:88", "phone2")
 
 	cases := []struct {
 		name             string
@@ -182,6 +184,30 @@ func TestParseTargets(t *testing.T) {
 			inputAliases:     aliasMap,
 			expectedIPCount:  0,
 			expectedMACCount: 2,
+			expectError:      false,
+		},
+		{
+			name:             "alias that is a prefix of another alias",
+			inputTargets:     "phone, phone2",
+			inputAliases:     aliasMap,
+			expectedIPCount:  0,
+			expectedMACCount: 2,
+			expectError:      false,
+		},
+		{
+			name:             "alias between IPs",
+			inputTargets:     "192.168.1.2, phone, 192.168.1.3",
+			inputAliases:     aliasMap,
+			expectedIPCount:  2,
+			expectedMACCount: 1,
+			expectError:      false,
+		},
+		{
+			name:             "MAC between IPs",
+			inputTargets:     "192.168.1.2, aa:bb:cc:dd:ee:ff, 192.168.1.3",
+			inputAliases:     &data.UnsortedKV{},
+			expectedIPCount:  2,
+			expectedMACCount: 1,
 			expectError:      false,
 		},
 		{
