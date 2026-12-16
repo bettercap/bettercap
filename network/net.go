@@ -207,6 +207,7 @@ func buildEndpointFromInterface(iface net.Interface) (*Endpoint, error) {
 	ifName := getInterfaceName(iface)
 
 	e := NewEndpointNoResolve(MonitorModeAddress, iface.HardwareAddr.String(), ifName, 0)
+	e.IfName = ifName
 
 	e.Index = iface.Index
 

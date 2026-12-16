@@ -28,6 +28,7 @@ type Endpoint struct {
 	IpAddressUint32  uint32                 `json:"-"`
 	HwAddress        string                 `json:"mac"`
 	Hostname         string                 `json:"hostname"`
+	IfName           string                 `json:"-"`
 	Alias            string                 `json:"alias"`
 	Vendor           string                 `json:"vendor"`
 	ResolvedCallback OnHostResolvedCallback `json:"-"`
@@ -130,7 +131,13 @@ func (t *Endpoint) SetBits(bits uint32) {
 	t.Net = netw
 }
 
+// Name returns the interface name for the local interface endpoint (IfName is
+// set only there), since its Hostname can be overwritten by discovery modules
+// (e.g. mDNS metadata via OnMeta); for any other endpoint it is the hostname.
 func (t *Endpoint) Name() string {
+	if t.IfName != "" {
+		return t.IfName
+	}
 	return t.Hostname
 }
 
