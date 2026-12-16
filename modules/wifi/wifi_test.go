@@ -3,6 +3,7 @@ package wifi
 import (
 	"bytes"
 	"net"
+	"os"
 	"regexp"
 	"testing"
 	"time"
@@ -13,13 +14,32 @@ import (
 	"github.com/evilsocket/islazy/data"
 )
 
+// sentinelTestIface is a name that cannot resolve to a real network interface,
+// so Configure() fails cleanly at interface lookup without opening a radio or
+// touching NetworkManager.
+const sentinelTestIface = "bettercap-test-noiface"
+
+// testInterface is the interface name that hardware-touching wifi tests use.
+// By default it is the sentinel above, so a plain `go test` never opens a radio
+// and can never disturb the host's wifi (this is what previously put the real
+// wlan0 into monitor mode). Set BETTERCAP_TEST_IFACE to a dedicated,
+// monitor-capable adapter (e.g. wlan1) to exercise the real Configure path
+// against that adapter; that path needs root and will leave the adapter in
+// monitor mode / unmanaged.
+func testInterface() string {
+	if v := os.Getenv("BETTERCAP_TEST_IFACE"); v != "" {
+		return v
+	}
+	return sentinelTestIface
+}
+
 // Create a mock session for testing
 func createMockSession() *session.Session {
 	// Create interface
 	iface := &network.Endpoint{
 		IpAddress: "192.168.1.100",
 		HwAddress: "aa:bb:cc:dd:ee:ff",
-		Hostname:  "wlan0",
+		Hostname:  testInterface(),
 	}
 	iface.SetIP("192.168.1.100")
 	iface.SetBits(24)
@@ -170,7 +190,7 @@ func TestWiFiModuleConfigure(t *testing.T) {
 		{
 			name: "default configuration",
 			params: map[string]string{
-				"wifi.interface":            "",
+				"wifi.interface":            testInterface(),
 				"wifi.ap.ttl":               "300",
 				"wifi.sta.ttl":              "300",
 				"wifi.region":               "",
@@ -208,6 +228,24 @@ func TestWiFiModuleConfigure(t *testing.T) {
 			// Set parameters
 			for k, v := range tt.params {
 				sess.Env.Set(k, v)
+			}
+
+			// The "default configuration" case is the only one that reaches a
+			// real interface. By default wifi.interface is the sentinel, so
+			// Configure() fails at lookup and never touches hardware. When
+			// BETTERCAP_TEST_IFACE opts in, exercise the real path instead -
+			// but never against the host's primary interface, and only as root.
+			if tt.name == "default configuration" && os.Getenv("BETTERCAP_TEST_IFACE") != "" {
+				if def, _ := network.FindInterface(""); def != nil && def.Name() == testInterface() {
+					t.Skipf("refusing to run against the primary interface %q", testInterface())
+				}
+				if os.Geteuid() != 0 {
+					t.Skip("BETTERCAP_TEST_IFACE set but not root; monitor mode needs root")
+				}
+				if err := mod.Configure(); err != nil {
+					t.Logf("Configure on %s returned: %v", testInterface(), err)
+				}
+				return
 			}
 
 			err := mod.Configure()
