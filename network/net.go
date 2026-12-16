@@ -120,30 +120,44 @@ func ParseTargets(targets string, aliasMap *data.UnsortedKV) (ips []net.IP, macs
 		macs = append(macs, hw)
 		targets = strings.Replace(targets, mac, "", -1)
 	}
-	targets = strings.Trim(targets, ", ")
 
 	// fmt.Printf("targets=%s macs=%#v\n", targets, macs)
 
-	// check and resolve aliases
-	for _, targetAlias := range aliasParser.FindAllString(targets, -1) {
+	// check and resolve aliases, removing each one as a whole word so that an
+	// alias which is a prefix of another one doesn't break the latter
+	var aliasErr error
+	targets = aliasParser.ReplaceAllStringFunc(targets, func(targetAlias string) string {
+		if aliasErr != nil {
+			return targetAlias
+		}
 		found := false
 		aliasMap.Each(func(mac, alias string) bool {
 			if alias == targetAlias {
 				if hw, err := net.ParseMAC(mac); err == nil {
 					macs = append(macs, hw)
-					targets = strings.Replace(targets, targetAlias, "", -1)
 					found = true
 					return true
 				}
 			}
 			return false
 		})
-
 		if !found {
-			return nil, nil, fmt.Errorf("could not resolve alias %s", targetAlias)
+			aliasErr = fmt.Errorf("could not resolve alias %s", targetAlias)
+		}
+		return ""
+	})
+	if aliasErr != nil {
+		return nil, nil, aliasErr
+	}
+
+	// drop the list entries left empty by the removed MACs and aliases
+	var rest []string
+	for _, target := range strings.Split(targets, ",") {
+		if target = strings.TrimSpace(target); target != "" {
+			rest = append(rest, target)
 		}
 	}
-	targets = strings.Trim(targets, ", ")
+	targets = strings.Join(rest, ", ")
 
 	// parse what's left
 	if targets != "" {
