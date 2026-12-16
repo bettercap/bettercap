@@ -27,3 +27,16 @@ func (mod *WiFiModule) unmanageNetworkManager(iface string) {
 		mod.Warning("could not release %s from NetworkManager: %v", iface, err)
 	}
 }
+
+// remanageNetworkManager hands an interface back to NetworkManager, best
+// effort. It is the counterpart of unmanageNetworkManager and is called on
+// teardown so the card can reconnect normally instead of being left down and
+// unmanaged until a reboot.
+func (mod *WiFiModule) remanageNetworkManager(iface string) {
+	if !core.HasBinary("nmcli") {
+		return
+	}
+	if err := mod.execLog("nmcli", "device", "set", iface, "managed", "yes"); err != nil {
+		mod.Debug("could not hand %s back to NetworkManager: %v", iface, err)
+	}
+}

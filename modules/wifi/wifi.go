@@ -1002,6 +1002,12 @@ func (mod *WiFiModule) Stop() error {
 func (mod *WiFiModule) stopLocked() error {
 	mod.SetPrompt(session.DefaultPromptMonitor)
 	mod.usbMonitor = nil
+	// make sure a running bruteforce and its interface artifacts (IBSS shadow,
+	// active monitor, swapped MAC, NetworkManager state) are torn down on any
+	// module stop, including the SIGINT/SIGTERM path through session.Close().
+	// stopRawBruteforce is a no-op when the raw backend was never set up.
+	mod.bruteforce.running.Store(false)
+	mod.stopRawBruteforce()
 	if err := mod.SetRunning(false, nil); err != nil {
 		mod.closeCaptureLocked()
 		return err

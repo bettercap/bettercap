@@ -56,6 +56,7 @@ func (mod *WiFiModule) setupActiveMonitor(phy string) (string, error) {
 func (mod *WiFiModule) teardownActiveMonitor() {
 	mod.execLog("ip", "link", "set", activeMonName, "down")
 	mod.execLog("iw", "dev", activeMonName, "del")
+	mod.remanageNetworkManager(activeMonName)
 }
 
 // setupIBSSShadow creates the IBSS shadow interface on the same phy as the

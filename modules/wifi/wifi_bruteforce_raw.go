@@ -212,7 +212,13 @@ func (mod *WiFiModule) startRawReader() {
 
 // stopRawBruteforce releases the monitor handle used by the raw backend.
 func (mod *WiFiModule) stopRawBruteforce() {
+	// nothing to tear down if the raw backend was never set up (e.g. this is
+	// a plain recon stop); the transport is the marker that it was.
+	if mod.rawTransport == nil {
+		return
+	}
 	mod.bruteforce.rawOnce.Do(func() {
+		ifName := mod.iface.Name()
 		if mod.ibssShadow {
 			mod.teardownIBSSShadow()
 			mod.ibssShadow = false
@@ -221,9 +227,14 @@ func (mod *WiFiModule) stopRawBruteforce() {
 			mod.teardownActiveMonitor()
 			mod.activeMon = false
 		}
+		// hand the interface back to NetworkManager so it reconnects instead
+		// of being left down/unmanaged (and, for IBSS, with the restored MAC).
+		mod.remanageNetworkManager(ifName)
 		if mod.handle != nil {
 			mod.handle.Close()
+			mod.handle = nil
 		}
+		mod.rawTransport = nil
 	})
 }
 
