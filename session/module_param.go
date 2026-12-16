@@ -127,27 +127,8 @@ func (p ModuleParam) parse(s *Session, v string) string {
 			name := m[1]
 			if iface, err := net.InterfaceByName(name); err == nil {
 				if addrs, err := iface.Addrs(); err == nil {
-					var ipv4, ipv6 *net.IP
-					// get first ipv4 and ipv6 addresses
-					for _, addr := range addrs {
-						if ipv4 == nil {
-							if ipv4Addr := addr.(*net.IPNet).IP.To4(); ipv4Addr != nil {
-								ipv4 = &ipv4Addr
-							}
-						} else if ipv6 == nil {
-							if ipv6Addr := addr.(*net.IPNet).IP.To16(); ipv6Addr != nil {
-								ipv6 = &ipv6Addr
-							}
-						} else {
-							break
-						}
-					}
-
-					// prioritize ipv4, fallback on ipv6 if assigned
-					if ipv4 != nil {
-						v = ipv4.String()
-					} else if ipv6 != nil {
-						v = ipv6.String()
+					if addr := ifaceAddress(addrs); addr != "" {
+						v = addr
 					}
 				}
 			}
@@ -155,6 +136,34 @@ func (p ModuleParam) parse(s *Session, v string) string {
 	}
 	return v
 
+}
+
+// ifaceAddress returns the first IPv4 address in addrs, or the first IPv6
+// address if there is no IPv4 one, or an empty string if there are neither.
+func ifaceAddress(addrs []net.Addr) string {
+	var ipv4, ipv6 net.IP
+	// get first ipv4 and ipv6 addresses
+	for _, addr := range addrs {
+		ipNet, ok := addr.(*net.IPNet)
+		if !ok {
+			continue
+		}
+		if ip4 := ipNet.IP.To4(); ip4 != nil {
+			if ipv4 == nil {
+				ipv4 = ip4
+			}
+		} else if ipv6 == nil {
+			ipv6 = ipNet.IP
+		}
+	}
+
+	// prioritize ipv4, fallback on ipv6 if assigned
+	if ipv4 != nil {
+		return ipv4.String()
+	} else if ipv6 != nil {
+		return ipv6.String()
+	}
+	return ""
 }
 
 func (p ModuleParam) getUnlocked(s *Session) string {
