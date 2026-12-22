@@ -3,6 +3,7 @@ package wifi
 import (
 	"bytes"
 	"net"
+	"os"
 	"regexp"
 	"testing"
 	"time"
@@ -13,13 +14,32 @@ import (
 	"github.com/evilsocket/islazy/data"
 )
 
+// sentinelTestIface is a name that cannot resolve to a real network interface,
+// so Configure() fails cleanly at interface lookup without opening a radio or
+// touching NetworkManager.
+const sentinelTestIface = "bettercap-test-noiface"
+
+// testInterface is the interface name that hardware-touching wifi tests use.
+// By default it is the sentinel above, so a plain `go test` never opens a radio
+// and can never disturb the host's wifi (this is what previously put the real
+// wlan0 into monitor mode). Set BETTERCAP_TEST_IFACE to a dedicated,
+// monitor-capable adapter (e.g. wlan1) to exercise the real Configure path
+// against that adapter; that path needs root and will leave the adapter in
+// monitor mode / unmanaged.
+func testInterface() string {
+	if v := os.Getenv("BETTERCAP_TEST_IFACE"); v != "" {
+		return v
+	}
+	return sentinelTestIface
+}
+
 // Create a mock session for testing
 func createMockSession() *session.Session {
 	// Create interface
 	iface := &network.Endpoint{
 		IpAddress: "192.168.1.100",
 		HwAddress: "aa:bb:cc:dd:ee:ff",
-		Hostname:  "wlan0",
+		Hostname:  testInterface(),
 	}
 	iface.SetIP("192.168.1.100")
 	iface.SetBits(24)
@@ -129,6 +149,13 @@ func TestNewWiFiModule(t *testing.T) {
 	// Check handlers
 	handlers := mod.Handlers()
 	expectedHandlers := []string{
+		"wifi.radio.show",
+		"wifi.radio.info",
+		"wifi.radio.channel [CHANNEL]",
+		"wifi.radio.txpower [DBM|auto]",
+		"wifi.radio.read",
+		"wifi.radio.probe",
+		"wifi.radio.write HEX",
 		"wifi.recon on",
 		"wifi.recon off",
 		"wifi.clear",
@@ -147,6 +174,7 @@ func TestNewWiFiModule(t *testing.T) {
 		"wifi.fake_auth bssid client",
 		"wifi.bruteforce on",
 		"wifi.bruteforce off",
+		"wifi.saenguine MODE|TARGET",
 		"wifi.rogue on",
 		"wifi.rogue off",
 		"wifi.rogue show",
@@ -169,7 +197,7 @@ func TestWiFiModuleConfigure(t *testing.T) {
 		{
 			name: "default configuration",
 			params: map[string]string{
-				"wifi.interface":            "",
+				"wifi.interface":            testInterface(),
 				"wifi.ap.ttl":               "300",
 				"wifi.sta.ttl":              "300",
 				"wifi.region":               "",
@@ -209,6 +237,24 @@ func TestWiFiModuleConfigure(t *testing.T) {
 				sess.Env.Set(k, v)
 			}
 
+			// The "default configuration" case is the only one that reaches a
+			// real interface. By default wifi.interface is the sentinel, so
+			// Configure() fails at lookup and never touches hardware. When
+			// BETTERCAP_TEST_IFACE opts in, exercise the real path instead -
+			// but never against the host's primary interface, and only as root.
+			if tt.name == "default configuration" && os.Getenv("BETTERCAP_TEST_IFACE") != "" {
+				if def, _ := network.FindInterface(""); def != nil && def.Name() == testInterface() {
+					t.Skipf("refusing to run against the primary interface %q", testInterface())
+				}
+				if os.Geteuid() != 0 {
+					t.Skip("BETTERCAP_TEST_IFACE set but not root; monitor mode needs root")
+				}
+				if err := mod.Configure(); err != nil {
+					t.Logf("Configure on %s returned: %v", testInterface(), err)
+				}
+				return
+			}
+
 			err := mod.Configure()
 
 			if tt.expectErr && err == nil {
@@ -226,7 +272,7 @@ func TestWiFiModuleFrequencies(t *testing.T) {
 
 	// Test setting frequencies
 	freqs := []int{2412, 2437, 2462, 5180, 5200} // Channels 1, 6, 11, 36, 40
-	mod.setFrequencies(freqs)
+	mod.setFrequenciesLocked(freqs)
 
 	if len(mod.frequencies) != len(freqs) {
 		t.Errorf("expected %d frequencies, got %d", len(freqs), len(mod.frequencies))
@@ -391,8 +437,11 @@ func TestWiFiModuleShow(t *testing.T) {
 		t.Fatal("Show handler not found")
 	}
 
-	// Skip actual execution as it requires UI components
-	t.Log("Show handler found, skipping execution due to UI dependencies")
+	mod.iface = nil
+	sess.Env.Set("wifi.interface", "usb:0000:1234")
+	if err := mod.Show(); err != nil || mod.handle != nil || mod.radio != nil {
+		t.Fatalf("display opened hardware: %v", err)
+	}
 }
 
 func TestWiFiModuleShowWPS(t *testing.T) {
@@ -619,7 +668,7 @@ func BenchmarkWiFiModuleSetFrequencies(b *testing.B) {
 	b.ResetTimer()
 
 	for i := 0; i < b.N; i++ {
-		mod.setFrequencies(freqs)
+		mod.setFrequenciesLocked(freqs)
 	}
 }
 

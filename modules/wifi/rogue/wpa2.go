@@ -300,10 +300,10 @@ func (ap *RogueAP) wpa2Decrypt(from net.HardwareAddr, dot11 *layers.Dot11) ([]by
 		return nil, false
 	}
 
-	aad := wpa.CCMPAAD(true, false, true, byte(dot11.Type)<<2, dot11.Address1, dot11.Address2, dot11.Address3, qos, priority)
-	nonce := wpa.CCMPNonce(priority, dot11.Address2, pn)
+	aad := wpa.CCMPBuildAAD(true, false, true, byte(dot11.Type)<<2, dot11.Address1, dot11.Address2, dot11.Address3, qos, priority)
+	nonce := wpa.CCMPBuildNonce(priority, dot11.Address2, pn)
 
-	plain, err := wpa.CCMPDecrypt(ccmpTK(cl.w2.ptk), nonce, aad, payload[wpa.CCMPHeaderLen:len(payload)-8], payload[len(payload)-8:])
+	plain, err := wpa.CCMPDecryptPayload(ccmpTK(cl.w2.ptk), nonce, aad, payload[wpa.CCMPHeaderLen:len(payload)-8], payload[len(payload)-8:])
 	if err != nil {
 		ap.debug("could not decrypt from %s: %v", from, err)
 		return nil, false
@@ -325,7 +325,7 @@ func (ap *RogueAP) wpa2EncryptToClient(client net.HardwareAddr, src net.Hardware
 
 	ap.mu.Lock()
 	var key []byte
-	var keyID int
+	var keyID byte
 	var pn uint64
 	if broadcast {
 		key, keyID, pn = ap.gtk, 1, ap.gtkPN
@@ -341,9 +341,9 @@ func (ap *RogueAP) wpa2EncryptToClient(client net.HardwareAddr, src net.Hardware
 	}
 	ap.mu.Unlock()
 
-	aad := wpa.CCMPAAD(true, true, false, 0x08, client, ap.cfg.BSSID, src, false, 0)
-	nonce := wpa.CCMPNonce(0, ap.cfg.BSSID, pn)
-	ct, mic, err := wpa.CCMPEncrypt(key, nonce, aad, body)
+	aad := wpa.CCMPBuildAAD(true, true, false, 0x08, client, ap.cfg.BSSID, src, false, 0)
+	nonce := wpa.CCMPBuildNonce(0, ap.cfg.BSSID, pn)
+	ct, mic, err := wpa.CCMPEncryptPayload(key, nonce, aad, body)
 	if err != nil {
 		return err, nil
 	}

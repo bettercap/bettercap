@@ -1,48 +1,44 @@
 package wifi
 
 import (
+	"context"
 	"net"
-	"strings"
 	"time"
 
 	"github.com/bettercap/bettercap/v2/network"
 )
 
 func (mod *WiFiModule) isInterfaceConnected() bool {
-	// check by index and not by MAC address: the MAC can legitimately
-	// change (NetworkManager randomization, IBSS shadow alignment), while
-	// the interface index only disappears when the device really is gone
-	_, err := net.InterfaceByIndex(mod.iface.Index)
-	return err == nil
-}
+	if mod.radio != nil {
+		return mod.radio.Healthy()
+	}
 
-func (mod *WiFiModule) hopUnlocked(channel int) (mustStop bool) {
-	// mod.Debug("hopping on channel %d", channel)
-
-	if network.GetInterfaceLiveChannel(mod.iface.Name()) == channel {
-		// already there (e.g. pinned by another vif on the same phy)
-		mod.State.Store("channel", channel)
-		network.SetInterfaceCurrentChannel(mod.iface.Name(), channel)
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		mod.Error("error while enumerating interfaces: %s", err)
 		return false
 	}
 
-	err := network.SetInterfaceChannel(mod.iface.Name(), channel)
-	if err != nil && strings.Contains(err.Error(), "busy") {
-		// a managed interface that is up holds the channel context and
-		// refuses changes (EBUSY): take it down and retry, forcing monitor
-		// mode as a last resort
-		mod.Debug("hop to channel %d failed (%v), deactivating %s and retrying", channel, err, mod.iface.Name())
-		if network.DeactivateInterface(mod.iface.Name()) == nil {
-			err = network.SetInterfaceChannel(mod.iface.Name(), channel)
-		}
-		if err != nil && network.ForceMonitorMode(mod.iface.Name()) == nil {
-			err = network.SetInterfaceChannel(mod.iface.Name(), channel)
+	for _, iface := range ifaces {
+		if mod.iface.HwAddress == network.NormalizeMac(iface.HardwareAddr.String()) {
+			return true
 		}
 	}
 
-	if err != nil {
+	return false
+}
+
+func (mod *WiFiModule) hopUnlocked(channel int) (mustStop bool) {
+	return mod.tuneUnlocked(channel, mod.radio.SetChannel)
+}
+
+func (mod *WiFiModule) tuneUnlocked(channel int, tune func(int) error) (mustStop bool) {
+	// mod.Debug("hopping on channel %d", channel)
+
+	if err := tune(channel); err != nil {
+		mod.State.Store("channel", network.NO_CHANNEL)
 		// check if the device has been disconnected
-		if mod.isInterfaceConnected() == false {
+		if !mod.radio.Healthy() {
 			mod.Error("interface %s disconnected, stopping module", mod.iface.Name())
 			mustStop = true
 		} else {
@@ -63,13 +59,6 @@ func (mod *WiFiModule) hopUnlocked(channel int) (mustStop bool) {
 	return
 }
 
-func (mod *WiFiModule) hop(channel int) (mustStop bool) {
-	mod.chanLock.Lock()
-	defer mod.chanLock.Unlock()
-
-	return mod.hopUnlocked(channel)
-}
-
 func (mod *WiFiModule) onChannel(channel int, cb func()) {
 	mod.chanLock.Lock()
 	defer mod.chanLock.Unlock()
@@ -84,46 +73,78 @@ func (mod *WiFiModule) onChannel(channel int, cb func()) {
 	mod.stickChan = prev
 }
 
-func (mod *WiFiModule) channelHopper() {
-	mod.reads.Add(1)
-	defer mod.reads.Done()
+func (mod *WiFiModule) notifyHopper() {
+	if !mod.Running() {
+		return
+	}
+	// Coalesce changes while the hopper is busy.
+	select {
+	case mod.hopChanges <- true:
+	default:
+	}
+}
 
-	mod.Info("channel hopper started.")
+func (mod *WiFiModule) hopNext(index int) (next int, delay time.Duration, stop bool) {
+	mod.chanLock.Lock()
+	defer mod.chanLock.Unlock()
 
-	for mod.Running() {
-		delay := mod.hopPeriod
-		// if we have both 2.4 and 5ghz capabilities, we have
-		// more channels, therefore we need to increase the time
-		// we hop on each one otherwise me lose information
-		if len(mod.frequencies) > 14 {
-			delay = delay * 2
+	n := len(mod.frequencies)
+	delay = mod.hopPeriod
+	if n == 0 {
+		return 0, delay, false
+	}
+	if n > 14 {
+		delay *= 2
+	}
+	index %= n
+	channel := mod.stickChan
+	if channel == 0 {
+		channel = network.Dot11Freq2Chan(mod.frequencies[index])
+	}
+	next = (index + 1) % n
+	if _, usb := mod.radio.(diagnosticRadio); usb {
+		if !mod.radio.Healthy() {
+			return next, delay, true
 		}
+		if current, _ := mod.State.Load("channel"); current == channel {
+			return next, delay, false
+		}
+	}
+	// A sweep only visits each channel briefly, so a radio with a lighter
+	// tuning path may use it. A pinned or selected channel is tuned in full.
+	tune := mod.radio.SetChannel
+	if hopper, ok := mod.radio.(network.ChannelHopper); ok && mod.stickChan == 0 && n > 1 {
+		tune = hopper.HopChannel
+	}
+	return next, delay, mod.tuneUnlocked(channel, tune)
+}
 
-		frequencies := mod.frequencies
+// Readers schedule this after returning from their loop. Stop joins those
+// readers, and a canceled context identifies an old session after a reopen.
+func (mod *WiFiModule) stopCaptureSession(ctx context.Context) {
+	mod.lifecycle.Lock()
+	defer mod.lifecycle.Unlock()
+	if ctx.Err() == nil {
+		_ = mod.stopLocked()
+	}
+}
 
-	loopCurrentChannels:
-		for _, frequency := range frequencies {
-			channel := network.Dot11Freq2Chan(frequency)
-			// stick to the access point channel as long as it's selected
-			// or as long as we're deauthing on it
-			if mod.stickChan != 0 {
-				channel = mod.stickChan
-			}
-
-			if stop := mod.hop(channel); stop {
-				mod.forcedStop()
-				return
-			}
-
-			select {
-			case <-mod.hopChanges:
-				mod.Debug("hop changed")
-				break loopCurrentChannels
-			case <-time.After(delay):
-				if !mod.Running() {
-					return
-				}
-			}
+func (mod *WiFiModule) channelHopper(ctx context.Context) {
+	mod.Info("channel hopper started.")
+	index := 0
+	for ctx.Err() == nil && mod.Running() {
+		next, delay, stop := mod.hopNext(index)
+		if stop {
+			go mod.stopCaptureSession(ctx)
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-mod.hopChanges:
+			index = 0
+		case <-time.After(delay):
+			index = next
 		}
 	}
 }

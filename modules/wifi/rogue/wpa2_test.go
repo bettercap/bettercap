@@ -216,9 +216,9 @@ func TestWPA2FullHandshakeAndData(t *testing.T) {
 	// client to AP: protected ToDS data frame carrying a fake IPv4 payload
 	ipPayload := bytes.Repeat([]byte{0x45}, 20)
 	llc := append([]byte{0xaa, 0xaa, 0x03, 0, 0, 0, 0x08, 0x00}, ipPayload...)
-	aad := wpa.CCMPAAD(true, false, true, 0x08, testAPMAC, testCliMAC, testAPMAC, false, 0)
-	nonce := wpa.CCMPNonce(0, testCliMAC, 0)
-	ct, mic, err := wpa.CCMPEncrypt(ccmpTK(ptk), nonce, aad, llc)
+	aad := wpa.CCMPBuildAAD(true, false, true, 0x08, testAPMAC, testCliMAC, testAPMAC, false, 0)
+	nonce := wpa.CCMPBuildNonce(0, testCliMAC, 0)
+	ct, mic, err := wpa.CCMPEncryptPayload(ccmpTK(ptk), nonce, aad, llc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,10 +268,10 @@ func TestWPA2FullHandshakeAndData(t *testing.T) {
 			if !ok {
 				t.Fatal("bad CCMP header from the AP")
 			}
-			aad := wpa.CCMPAAD(true, true, false, 0x08, testCliMAC, testAPMAC, gwMAC, false, 0)
-			nonce := wpa.CCMPNonce(0, testAPMAC, pn)
+			aad := wpa.CCMPBuildAAD(true, true, false, 0x08, testCliMAC, testAPMAC, gwMAC, false, 0)
+			nonce := wpa.CCMPBuildNonce(0, testAPMAC, pn)
 			body := dot11.Payload
-			plain, err := wpa.CCMPDecrypt(ccmpTK(ptk), nonce, aad, body[wpa.CCMPHeaderLen:len(body)-8], body[len(body)-8:])
+			plain, err := wpa.CCMPDecryptPayload(ccmpTK(ptk), nonce, aad, body[wpa.CCMPHeaderLen:len(body)-8], body[len(body)-8:])
 			if err != nil {
 				t.Fatalf("could not decrypt AP frame: %v", err)
 			}
@@ -401,9 +401,9 @@ func TestWPA2ClientServices(t *testing.T) {
 	// from the client, with Address3 as the L2 destination
 	sendProtected := func(a3 net.HardwareAddr, plain []byte) {
 		t.Helper()
-		aad := wpa.CCMPAAD(true, false, true, 0x08, testAPMAC, testCliMAC, a3, false, 0)
-		nonce := wpa.CCMPNonce(0, testCliMAC, 0)
-		ct, mic, err := wpa.CCMPEncrypt(ccmpTK(ptk), nonce, aad, plain)
+		aad := wpa.CCMPBuildAAD(true, false, true, 0x08, testAPMAC, testCliMAC, a3, false, 0)
+		nonce := wpa.CCMPBuildNonce(0, testCliMAC, 0)
+		ct, mic, err := wpa.CCMPEncryptPayload(ccmpTK(ptk), nonce, aad, plain)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -445,10 +445,10 @@ func TestWPA2ClientServices(t *testing.T) {
 				if !ok {
 					t.Fatalf("bad CCMP header in %s", what)
 				}
-				aad := wpa.CCMPAAD(true, true, false, 0x08, testCliMAC, testAPMAC, dot11.Address3, false, 0)
-				nonce := wpa.CCMPNonce(0, testAPMAC, pn)
+				aad := wpa.CCMPBuildAAD(true, true, false, 0x08, testCliMAC, testAPMAC, dot11.Address3, false, 0)
+				nonce := wpa.CCMPBuildNonce(0, testAPMAC, pn)
 				body := dot11.Payload
-				plain, err := wpa.CCMPDecrypt(ccmpTK(ptk), nonce, aad, body[wpa.CCMPHeaderLen:len(body)-8], body[len(body)-8:])
+				plain, err := wpa.CCMPDecryptPayload(ccmpTK(ptk), nonce, aad, body[wpa.CCMPHeaderLen:len(body)-8], body[len(body)-8:])
 				if err != nil {
 					t.Fatalf("could not decrypt %s: %v", what, err)
 				}

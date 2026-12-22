@@ -255,7 +255,13 @@ func (mod *WiFiModule) startRawReader(running func() bool) {
 
 // stopRawBruteforce releases the monitor handle used by the raw backend.
 func (mod *WiFiModule) stopRawBruteforce() {
+	// nothing to tear down if the raw backend was never set up (e.g. this is
+	// a plain recon stop); the transport is the marker that it was.
+	if mod.rawTransport == nil {
+		return
+	}
 	mod.bruteforce.rawOnce.Do(func() {
+		ifName := mod.iface.Name()
 		if mod.ibssShadow {
 			mod.teardownIBSSShadow()
 			mod.ibssShadow = false
@@ -264,9 +270,14 @@ func (mod *WiFiModule) stopRawBruteforce() {
 			mod.teardownActiveMonitor()
 			mod.activeMon = false
 		}
+		// hand the interface back to NetworkManager so it reconnects instead
+		// of being left down/unmanaged (and, for IBSS, with the restored MAC).
+		mod.remanageNetworkManager(ifName)
 		if mod.handle != nil {
 			mod.handle.Close()
+			mod.handle = nil
 		}
+		mod.rawTransport = nil
 	})
 }
 
@@ -278,8 +289,7 @@ func wifiBruteforceRaw(mod *WiFiModule, job bruteforceJob) (bool, error) {
 	}
 
 	// move the IBSS shadow to the target channel so the AP's frames get
-	// acknowledged by the hardware; no fixed cell BSSID, it must not
-	// collide with the target AP's one
+	// acknowledged by the hardware
 	if mod.ibssShadow {
 		if err := mod.joinIBSSShadow(job.raw.channel, nil); err != nil {
 			mod.Warning("could not join the IBSS shadow on channel %d: %v", job.raw.channel, err)

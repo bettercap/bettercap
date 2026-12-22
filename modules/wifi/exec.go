@@ -23,14 +23,20 @@ func (mod *WiFiModule) unmanageNetworkManager(iface string) {
 		mod.Debug("nmcli not found, NetworkManager might interfere with %s", iface)
 		return
 	}
-	out, err := core.Exec("nmcli", []string{"device", "set", iface, "managed", "no"})
-	if err != nil {
-		// NetworkManager does not track interfaces it does not manage (e.g.
-		// already in monitor mode): that is what we are asking for anyway
-		if strings.Contains(out, "not found") {
-			mod.Debug("NetworkManager already ignores %s", iface)
-			return
-		}
-		mod.Warning("could not release %s from NetworkManager: %v (out: %s)", iface, err, strings.TrimSpace(out))
+	if err := mod.execLog("nmcli", "device", "set", iface, "managed", "no"); err != nil {
+		mod.Warning("could not release %s from NetworkManager: %v", iface, err)
+	}
+}
+
+// remanageNetworkManager hands an interface back to NetworkManager, best
+// effort. It is the counterpart of unmanageNetworkManager and is called on
+// teardown so the card can reconnect normally instead of being left down and
+// unmanaged until a reboot.
+func (mod *WiFiModule) remanageNetworkManager(iface string) {
+	if !core.HasBinary("nmcli") {
+		return
+	}
+	if err := mod.execLog("nmcli", "device", "set", iface, "managed", "yes"); err != nil {
+		mod.Debug("could not hand %s back to NetworkManager: %v", iface, err)
 	}
 }

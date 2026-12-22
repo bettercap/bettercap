@@ -1,19 +1,34 @@
-//go:build !windows
-// +build !windows
+//go:build !freebsd && !openbsd && !netbsd
+// +build !freebsd,!openbsd,!netbsd
 
 package network
 
 import (
 	"encoding/json"
+	"strings"
 	"sync"
-	"time"
-
-	"github.com/bettercap/gatt"
 
 	"github.com/evilsocket/islazy/data"
+	"tinygo.org/x/bluetooth"
 )
 
-const BLEMacValidator = "([a-fA-F0-9]{1,2}:[a-fA-F0-9]{1,2}:[a-fA-F0-9]{1,2}:[a-fA-F0-9]{1,2}:[a-fA-F0-9]{1,2}:[a-fA-F0-9]{1,2})"
+// BLEMacValidator matches the address of a device: a MAC address on Linux, a
+// UUID on macOS.
+const BLEMacValidator = "([a-fA-F0-9:\\-]+)"
+
+// BLEUUIDValidator matches the short or long form of a characteristic or
+// service UUID, for instance 2a19 or 00002a19-0000-1000-8000-00805f9b34fb.
+const BLEUUIDValidator = "([a-fA-F0-9\\-]+)"
+
+// NormalizeBLEAddress normalizes a BLE device address. On Linux it is the MAC
+// address of the device, while on macOS CoreBluetooth identifies peripherals
+// by UUID, since it does not expose their real address.
+func NormalizeBLEAddress(address string) string {
+	if strings.ContainsRune(address, '-') {
+		return strings.ToLower(address)
+	}
+	return NormalizeMac(address)
+}
 
 type BLEDevNewCallback func(dev *BLEDevice)
 type BLEDevLostCallback func(dev *BLEDevice)
@@ -50,53 +65,53 @@ func (b *BLE) Get(id string) (dev *BLEDevice, found bool) {
 	b.RLock()
 	defer b.RUnlock()
 
-	dev, found = b.devices[id]
+	dev, found = b.devices[NormalizeBLEAddress(id)]
 	return
 }
 
-func (b *BLE) AddIfNew(id string, p gatt.Peripheral, a *gatt.Advertisement, rssi int) *BLEDevice {
+// AddIfNew adds a device to the list from its advertisement, or refreshes the
+// existing one if it was already seen. The device is returned in both cases.
+func (b *BLE) AddIfNew(scanResult bluetooth.ScanResult) *BLEDevice {
+	id := NormalizeBLEAddress(scanResult.Address.String())
+
 	b.Lock()
-	defer b.Unlock()
+	devAlias := b.aliases.GetOr(id, "")
+	dev, found := b.devices[id]
+	if !found {
+		dev = NewBLEDevice(scanResult, devAlias)
+		b.devices[id] = dev
+	} else {
+		dev.Update(scanResult, devAlias)
+	}
+	b.Unlock()
 
-	id = NormalizeMac(id)
-	alias := b.aliases.GetOr(id, "")
-	if dev, found := b.devices[id]; found {
-		dev.LastSeen = time.Now()
-		dev.RSSI = rssi
-		dev.Advertisement = a
-		if alias != "" {
-			dev.Alias = alias
-		}
-		return dev
+	// the callback is invoked without holding the lock, since it can reach
+	// back into the tracker
+	if !found && b.newCb != nil {
+		b.newCb(dev)
 	}
 
-	newDev := NewBLEDevice(p, a, rssi)
-	newDev.Alias = alias
-	b.devices[id] = newDev
-
-	if b.newCb != nil {
-		b.newCb(newDev)
-	}
-
-	return nil
+	return dev
 }
 
 func (b *BLE) Remove(id string) {
-	b.Lock()
-	defer b.Unlock()
+	id = NormalizeBLEAddress(id)
 
-	id = NormalizeMac(id)
-	if dev, found := b.devices[id]; found {
+	b.Lock()
+	dev, found := b.devices[id]
+	if found {
 		delete(b.devices, id)
-		if b.lostCb != nil {
-			b.lostCb(dev)
-		}
+	}
+	b.Unlock()
+
+	if found && b.lostCb != nil {
+		b.lostCb(dev)
 	}
 }
 
 func (b *BLE) Devices() (devices []*BLEDevice) {
-	b.Lock()
-	defer b.Unlock()
+	b.RLock()
+	defer b.RUnlock()
 
 	devices = make([]*BLEDevice, 0)
 	for _, dev := range b.devices {
@@ -106,14 +121,14 @@ func (b *BLE) Devices() (devices []*BLEDevice) {
 }
 
 func (b *BLE) NumDevices() int {
-	b.Lock()
-	defer b.Unlock()
+	b.RLock()
+	defer b.RUnlock()
 	return len(b.devices)
 }
 
 func (b *BLE) EachDevice(cb func(mac string, d *BLEDevice)) {
-	b.Lock()
-	defer b.Unlock()
+	b.RLock()
+	defer b.RUnlock()
 
 	for m, dev := range b.devices {
 		cb(m, dev)

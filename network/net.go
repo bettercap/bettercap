@@ -3,8 +3,10 @@ package network
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/bettercap/bettercap/v2/core"
@@ -118,30 +120,44 @@ func ParseTargets(targets string, aliasMap *data.UnsortedKV) (ips []net.IP, macs
 		macs = append(macs, hw)
 		targets = strings.Replace(targets, mac, "", -1)
 	}
-	targets = strings.Trim(targets, ", ")
 
 	// fmt.Printf("targets=%s macs=%#v\n", targets, macs)
 
-	// check and resolve aliases
-	for _, targetAlias := range aliasParser.FindAllString(targets, -1) {
+	// check and resolve aliases, removing each one as a whole word so that an
+	// alias which is a prefix of another one doesn't break the latter
+	var aliasErr error
+	targets = aliasParser.ReplaceAllStringFunc(targets, func(targetAlias string) string {
+		if aliasErr != nil {
+			return targetAlias
+		}
 		found := false
 		aliasMap.Each(func(mac, alias string) bool {
 			if alias == targetAlias {
 				if hw, err := net.ParseMAC(mac); err == nil {
 					macs = append(macs, hw)
-					targets = strings.Replace(targets, targetAlias, "", -1)
 					found = true
 					return true
 				}
 			}
 			return false
 		})
-
 		if !found {
-			return nil, nil, fmt.Errorf("could not resolve alias %s", targetAlias)
+			aliasErr = fmt.Errorf("could not resolve alias %s", targetAlias)
+		}
+		return ""
+	})
+	if aliasErr != nil {
+		return nil, nil, aliasErr
+	}
+
+	// drop the list entries left empty by the removed MACs and aliases
+	var rest []string
+	for _, target := range strings.Split(targets, ",") {
+		if target = strings.TrimSpace(target); target != "" {
+			rest = append(rest, target)
 		}
 	}
-	targets = strings.Trim(targets, ", ")
+	targets = strings.Join(rest, ", ")
 
 	// parse what's left
 	if targets != "" {
@@ -191,6 +207,7 @@ func buildEndpointFromInterface(iface net.Interface) (*Endpoint, error) {
 	ifName := getInterfaceName(iface)
 
 	e := NewEndpointNoResolve(MonitorModeAddress, iface.HardwareAddr.String(), ifName, 0)
+	e.IfName = ifName
 
 	e.Index = iface.Index
 
@@ -312,18 +329,40 @@ func DeactivateInterface(name string) error {
 }
 
 func SetInterfaceTxPower(name string, txpower int) error {
-	if core.HasBinary("iw") {
-		Debug("SetInterfaceTxPower(%s, %d) iw based", name, txpower)
-		if _, err := core.Exec("iw", []string{"dev", name, "set", "txpower", "fixed", fmt.Sprintf("%d", txpower)}); err != nil {
-			return err
+	return setInterfaceTxPower(name, &txpower)
+}
+
+func setInterfaceTxPower(name string, dbm *int) error {
+	var program string
+	var args []string
+	switch {
+	case core.HasBinary("iw"):
+		program = "iw"
+		args = []string{"dev", name, "set", "txpower"}
+		if dbm == nil {
+			args = append(args, "auto")
+		} else {
+			if *dbm < math.MinInt32/100 || *dbm > math.MaxInt32/100 {
+				return fmt.Errorf("TX power %d dBm exceeds the iw mBm range", *dbm)
+			}
+			args = append(args, "fixed", strconv.Itoa(*dbm*100))
 		}
-	} else if core.HasBinary("iwconfig") {
-		Debug("SetInterfaceTxPower(%s, %d) iwconfig based", name, txpower)
-		if out, err := core.Exec("iwconfig", []string{name, "txpower", fmt.Sprintf("%d", txpower)}); err != nil {
-			return err
-		} else if out != "" {
-			return fmt.Errorf("unexpected output while setting txpower to %d for interface %s: %s", txpower, name, out)
+	case core.HasBinary("iwconfig"):
+		program = "iwconfig"
+		value := "auto"
+		if dbm != nil {
+			value = strconv.Itoa(*dbm)
 		}
+		args = []string{name, "txpower", value}
+	default:
+		return fmt.Errorf("kernel TX power control requires iw or iwconfig: %w", errors.ErrUnsupported)
+	}
+	out, err := core.Exec(program, args)
+	if err != nil {
+		return fmt.Errorf("%s: %s: %w", program, out, err)
+	}
+	if out != "" && program == "iwconfig" {
+		return fmt.Errorf("unexpected output while setting txpower for %s: %s", name, out)
 	}
 	return nil
 }

@@ -86,13 +86,13 @@ func (mod *WiFiModule) startDeauth(target string) error {
 		mod.deauthSkip = deauthSkip
 	}
 
-	// if not already running, temporarily enable the pcap handle
-	// for packet injection
+	mod.lifecycle.Lock()
+	defer mod.lifecycle.Unlock()
 	if !mod.Running() {
-		if err := mod.Configure(); err != nil {
-			return err
-		}
-		defer mod.handle.Close()
+		return errNoRecon
+	}
+	if err := mod.requiresInjection("wifi.deauth"); err != nil {
+		return err
 	}
 
 	toDeauth := mod.deauthFlowsFor(selector)

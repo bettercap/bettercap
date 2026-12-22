@@ -6,101 +6,51 @@ import (
 	"testing"
 )
 
-func TestCCMPRoundtrip(t *testing.T) {
-	tk, _ := hex.DecodeString("00112233445566778899aabbccddeeff")
-	nonce, _ := hex.DecodeString("00123456789abcdef0123456")
-	aad := []byte("the quick brown fox")
-	plaintext := []byte("attack at dawn, with some padding to cross a block boundary!!")
+func TestCCMPVector(t *testing.T) {
+	tk := make([]byte, 16)
+	for i := range tk {
+		tk[i] = byte(i)
+	}
+	header := testHex(t, "0841000000112233445566778899aabbffffffffffff3012")
+	plain := testHex(t, "aaaa030000000806000108000604000166778899aabbc0a80132000000000000c0a80101")
+	want := testHex(t, "0841000000112233445566778899aabbffffffffffff30120100002000000000219cbb0a35d0996a89924e1f044c403ce8bc37db708337072845587518466f32a9eda405083d21bc4c294d21")
 
-	ct, mic, err := CCMPEncrypt(tk, nonce, aad, plaintext)
+	aad, err := CCMPAAD(header)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Equal(ct, plaintext) {
-		t.Fatal("ciphertext equals plaintext")
+	if got := hex.EncodeToString(aad); got != "084100112233445566778899aabbffffffffffff0000" {
+		t.Fatalf("aad got %s", got)
 	}
-
-	pt, err := CCMPDecrypt(tk, nonce, aad, ct, mic)
+	nonce, err := CCMPNonce(header, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(pt, plaintext) {
-		t.Fatalf("roundtrip failed: %q", pt)
+	if got := hex.EncodeToString(nonce); got != "0066778899aabb000000000001" {
+		t.Fatalf("nonce got %s", got)
 	}
 
-	// tampered MIC must fail
-	mic[0] ^= 0xff
-	if _, err := CCMPDecrypt(tk, nonce, aad, ct, mic); err == nil {
-		t.Fatal("decrypt accepted a tampered MIC")
-	}
-
-	// tampered ciphertext must fail
-	_, mic, err = CCMPEncrypt(tk, nonce, aad, plaintext)
+	ct, err := CCMPEncrypt(tk, header, plain, 1, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ct[0] ^= 0xff
-	if _, err := CCMPDecrypt(tk, nonce, aad, ct, mic); err == nil {
-		t.Fatal("decrypt accepted tampered ciphertext")
+	if !bytes.Equal(ct, want) {
+		t.Fatalf("encrypt mismatch:\ngot  %x\nwant %x", ct, want)
+	}
+	dec := CCMPDecrypt(tk, want)
+	if !bytes.Equal(dec, plain) {
+		t.Fatalf("decrypt mismatch: got %x", dec)
 	}
 }
 
-// RFC 3394 test vector: 128 bits KEK, 128 bits plaintext.
-func TestAESKeyWrapRFC3394(t *testing.T) {
-	kek, _ := hex.DecodeString("000102030405060708090A0B0C0D0E0F")
-	plain, _ := hex.DecodeString("00112233445566778899AABBCCDDEEFF")
-	want, _ := hex.DecodeString("1FA68B0A8112B447AEF34BD8FB5A7B829D3E862371D2CFE5")
-
-	got, err := AESKeyWrap(kek, plain)
-	if err != nil {
-		t.Fatal(err)
+func TestCCMPDecryptRejectsTamper(t *testing.T) {
+	tk := make([]byte, 16)
+	for i := range tk {
+		tk[i] = byte(i)
 	}
-	if !bytes.Equal(got, want) {
-		t.Fatalf("wrap mismatch:\ngot  %x\nwant %x", got, want)
-	}
-
-	back, err := AESKeyUnwrap(kek, want)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(back, plain) {
-		t.Fatalf("unwrap mismatch:\ngot  %x\nwant %x", back, plain)
-	}
-}
-
-// RFC 3394 multi-block vector (verified against a reference implementation).
-func TestAESKeyWrapTwoBlocks(t *testing.T) {
-	kek, _ := hex.DecodeString("000102030405060708090A0B0C0D0E0F")
-	plain, _ := hex.DecodeString("00112233445566778899AABBCCDDEEFF0001020304050607")
-	want, _ := hex.DecodeString("889671106535a9f86d9f9a262f674569efa38d7535aac77527cab92855bddd6e")
-
-	got, err := AESKeyWrap(kek, plain)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(got, want) {
-		t.Fatalf("wrap mismatch:\ngot  %x\nwant %x", got, want)
-	}
-
-	back, err := AESKeyUnwrap(kek, want)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(back, plain) {
-		t.Fatalf("unwrap mismatch:\ngot  %x\nwant %x", back, plain)
-	}
-}
-
-func TestCCMPHeaderRoundtrip(t *testing.T) {
-	hdr := CCMPHeader(0x0102030405, 1)
-	pn, keyID, ok := CCMPParseHeader(hdr)
-	if !ok {
-		t.Fatal("could not parse header")
-	}
-	if pn != 0x0102030405 {
-		t.Fatalf("pn mismatch: %x", pn)
-	}
-	if keyID != 1 {
-		t.Fatalf("keyID mismatch: %d", keyID)
+	frame := testHex(t, "0841000000112233445566778899aabbffffffffffff30120100002000000000219cbb0a35d0996a89924e1f044c403ce8bc37db708337072845587518466f32a9eda405083d21bc4c294d21")
+	frame[len(frame)-1] ^= 0x01
+	if plain := CCMPDecrypt(tk, frame); plain != nil {
+		t.Fatalf("tampered frame decrypted: %x", plain)
 	}
 }

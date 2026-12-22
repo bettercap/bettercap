@@ -327,6 +327,15 @@ func (mod *WiFiModule) startBruteforce() (err error) {
 	mod.bruteforce.done.Store(0)
 	mod.bruteforce.startTime = time.Now()
 
+	// Mark the module as running so a SIGINT/SIGTERM (session.Close) or an
+	// explicit stop reaches stopLocked and tears the interface back down.
+	// recon and bruteforce are mutually exclusive (see the errRecon guard), so
+	// this never races a running recon.
+	if err := mod.SetRunning(true, nil); err != nil {
+		mod.stopRawBruteforce()
+		return err
+	}
+
 	mod.Info("bruteforce running ...")
 
 	go func() {
@@ -360,6 +369,9 @@ func (mod *WiFiModule) startBruteforce() (err error) {
 		if mod.bruteforce.backend == bruteforceBackendRaw {
 			mod.stopRawBruteforce()
 		}
+		// clear the module running flag set at start (best effort: it may
+		// already be clear if a concurrent Stop got here first).
+		mod.SetRunning(false, nil)
 
 		if mod.bruteforce.done.Load() == mod.bruteforce.todo {
 			mod.Info("bruteforcing completed")
@@ -383,6 +395,8 @@ func (mod *WiFiModule) stopBruteforce() error {
 	if mod.bruteforce.backend == bruteforceBackendRaw {
 		mod.stopRawBruteforce()
 	}
+
+	mod.SetRunning(false, nil)
 
 	return nil
 }

@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	// eapolVersion is the EAPOL protocol version we advertise (2 for RSN).
+	// eapolVersion is the EAPOL protocol version we advertise.
 	eapolVersion = 2
 	// eapolKeyFrameLen is the length of the EAPOL-Key descriptor body,
 	// without the key data (same as gopacket's internal constant).
@@ -88,7 +88,6 @@ func BuildEAPOLM3(m1 *layers.EAPOLKey, micVersion int, replay uint64, keyData []
 		EncryptedKeyData:     keyData,
 	}
 
-	// serialize with a zeroed MIC, compute the MIC, fill it in
 	pdu, err := eapolKeyPDU(m3)
 	if err != nil {
 		return nil, err
@@ -98,7 +97,6 @@ func BuildEAPOLM3(m1 *layers.EAPOLKey, micVersion int, replay uint64, keyData []
 		return nil, err
 	}
 	copy(pdu[micOffset:micOffset+16], mic)
-
 	return pdu, nil
 }
 
@@ -118,7 +116,6 @@ func BuildEAPOLM4(m3 *layers.EAPOLKey, micVersion int, kck [16]byte) ([]byte, er
 		MIC:                  make([]byte, 16),
 	}
 
-	// serialize with a zeroed MIC, compute the MIC, fill it in
 	pdu, err := eapolKeyPDU(m4)
 	if err != nil {
 		return nil, err
@@ -128,7 +125,6 @@ func BuildEAPOLM4(m3 *layers.EAPOLKey, micVersion int, kck [16]byte) ([]byte, er
 		return nil, err
 	}
 	copy(pdu[micOffset:micOffset+16], mic)
-
 	return pdu, nil
 }
 

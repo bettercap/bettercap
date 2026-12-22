@@ -21,6 +21,15 @@ import (
 	"github.com/gopacket/gopacket"
 )
 
+func (mod *WiFiModule) radioChannel() int {
+	if current, ok := mod.State.Load("channel"); ok {
+		if ch, ok := current.(int); ok && ch > 0 {
+			return ch
+		}
+	}
+	return 0
+}
+
 func (mod *WiFiModule) startRogue() error {
 	if mod.Running() {
 		return errRecon
@@ -322,34 +331,37 @@ func (mod *WiFiModule) startRogue() error {
 
 	// resolve the interface early and normalize it: Configure must find it
 	// already in monitor mode, otherwise libpcap creates its own monitor
-	// vif which would pin the phy channel
+	// vif which would pin the phy channel. Userland USB radios (usbN) have no
+	// OS interface to prepare: Configure claims and starts them directly.
 	if err, ifName := mod.StringParam("wifi.interface"); err != nil {
 		return err
 	} else {
 		if ifName == "" {
 			ifName = mod.Session.Interface.Name()
 		}
-		mod.unmanageNetworkManager(ifName)
+		if !network.IsUserlandSpec(ifName) {
+			mod.unmanageNetworkManager(ifName)
 
-		// clients of the rogue AP need their frames ACKed at the PHY level:
-		// prefer a native active monitor interface when the phy supports it
-		if phy := network.InterfacePhy(ifName); network.SupportsActiveMonitor(phy) {
-			mod.Info("creating active monitor interface ...")
-			if vif, verr := mod.setupActiveMonitor(phy); verr != nil {
-				mod.Warning("could not create an active monitor interface: %v", verr)
-			} else {
-				// remember what the vif replaces: cleanup restores it, or the
-				// next start would target the now-deleted interface
-				mod.rogue.origIfaceName = ifName
-				mod.rogue.origIface = mod.iface
-				mod.Session.Env.Set("wifi.interface", vif)
-				mod.activeMon = true
+			// clients of the rogue AP need their frames ACKed at the PHY level:
+			// prefer a native active monitor interface when the phy supports it
+			if phy := network.InterfacePhy(ifName); network.SupportsActiveMonitor(phy) {
+				mod.Info("creating active monitor interface ...")
+				if vif, verr := mod.setupActiveMonitor(phy); verr != nil {
+					mod.Warning("could not create an active monitor interface: %v", verr)
+				} else {
+					// remember what the vif replaces: cleanup restores it, or the
+					// next start would target the now-deleted interface
+					mod.rogue.origIfaceName = ifName
+					mod.rogue.origIface = mod.iface
+					mod.Session.Env.Set("wifi.interface", vif)
+					mod.activeMon = true
+				}
 			}
-		}
 
-		if out, _ := core.Exec("iw", []string{"dev", ifName, "info"}); !mod.activeMon && !strings.Contains(out, "type monitor") {
-			if err := network.ForceMonitorMode(ifName); err != nil {
-				return fmt.Errorf("could not set %s in monitor mode: %v", ifName, err)
+			if out, _ := core.Exec("iw", []string{"dev", ifName, "info"}); !mod.activeMon && !strings.Contains(out, "type monitor") {
+				if err := network.ForceMonitorMode(ifName); err != nil {
+					return fmt.Errorf("could not set %s in monitor mode: %v", ifName, err)
+				}
 			}
 		}
 	}
@@ -364,14 +376,19 @@ func (mod *WiFiModule) startRogue() error {
 	// raise the interface MTU to the 802.11 max: at the default 1500, full
 	// size IP packets can not be injected (radiotap + 802.11 + LLC overhead
 	// pushes them over) and get dropped with EMSGSIZE
-	mod.execLog("ip", "link", "set", "dev", mod.iface.Name(), "mtu", "2304")
+	if !network.IsUserlandSpec(mod.iface.Name()) {
+		mod.execLog("ip", "link", "set", "dev", mod.iface.Name(), "mtu", "2304")
+	}
 
 	// without active monitor support, a shadow interface provides the
 	// hardware ACKs for client frames (same trick as wifi.bruteforce): the
 	// IBSS variant works on more drivers, the AP one emits only
 	// infrastructure frames (iOS firmwares reset on ad-hoc frames coming
-	// from their own AP's MAC, so they need this one)
-	if !mod.activeMon {
+	// from their own AP's MAC, so they need this one). Userland USB radios
+	// have no kernel vif to create a shadow on.
+	if network.IsUserlandSpec(mod.iface.Name()) {
+		mod.Debug("userland radio: skipping kernel ack shadow interface")
+	} else if !mod.activeMon {
 		mod.shadowSSID = shadowSSID
 		switch ackShadow {
 		case "none":
@@ -435,7 +452,11 @@ func (mod *WiFiModule) startRogue() error {
 	}
 
 	if channel == 0 {
-		channel = network.GetInterfaceLiveChannel(mod.iface.Name())
+		if network.IsUserlandSpec(mod.iface.Name()) {
+			channel = mod.radioChannel()
+		} else {
+			channel = network.GetInterfaceLiveChannel(mod.iface.Name())
+		}
 		if channel <= 0 {
 			channel = 1
 		}
@@ -462,7 +483,12 @@ func (mod *WiFiModule) startRogue() error {
 	}
 	if !mod.ibssShadow && !mod.apShadow {
 		// pin the phy to the channel, so beacons and RX agree on it
-		if err := network.SetInterfaceChannel(mod.iface.Name(), channel); err != nil {
+		if mod.radio != nil {
+			if err := mod.radio.SetChannel(channel); err != nil {
+				return fmt.Errorf("could not set %s to channel %d: %v", mod.iface.Name(), channel, err)
+			}
+			mod.State.Store("channel", channel)
+		} else if err := network.SetInterfaceChannel(mod.iface.Name(), channel); err != nil {
 			return fmt.Errorf("could not set %s to channel %d: %v", mod.iface.Name(), channel, err)
 		}
 	}
@@ -609,6 +635,9 @@ func (mod *WiFiModule) startRogue() error {
 	mod.Info("rogue AP running as %s (%s) on channel %d (%s, karma:%v loud:%v)",
 		displaySSID, bssid, channel, cfg.Encryption, karma, loud)
 
+	if err := mod.SetRunning(true, nil); err != nil {
+		return err
+	}
 	rollback = false
 	return nil
 }
@@ -889,6 +918,7 @@ func (mod *WiFiModule) stopRogue() error {
 
 	mod.Info("stopping rogue AP ...")
 	mod.rogueCleanup()
+	_ = mod.SetRunning(false, nil)
 	return nil
 }
 
@@ -934,6 +964,7 @@ func (mod *WiFiModule) rogueCleanup() {
 		mod.teardownAPShadow()
 		mod.apShadow = false
 	}
+	mod.closeCaptureLocked()
 	if mod.activeMon {
 		mod.teardownActiveMonitor()
 		mod.activeMon = false
@@ -948,8 +979,8 @@ func (mod *WiFiModule) rogueCleanup() {
 			mod.rogue.origIface = nil
 		}
 	}
-	if mod.handle != nil {
-		mod.handle.Close()
+	if mod.iface != nil && !network.IsUserlandSpec(mod.iface.Name()) {
+		mod.remanageNetworkManager(mod.iface.Name())
 	}
 	mod.rawTransport = nil
 }

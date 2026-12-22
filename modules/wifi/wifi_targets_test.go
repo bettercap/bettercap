@@ -177,6 +177,7 @@ func TestWiFiTargetHandlersRejectInvalidExpressions(t *testing.T) {
 
 func TestWiFiTargetCommandResultsForEmptySelections(t *testing.T) {
 	mod := newWiFiExpressionTestModule(t)
+	mod.radio = &testMonitor{inject: true}
 	mod.StatusLock.Lock()
 	mod.Started = true
 	mod.StatusLock.Unlock()
@@ -196,6 +197,7 @@ func TestWiFiTargetCommandResultsForEmptySelections(t *testing.T) {
 	mod.writes.Wait()
 
 	empty := NewWiFiModule(createMockSession())
+	empty.radio = &testMonitor{inject: true}
 	empty.StatusLock.Lock()
 	empty.Started = true
 	empty.StatusLock.Unlock()

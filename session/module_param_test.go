@@ -1,6 +1,7 @@
 package session
 
 import (
+	"net"
 	"regexp"
 	"strings"
 	"testing"
@@ -474,5 +475,39 @@ func BenchmarkModuleParamValidateInt(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		p.validate("12345")
+	}
+}
+
+func TestIfaceAddress(t *testing.T) {
+	ipNet := func(cidr string) net.Addr {
+		ip, n, err := net.ParseCIDR(cidr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n.IP = ip
+		return n
+	}
+
+	tests := []struct {
+		name  string
+		addrs []net.Addr
+		want  string
+	}{
+		{"no addresses", nil, ""},
+		{"ipv4 only", []net.Addr{ipNet("192.168.1.10/24")}, "192.168.1.10"},
+		{"ipv6 only", []net.Addr{ipNet("fe80::1/64")}, "fe80::1"},
+		{"ipv4 then ipv6", []net.Addr{ipNet("10.0.0.1/8"), ipNet("fd00::1/64")}, "10.0.0.1"},
+		{"ipv6 then ipv4", []net.Addr{ipNet("fd00::1/64"), ipNet("10.0.0.1/8")}, "10.0.0.1"},
+		{"two ipv4", []net.Addr{ipNet("10.0.0.1/8"), ipNet("10.0.0.2/8")}, "10.0.0.1"},
+		{"two ipv6", []net.Addr{ipNet("fd00::1/64"), ipNet("fd00::2/64")}, "fd00::1"},
+		{"not an IPNet", []net.Addr{&net.IPAddr{IP: net.ParseIP("10.0.0.1")}}, ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ifaceAddress(tt.addrs); got != tt.want {
+				t.Errorf("ifaceAddress() = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
