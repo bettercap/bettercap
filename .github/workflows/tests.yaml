@@ -26,6 +26,9 @@ jobs:
           - name: windows
             runs-on: [windows-latest]
             pretty: 🪟 Windows
+          - name: windows-arm64
+            runs-on: [windows-11-arm]
+            pretty: 🪟 Windows ARM64
 
     steps:
       - name: Checkout Code
@@ -61,6 +64,24 @@ jobs:
           install: |-
             mingw-w64-ucrt-x86_64-libusb
             mingw-w64-ucrt-x86_64-pkgconf
+      - name: Install libusb via mingw (Windows ARM64)
+        if: matrix.os.name == 'windows-arm64'
+        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
+        with:
+          msystem: CLANGARM64
+          install: |-
+            mingw-w64-clang-aarch64-clang
+            mingw-w64-clang-aarch64-libusb
+            mingw-w64-clang-aarch64-pkgconf
+      - name: Install Other Dependencies (Windows ARM64)
+        if: matrix.os.name == 'windows-arm64'
+        shell: pwsh
+        run: |
+          choco install make -y
+          echo "${{ runner.temp }}\msys64\clangarm64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          echo "CGO_ENABLED=1" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          echo "CC=clang" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          echo "CXX=clang++" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Install Other Dependencies (Windows)
         if: matrix.os.name == 'windows'
         shell: pwsh
