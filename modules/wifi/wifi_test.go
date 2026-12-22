@@ -174,6 +174,7 @@ func TestNewWiFiModule(t *testing.T) {
 		"wifi.fake_auth bssid client",
 		"wifi.bruteforce on",
 		"wifi.bruteforce off",
+		"wifi.saenguine MODE|TARGET",
 	}
 
 	if len(handlers) != len(expectedHandlers) {

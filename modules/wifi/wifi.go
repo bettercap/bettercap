@@ -93,6 +93,10 @@ type WiFiModule struct {
 	activeMon         bool
 	noM1Streak        int
 	hopErrors         int
+
+	saenguineLink   *saenguineLink
+	saenguineCancel context.CancelFunc
+	saenguineMu     sync.Mutex
 }
 
 func NewWiFiModule(s *session.Session) *WiFiModule {
@@ -547,6 +551,8 @@ func NewWiFiModule(s *session.Session) *WiFiModule {
 	mod.AddParam(session.NewBoolParameter("wifi.skip-broken",
 		"true",
 		"If true, dot11 packets with an invalid checksum will be skipped."))
+
+	mod.registerSaenguineHandlers()
 
 	return mod
 }
@@ -1008,11 +1014,14 @@ func (mod *WiFiModule) stopLocked() error {
 	// stopRawBruteforce is a no-op when the raw backend was never set up.
 	mod.bruteforce.running.Store(false)
 	mod.stopRawBruteforce()
+	mod.stopSaenguine()
 	if err := mod.SetRunning(false, nil); err != nil {
 		mod.closeCaptureLocked()
 		return err
 	}
-	mod.stopCapture()
+	if mod.stopCapture != nil {
+		mod.stopCapture()
+	}
 	// Keep ownership of this monitor through cleanup, even if draining takes
 	// longer than the generic SetRunning callback timeout.
 	mod.writes.Wait()
