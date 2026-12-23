@@ -91,18 +91,55 @@ func dot11ParseWPSData(data []byte) (ok bool, info map[string]string) {
 	return true, info
 }
 
-func Dot11ParseWPS(packet gopacket.Packet, dot11 *layers.Dot11) (ok bool, bssid net.HardwareAddr, info map[string]string) {
-	ok = false
-	for _, layer := range packet.Layers() {
-		if layer.LayerType() == layers.LayerTypeDot11InformationElement {
-			if dot11info, infoOk := layer.(*layers.Dot11InformationElement); infoOk && dot11info.ID == layers.Dot11InformationElementIDVendor {
-				if bytes.Equal(dot11info.OUI, wpsSignatureBytes) {
-					bssid = dot11.Address3
-					ok, info = dot11ParseWPSData(dot11info.Info)
-					return
-				}
-			}
-		}
+func isWPSAccessPointFrame(dot11 *layers.Dot11) bool {
+	if dot11 == nil {
+		return false
 	}
-	return
+	// WSC information elements are only authoritative for an AP when sent in
+	// a Beacon or Probe Response by the BSSID itself. Client-originated WPS
+	// IEs (for example in Association Requests or directed Probe Requests)
+	// also carry the AP BSSID in Address3 and must not be attributed to it.
+	if dot11.Type != layers.Dot11TypeMgmtBeacon && dot11.Type != layers.Dot11TypeMgmtProbeResp {
+		return false
+	}
+	if dot11.Flags.FromDS() || dot11.Flags.ToDS() {
+		return false
+	}
+	if len(dot11.Address2) != 6 || len(dot11.Address3) != 6 {
+		return false
+	}
+	if !bytes.Equal(dot11.Address2, dot11.Address3) {
+		return false
+	}
+	if dot11.Address3[0]&1 != 0 || bytes.Equal(dot11.Address3, make(net.HardwareAddr, 6)) {
+		return false
+	}
+	return true
+}
+
+func Dot11ParseWPS(packet gopacket.Packet, dot11 *layers.Dot11) (ok bool, bssid net.HardwareAddr, info map[string]string) {
+	if !isWPSAccessPointFrame(dot11) {
+		return false, nil, nil
+	}
+	for _, layer := range packet.Layers() {
+		if layer.LayerType() != layers.LayerTypeDot11InformationElement {
+			continue
+		}
+		dot11info, infoOk := layer.(*layers.Dot11InformationElement)
+		if !infoOk || dot11info.ID != layers.Dot11InformationElementIDVendor {
+			continue
+		}
+		if !bytes.Equal(dot11info.OUI, wpsSignatureBytes) {
+			continue
+		}
+		parsedOK, parsedInfo := dot11ParseWPSData(dot11info.Info)
+		if !parsedOK || len(parsedInfo) == 0 {
+			continue
+		}
+		if responseType, found := parsedInfo["Response Type"]; found && responseType != "AP" {
+			continue
+		}
+		return true, bytes.Clone(dot11.Address3), parsedInfo
+	}
+	return false, nil, nil
 }
