@@ -19,14 +19,15 @@ func TestKernelPowerCommands(t *testing.T) {
 			logfile := filepath.Join(dir, "args")
 			t.Setenv("PATH", dir)
 			t.Setenv("POWER_TEST_LOG", logfile)
-			if err := os.WriteFile(filepath.Join(dir, tc.tool), []byte("#!/bin/sh\nprintf '%s' \"$*\" > \"$POWER_TEST_LOG\"\n"), 0700); err != nil {
+			// OpenBSD sh needs an external printf, which the isolated PATH hides.
+			if err := os.WriteFile(filepath.Join(dir, tc.tool), []byte("#!/bin/sh\necho \"$*\" > \"$POWER_TEST_LOG\"\n"), 0700); err != nil {
 				t.Fatal(err)
 			}
 			r := &kernelRadio{name: "wlan-test"}
 			check := func(err error, want string) {
 				t.Helper()
 				data, readErr := os.ReadFile(logfile)
-				if err != nil || readErr != nil || string(data) != want {
+				if err != nil || readErr != nil || string(data) != want+"\n" {
 					t.Fatalf("%q, want %q: %v %v", data, want, err, readErr)
 				}
 			}
