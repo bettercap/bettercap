@@ -86,6 +86,7 @@ func (s *Session) setupReadline() (err error) {
 		AutoComplete:    readline.NewPrefixCompleter(prefixCompleters...),
 	}
 
+	configureReadline(&cfg)
 	s.Input, err = readline.NewEx(&cfg)
 	return err
 }
