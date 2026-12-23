@@ -26,8 +26,13 @@ var (
 )
 
 func MySQLGetFile(infile string) []byte {
-	return append([]byte{
-		byte(len(infile) + 1),
-		0x00, 0x00, 0x01, 0xfb,
-	}, infile...)
+	payloadLen := len(infile) + 1
+	packet := make([]byte, 5+len(infile))
+	packet[0] = byte(payloadLen)
+	packet[1] = byte(payloadLen >> 8)
+	packet[2] = byte(payloadLen >> 16)
+	packet[3] = 0x01
+	packet[4] = 0xfb
+	copy(packet[5:], infile)
+	return packet
 }

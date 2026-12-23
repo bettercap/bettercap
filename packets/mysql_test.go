@@ -2,6 +2,7 @@ package packets
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 )
 
@@ -193,6 +194,21 @@ func TestMySQLPacketStructure(t *testing.T) {
 	filenameInPacket := string(packet[5:])
 	if filenameInPacket != filename {
 		t.Errorf("Filename in packet = %q, want %q", filenameInPacket, filename)
+	}
+}
+
+func TestMySQLGetFileLongFilename(t *testing.T) {
+	filename := strings.Repeat("a", 300)
+	packet := MySQLGetFile(filename)
+	if len(packet) != 5+len(filename) {
+		t.Fatalf("packet length = %d, want %d", len(packet), 5+len(filename))
+	}
+	payloadLen := len(filename) + 1
+	if packet[0] != byte(payloadLen) || packet[1] != byte(payloadLen>>8) || packet[2] != byte(payloadLen>>16) {
+		t.Fatalf("header length = %v, want %d", packet[:3], payloadLen)
+	}
+	if packet[3] != 0x01 || packet[4] != 0xfb || string(packet[5:]) != filename {
+		t.Fatalf("unexpected long filename packet header=%x", packet[:5])
 	}
 }
 
