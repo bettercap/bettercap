@@ -33,7 +33,6 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	github.com/phin1x/go-ipp v1.6.1
 	github.com/robertkrimen/otto v0.5.1
-	github.com/stratoberry/go-gpsd v1.3.0
 	github.com/tarm/serial v0.0.0-20180830185346-98f6abe2eb07
 	github.com/thoj/go-ircevent v0.0.0-20210723090443-73e444401d64
 	go.einride.tech/can v0.14.0

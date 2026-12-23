@@ -3,13 +3,13 @@ package gps
 import (
 	"fmt"
 	"io"
+	"net"
 	"strconv"
 	"time"
 
 	"github.com/bettercap/bettercap/v2/session"
 
 	"github.com/adrianmo/go-nmea"
-	"github.com/stratoberry/go-gpsd"
 	"github.com/tarm/serial"
 
 	"github.com/evilsocket/islazy/str"
@@ -22,7 +22,7 @@ type GPS struct {
 	baudRate   int
 
 	serial *serial.Port
-	gpsd   *gpsd.Session
+	gpsd   net.Conn
 }
 
 var ModeInfo = [4]string{
@@ -108,6 +108,10 @@ func (mod *GPS) Configure() (err error) {
 		return err
 	}
 
+	if mod.serialPort == "" {
+		return fmt.Errorf("gps.device cannot be empty")
+	}
+	mod.serial, mod.gpsd = nil, nil
 	if mod.serialPort[0] == '/' || mod.serialPort[0] == '.' {
 		mod.Debug("connecting to serial port %s", mod.serialPort)
 		mod.serial, err = serial.OpenPort(&serial.Config{
@@ -117,7 +121,7 @@ func (mod *GPS) Configure() (err error) {
 		})
 	} else {
 		mod.Debug("connecting to gpsd at %s", mod.serialPort)
-		mod.gpsd, err = gpsd.Dial(mod.serialPort)
+		mod.gpsd, err = net.Dial("tcp", mod.serialPort)
 	}
 
 	return
@@ -177,45 +181,26 @@ func (mod *GPS) readFromSerial() {
 	}
 }
 
-func (mod *GPS) runFromGPSD() {
-	mod.gpsd.AddFilter("TPV", func(r interface{}) {
-		report := r.(*gpsd.TPVReport)
-		mod.Session.GPS.Updated = report.Time
-		mod.Session.GPS.Latitude = report.Lat
-		mod.Session.GPS.Longitude = report.Lon
-		mod.Session.GPS.FixQuality = ModeInfo[report.Mode]
-		mod.Session.GPS.Altitude = report.Alt
-
-		mod.Session.Events.Add("gps.new", mod.Session.GPS)
-	})
-
-	mod.gpsd.AddFilter("SKY", func(r interface{}) {
-		report := r.(*gpsd.SKYReport)
-		mod.Session.GPS.NumSatellites = int64(len(report.Satellites))
-		mod.Session.GPS.HDOP = report.Hdop
-		//mod.Session.GPS.Separation = 0
-	})
-
-	done := mod.gpsd.Watch()
-	<-done
-}
-
 func (mod *GPS) Start() error {
 	if err := mod.Configure(); err != nil {
 		return err
 	}
 
+	conn := mod.gpsd
 	return mod.SetRunning(true, func() {
 		mod.Info("started on port %s ...", mod.serialPort)
 
-		if mod.serial != nil {
+		if conn == nil {
 			defer mod.serial.Close()
 
 			for mod.Running() {
 				mod.readFromSerial()
 			}
 		} else {
-			mod.runFromGPSD()
+			defer conn.Close()
+			if err := mod.runFromGPSD(conn); err != nil && mod.Running() {
+				mod.Warning("GPSD connection failed: %s", err)
+			}
 		}
 	})
 }
@@ -225,12 +210,8 @@ func (mod *GPS) Stop() error {
 		if mod.serial != nil {
 			// let the read fail and exit
 			mod.serial.Close()
-		} /*
-			FIXME: no Close or Stop method in github.com/stratoberry/go-gpsd
-			else {
-				if err := mod.gpsd.Close(); err != nil {
-					mod.Error("failed closing the connection to GPSD: %s", err)
-				}
-			} */
+		} else if mod.gpsd != nil {
+			mod.gpsd.Close()
+		}
 	})
 }
