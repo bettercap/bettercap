@@ -21,6 +21,10 @@ Internet6:
 Destination Gateway          Flags  Refs  Use Mtu  Prio Iface
 ::/0        fe80::1%vio0     UGS    0     2   -    8    vio0
 default     ::1              UGR    0     0   -    8    lo0
+
+MPLS:
+Destination Gateway Flags Netif
+100         link#1  U     em0
 `
 	want := []Route{
 		{Type: IPv4, Destination: "default", Gateway: "192.0.2.1", Flags: "UGS", Device: "em0", Default: true},
@@ -32,4 +36,18 @@ default     ::1              UGR    0     0   -    8    lo0
 	if got := parseBSDRoutes(input); !slices.Equal(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
+}
+
+// Exercise the installed netstat as well as the fixed-format examples above.
+func TestBSDSystemRoutes(t *testing.T) {
+	routes, err := Update()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range routes {
+		if r.Device == "lo0" {
+			return
+		}
+	}
+	t.Fatalf("no loopback route in netstat output: %+v", routes)
 }

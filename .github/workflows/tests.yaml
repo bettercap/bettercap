@@ -109,5 +109,5 @@ jobs:
         with:
           release: "8.0"
           copyback: false
-          prepare: pkg_add go libusb1
+          prepare: pkg_add go libusb1--
           run: sh .github/test-bsd.sh

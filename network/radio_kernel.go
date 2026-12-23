@@ -3,6 +3,7 @@ package network
 import (
 	"fmt"
 	"net"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -153,6 +154,9 @@ func (r *kernelRadio) Healthy() bool {
 }
 
 func (r *kernelRadio) Caps() Caps {
+	if runtime.GOOS == "freebsd" || runtime.GOOS == "openbsd" {
+		return Caps{}
+	}
 	return Caps{
 		Inject:        kernelCanInject,
 		Hop:           true,

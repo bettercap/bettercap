@@ -1,6 +1,7 @@
 package network
 
 import (
+	"runtime"
 	"testing"
 )
 
@@ -42,6 +43,12 @@ func TestKernelRadioCaps(t *testing.T) {
 	r := newKernelRadioFromEndpoint("wlan0", NewEndpointNoResolve(MonitorModeAddress, "aa:bb:cc:dd:ee:ff", "wlan0", 0))
 
 	caps := r.Caps()
+	if runtime.GOOS == "freebsd" || runtime.GOOS == "openbsd" {
+		if caps != (Caps{}) || KernelCanInject() {
+			t.Errorf("unexpected BSD kernel radio capabilities: %v", caps)
+		}
+		return
+	}
 	if !caps.Hop {
 		t.Error("a kernel radio should report hopping support")
 	}

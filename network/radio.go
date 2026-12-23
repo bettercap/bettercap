@@ -154,7 +154,7 @@ func NewRadio(spec string) (Radio, error) {
 
 // KernelCanInject reports whether the OS wireless stack exposes raw frame
 // injection through libpcap on this platform. It is false on macOS (#448),
-// where only a userland radio can transmit.
+// FreeBSD and OpenBSD.
 func KernelCanInject() bool { return kernelCanInject }
 
 // NormalizeUserlandSpec turns the accepted userland spellings into a stable

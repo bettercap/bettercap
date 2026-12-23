@@ -3,7 +3,7 @@
   <p align="center">
     <a href="https://github.com/bettercap/bettercap/releases/latest"><img alt="Release" src="https://img.shields.io/github/release/bettercap/bettercap.svg?style=flat-square"></a>
     <a href="https://github.com/bettercap/bettercap/blob/master/LICENSE.md"><img alt="Software License" src="https://img.shields.io/badge/license-GPL3-brightgreen.svg?style=flat-square"></a>
-    <a href="https://github.com/bettercap/bettercap/actions/workflows/tests.yaml"><img alt="Tests on Linux, macOS and Windows" src="https://github.com/bettercap/bettercap/actions/workflows/tests.yaml/badge.svg?branch=master"></a>
+    <a href="https://github.com/bettercap/bettercap/actions/workflows/tests.yaml"><img alt="CI for Linux, macOS, Windows, FreeBSD and OpenBSD" src="https://github.com/bettercap/bettercap/actions/workflows/tests.yaml/badge.svg?branch=master"></a>
     <a href="https://hub.docker.com/r/bettercap/bettercap"><img alt="Docker Hub" src="https://img.shields.io/docker/v/bettercap/bettercap?logo=docker"></a>
 
   </p>
@@ -27,6 +27,12 @@ bettercap is a powerful, easily extensible and portable framework written in Go 
 * A powerful [REST API](https://www.bettercap.org/modules/core/apirest/) with support for asynchronous events notification on websocket to orchestrate your attacks easily.
 * **A very convenient [web UI](https://www.bettercap.org/usage/web_ui/).**
 * [More!](https://www.bettercap.org/project/introduction/)
+
+## BSD build support
+
+CI builds the amd64 binary and runs the routing, network, firewall and packet proxy tests on FreeBSD 14.5 and OpenBSD 8.0. The native build dependencies are `go` and `pkgconf` on FreeBSD, and `go` and the standard `libusb1` package (`pkg_add go libusb1--`) on OpenBSD. See the [BSD build checks](.github/test-bsd.sh).
+
+Both platforms support reading local routing and ARP tables. Firewall changes, packet proxying, BLE and kernel Wi-Fi controls remain unsupported.
 
 ## Contributors
 

@@ -7,6 +7,8 @@ import (
 	"net"
 )
 
+const kernelCanInject = false
+
 func getInterfaceName(iface net.Interface) string { return iface.Name }
 
 func ForceMonitorMode(string) error                 { return errors.ErrUnsupported }

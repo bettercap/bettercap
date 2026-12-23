@@ -27,14 +27,19 @@ func parseBSDRoutes(output string) []Route {
 		if len(fields) == 0 {
 			continue
 		}
-		switch fields[0] {
-		case "Internet:":
-			family, device = IPv4, -1
+		if len(fields) == 1 && strings.HasSuffix(fields[0], ":") {
+			device = -1
+			switch fields[0] {
+			case "Internet:":
+				family = IPv4
+			case "Internet6:":
+				family = IPv6
+			default:
+				family = ""
+			}
 			continue
-		case "Internet6:":
-			family, device = IPv6, -1
-			continue
-		case "Destination":
+		}
+		if fields[0] == "Destination" {
 			// FreeBSD has an optional Expire after Netif. OpenBSD puts
 			// Iface after additional metric columns.
 			device = -1
@@ -52,9 +57,12 @@ func parseBSDRoutes(output string) []Route {
 		dest, gateway, flags := fields[0], fields[1], fields[2]
 		isDefault := dest == "default" || dest == "0.0.0.0/0" || dest == "::/0"
 		routes = append(routes, Route{
-			Type: family, Device: fields[device], Destination: dest,
-			Gateway: gateway, Flags: flags,
-			Default: isDefault && strings.Contains(flags, "G") && !strings.ContainsAny(flags, "RB"),
+			Type:        family,
+			Device:      fields[device],
+			Destination: dest,
+			Gateway:     gateway,
+			Flags:       flags,
+			Default:     isDefault && strings.Contains(flags, "G") && !strings.ContainsAny(flags, "RB"),
 		})
 	}
 	return routes
