@@ -1,3 +1,5 @@
+//go:build freebsd || openbsd
+
 package packet_proxy
 
 import (

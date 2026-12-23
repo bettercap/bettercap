@@ -77,3 +77,37 @@ jobs:
         shell: bash
         run: |
           env GO111MODULE=on make test
+
+  freebsd:
+    name: FreeBSD build and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1
+        with:
+          release: "14.5"
+          copyback: false
+          prepare: pkg install -y go pkgconf
+          run: sh .github/test-bsd.sh
+
+  openbsd:
+    name: OpenBSD build and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3 # v1.4.9
+        with:
+          release: "8.0"
+          copyback: false
+          prepare: pkg_add go libusb1
+          run: sh .github/test-bsd.sh
