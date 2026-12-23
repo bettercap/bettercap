@@ -345,9 +345,8 @@ func TestFilterCaching(t *testing.T) {
 		t.Fatalf("Failed to parse filter second time: %v", err)
 	}
 
-	// The filterPrev mechanism should prevent recompilation
-	if vs.filterPrev != "test1" {
-		t.Errorf("filterPrev = %s, want test1", vs.filterPrev)
+	if vs.Expression != firstExpr {
+		t.Error("unchanged filter was recompiled")
 	}
 
 	// Change filter
@@ -359,8 +358,8 @@ func TestFilterCaching(t *testing.T) {
 	if vs.Filter != "test2" {
 		t.Errorf("Filter = %s, want test2", vs.Filter)
 	}
-	if vs.filterPrev != "test2" {
-		t.Errorf("filterPrev = %s, want test2", vs.filterPrev)
+	if vs.Expression == nil || vs.Expression.String() != "test2" {
+		t.Errorf("expected an updated filter, got %v", vs.Expression)
 	}
 }
 
@@ -451,5 +450,35 @@ func BenchmarkUpdate(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		vs.Update()
+	}
+}
+
+func TestViewSelectorExclude(t *testing.T) {
+	m := newMockModule(createMockSession(t))
+	vs := ViewSelectorFor(&m.SessionModule, "example.show", []string{"name"}, "name asc")
+	for _, tc := range []struct {
+		filter, exclude string
+		want, wantErr   bool
+	}{
+		{"", "", true, false},
+		{"", "Apple|Microsoft", false, false},
+		{"", "Other", true, false},
+		{"^Keyboard$", "Apple|Microsoft", false, false},
+		{"^Keyboard$", "Other", true, false},
+		{"^Mouse$", "Other", false, false},
+		{"^Keyboard$", "[", false, true},
+		{"^Keyboard$", "Apple", false, false},
+		{"^Keyboard$", "", true, false},
+		{"[", "", false, true},
+		{"^Mouse$", "", false, false},
+	} {
+		m.Session.Env.Set("example.show.filter", tc.filter)
+		m.Session.Env.Set("example.show.exclude", tc.exclude)
+		if err := vs.Update(); (err != nil) != tc.wantErr {
+			t.Fatalf("filter %q exclude %q: %v", tc.filter, tc.exclude, err)
+		}
+		if !tc.wantErr && vs.Matches("Keyboard", "Apple Inc.") != tc.want {
+			t.Errorf("filter %q exclude %q: want %v", tc.filter, tc.exclude, tc.want)
+		}
 	}
 }

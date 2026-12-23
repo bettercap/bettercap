@@ -37,10 +37,7 @@ func (mod *HIDRecon) getRow(dev *network.HIDDevice) []string {
 }
 
 func (mod *HIDRecon) doFilter(dev *network.HIDDevice) bool {
-	if mod.selector.Expression == nil {
-		return true
-	}
-	return mod.selector.Expression.MatchString(dev.Address)
+	return mod.selector.Matches(dev.Address)
 }
 
 func (mod *HIDRecon) doSelection() (err error, devices []*network.HIDDevice) {

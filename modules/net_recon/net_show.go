@@ -124,15 +124,7 @@ func (mod *Discovery) getRow(e *network.Endpoint, withMeta bool) [][]string {
 }
 
 func (mod *Discovery) doFilter(target *network.Endpoint) bool {
-	if mod.selector.Expression == nil {
-		return true
-	}
-	return mod.selector.Expression.MatchString(target.IpAddress) ||
-		mod.selector.Expression.MatchString(target.Ip6Address) ||
-		mod.selector.Expression.MatchString(target.HwAddress) ||
-		mod.selector.Expression.MatchString(target.Hostname) ||
-		mod.selector.Expression.MatchString(target.Alias) ||
-		mod.selector.Expression.MatchString(target.Vendor)
+	return mod.selector.Matches(target.IpAddress, target.Ip6Address, target.HwAddress, target.Hostname, target.Alias, target.Vendor)
 }
 
 func (mod *Discovery) doSelection(arg string) (err error, targets []*network.Endpoint) {

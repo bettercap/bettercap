@@ -164,14 +164,7 @@ func (mod *WiFiModule) doFilter(station *network.Station) bool {
 }
 
 func (mod *WiFiModule) doFilterSnapshot(snapshot network.StationSnapshot) bool {
-	if mod.selector.Expression == nil {
-		return true
-	}
-	return mod.selector.Expression.MatchString(snapshot.HwAddress) ||
-		mod.selector.Expression.MatchString(snapshot.Hostname) ||
-		mod.selector.Expression.MatchString(snapshot.Alias) ||
-		mod.selector.Expression.MatchString(snapshot.Vendor) ||
-		mod.selector.Expression.MatchString(snapshot.Encryption)
+	return mod.selector.Matches(snapshot.HwAddress, snapshot.Hostname, snapshot.Alias, snapshot.Vendor, snapshot.Encryption)
 }
 
 func (mod *WiFiModule) doSelection() (err error, stations []*network.Station) {

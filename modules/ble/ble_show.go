@@ -50,12 +50,10 @@ func (mod *BLERecon) getRow(dev *network.BLEDevice, withName bool) []string {
 }
 
 func (mod *BLERecon) doFilter(dev *network.BLEDevice) bool {
-	if mod.selector.Expression == nil {
-		return true
+	if dev == nil {
+		return mod.selector.Matches()
 	}
-	return mod.selector.Expression.MatchString(dev.Address) ||
-		mod.selector.Expression.MatchString(dev.Name) ||
-		mod.selector.Expression.MatchString(dev.Vendor)
+	return mod.selector.Matches(dev.Address, dev.Name, dev.Vendor)
 }
 
 func (mod *BLERecon) doSelection() (devices []*network.BLEDevice, err error) {
