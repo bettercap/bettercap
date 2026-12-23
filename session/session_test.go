@@ -87,4 +87,26 @@ func TestParseCommands(t *testing.T) {
 			t.Fatalf("expected %s got %s", cmd, got)
 		}
 	})
+	t.Run("skips comment segments", func(t *testing.T) {
+		if commands := ParseCommands("# just a note"); len(commands) != 0 {
+			t.Fatalf("expected 0 commands, got %d: %q", len(commands), commands)
+		}
+		commands := ParseCommands("net.probe on;   # a note; net.recon on")
+		expected := []string{"net.probe on", "net.recon on"}
+		if len(commands) != len(expected) {
+			t.Fatalf("expected %d commands, got %d: %q", len(expected), len(commands), commands)
+		}
+		for i := range expected {
+			if commands[i] != expected[i] {
+				t.Fatalf("expected %q got %q", expected[i], commands[i])
+			}
+		}
+	})
+	t.Run("keeps a hash that does not start the command", func(t *testing.T) {
+		cmd := "set http.proxy.script #not-a-comment.js"
+		commands := ParseCommands(cmd)
+		if len(commands) != 1 || commands[0] != cmd {
+			t.Fatalf("expected [%q] got %q", cmd, commands)
+		}
+	})
 }

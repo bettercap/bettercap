@@ -67,7 +67,7 @@ func ParseCommands(line string) []string {
 	cmds := make([]string, 0)
 	for _, cmd := range args {
 		cmd = str.Trim(cmd)
-		if cmd != "" || (len(cmd) > 0 && cmd[0] != '#') {
+		if cmd != "" && cmd[0] != '#' {
 			cmds = append(cmds, cmd)
 		}
 	}
