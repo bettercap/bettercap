@@ -16,6 +16,8 @@ func (mod *WiFiModule) stopRogue() error {
 	return errRogueUnsupported
 }
 
+func (mod *WiFiModule) rogueCleanup() {}
+
 func (mod *WiFiModule) showRogue() error {
 	return errRogueUnsupported
 }
