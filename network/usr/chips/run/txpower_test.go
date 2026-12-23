@@ -57,7 +57,7 @@ func TestTxPowerRejectsUnsupportedRadios(t *testing.T) {
 	e := emulate5370(t)
 	for _, d := range []*Driver{
 		{usb: &e.usb, macVer: 0x3572},
-		{usb: &e.usb, receiveOnly: true},
+		{usb: &e.usb, macVer: 0x5390, monitorMAC: 0x5390},
 	} {
 		if _, err := d.TxPower(); !errors.Is(err, errors.ErrUnsupported) {
 			t.Errorf("readback: %v", err)

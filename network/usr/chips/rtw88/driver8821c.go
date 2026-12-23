@@ -15,7 +15,7 @@ func init() {
 	for _, id := range ids8821CU {
 		usr.Register(usr.Device{VID: id[0], PID: id[1], InterfaceClass: gousb.ClassVendorSpec, Info: usr.Info{
 			Name: "Realtek RTL8821CU", Bands: []int{2, 5}, NeedsFirmware: true, FirmwareName: "rtl8821cu_fw_nic.bin",
-			ReceiveOnly: true, ActiveMonitor: usr.ActiveMonitorNone, ConflictingModules: []string{"rtw88_8821cu", "8821cu"},
+			ActiveMonitor: usr.ActiveMonitorNone, ConflictingModules: []string{"rtw88_8821cu", "8821cu"},
 		}, New: func() usr.Driver { return &driver8821C{monitorC: newMonitorC("RTL8821CU")} }})
 	}
 }

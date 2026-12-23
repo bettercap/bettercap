@@ -11,7 +11,7 @@ func (d *Driver) txPowerSupport() error {
 	if d.usb == nil {
 		return errors.New("run: radio not prepared")
 	}
-	if d.receiveOnly || d.monitorMAC != 0 || d.macVer == 0x3572 {
+	if d.monitorMAC != 0 || d.macVer == 0x3572 {
 		return fmt.Errorf("run: TX power control: %w", errors.ErrUnsupported)
 	}
 	return nil

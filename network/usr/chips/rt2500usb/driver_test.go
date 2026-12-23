@@ -21,6 +21,14 @@ type chip struct {
 	rf    []uint32
 	wake  int
 	setup [][2]uint16
+	tx    [][]byte
+}
+
+type txSink struct{ e *chip }
+
+func (w txSink) Write(p []byte) (int, error) {
+	w.e.tx = append(w.e.tx, bytes.Clone(p))
+	return len(p), nil
 }
 
 func emulate(t *testing.T, rf uint16) *chip {
@@ -101,13 +109,14 @@ func emulate(t *testing.T, rf uint16) *chip {
 func receiver(t *testing.T, e *chip) *driver {
 	t.Helper()
 	p, ok := usr.Lookup(0x0411, 0x008b)
-	if !ok || p.Info.NeedsFirmware || !p.Info.ReceiveOnly {
+	if !ok || p.Info.NeedsFirmware || p.Info.ReceiveOnly {
 		t.Fatal("reference adapter missing")
 	}
 	d := p.New().(*driver)
 	if err := d.Prepare(t.Context(), &e.usb, nil); err != nil {
 		t.Fatal(err)
 	}
+	d.openTX = func(*usr.USB) (bulkWrite, error) { return txSink{e}, nil }
 	return d
 }
 
@@ -181,8 +190,31 @@ func TestNintendoCapture(t *testing.T) {
 	if err := d.SetChannel(36, true); err == nil || *d.tuned.Load() != 14 {
 		t.Fatal("invalid channel changed radio")
 	}
-	if !errors.Is(d.InjectFrame(nil), errors.ErrUnsupported) {
-		t.Fatal("unexpected transmit capability")
+	mpdu := []byte{0x80, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 2, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 2, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0, 0}
+	if err := d.InjectFrame(mpdu); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.tx) != 1 || len(e.tx[0]) != txDescSize+len(mpdu) {
+		t.Fatalf("bad TX length %d", len(e.tx))
+	}
+	w0 := binary.LittleEndian.Uint32(e.tx[0][:4])
+	if w0&txWord0NewSeq == 0 || (w0>>16)&0xfff != uint32(len(mpdu)) || w0&txWord0ACK != 0 {
+		t.Fatalf("bad TX word0 %#08x", w0)
+	}
+	if w1 := binary.LittleEndian.Uint32(e.tx[0][4:8]); w1 != txWord1AIFS|txWord1CWMin|txWord1CWMax {
+		t.Fatalf("bad TX word1 %#08x", w1)
+	}
+	if w2 := binary.LittleEndian.Uint32(e.tx[0][8:12]); w2&0xff != txPLCPCCK1 || (w2>>8)&0xff != txService {
+		t.Fatalf("bad TX PLCP %#08x", w2)
+	}
+	if !bytes.Equal(e.tx[0][txDescSize:], mpdu) {
+		t.Fatalf("TX payload mismatch: %x", e.tx[0])
+	}
+	if err := d.InjectFrame(nil); err == nil {
+		t.Fatal("accepted empty frame")
+	}
+	if e.regs[0x404] != 0xaa02 || e.regs[0x406] != 0xccbb || e.regs[0x408] != 0xeedd || e.regs[0x442]&0x8000 == 0 {
+		t.Fatalf("MAC/auto-sequence registers %#x %#x %#x %#x", e.regs[0x404], e.regs[0x406], e.regs[0x408], e.regs[0x442])
 	}
 	pending = <-reads
 	pending <- nil
@@ -273,5 +305,44 @@ func TestTrailingDescriptor(t *testing.T) {
 		if _, ok := decode(b, 1, 120); ok {
 			t.Fatalf("accepted malformed RX %#x", flags)
 		}
+	}
+}
+
+func TestRT2500TXFrameBuilder(t *testing.T) {
+	frame := []byte{0x08, 0x01, 0, 0, 2, 1, 2, 3, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+	buf, err := buildTXFrame(frame, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(buf) != txDescSize+len(frame) || !bytes.Equal(buf[txDescSize:], frame) {
+		t.Fatalf("unexpected frame layout %d", len(buf))
+	}
+	if w0 := binary.LittleEndian.Uint32(buf); w0&txWord0ACK == 0 {
+		t.Fatalf("unicast frame missing ACK request: %#x", w0)
+	}
+	// The transfer must avoid an exact USB packet-size multiple, adding 2 bytes.
+	long := make([]byte, 44)
+	copy(long, frame)
+	buf, err = buildTXFrame(long, 64)
+	if err != nil || len(buf) != txDescSize+44+2 {
+		t.Fatalf("packet-boundary padding: len=%d err=%v", len(buf), err)
+	}
+	// Odd frame length rounds up to 2 bytes.
+	odd := []byte{0x80, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 1, 2, 3, 4, 5, 6, 1, 2, 3, 4, 5, 6, 0}
+	buf, err = buildTXFrame(odd, 0)
+	if err != nil || len(buf) != txDescSize+len(odd)+1 {
+		t.Fatalf("odd padding: len=%d err=%v", len(buf), err)
+	}
+	buf, err = buildTXFrame(make([]byte, 4095), 64)
+	if err == nil {
+		t.Fatalf("accepted oversized frame: %d", len(buf))
+	}
+	if _, err := buildTXFrame(nil, 64); err == nil {
+		t.Fatal("accepted empty frame")
+	}
+	e := emulate(t, 5)
+	d := receiver(t, e)
+	if err := d.InjectFrame(frame); err == nil {
+		t.Fatal("transmit before open")
 	}
 }

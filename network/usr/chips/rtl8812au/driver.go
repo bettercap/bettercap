@@ -19,9 +19,9 @@ func init() {
 		for _, id := range cfg.ids {
 			usr.Register(usr.Device{VID: id.vid, PID: id.pid, InterfaceClass: cfg.interfaceClass,
 				Info: usr.Info{Name: "Realtek " + cfg.name, Bands: cfg.bands, NeedsFirmware: true, FirmwareName: cfg.firmwareName,
-					ReceiveOnly: true, ActiveMonitor: usr.ActiveMonitorNone, ConflictingModules: cfg.modules},
+					ActiveMonitor: usr.ActiveMonitorNone, ConflictingModules: cfg.modules},
 				New: func() usr.Driver {
-					return &driver{chip: chip(i), openRX: bulkReceiver, openFW8814: openFirmwarePipe8814}
+					return &driver{chip: chip(i), openRX: bulkReceiver, openTX: openTX, openFW8814: openFirmwarePipe8814}
 				},
 			})
 		}
@@ -32,10 +32,13 @@ type bulkRead func(context.Context, []byte) (int, error)
 type driver struct {
 	chip       chip
 	mu         sync.Mutex
+	txMu       sync.Mutex
 	usb        *usr.USB
 	board      Board
 	openRX     func(*usr.USB) (bulkRead, error)
+	openTX     func(*usr.USB) (bulkWrite, error)
 	openFW8814 func(*usr.USB) (send8814, error)
+	tx         bulkWrite
 	ctx        context.Context
 	cancel     context.CancelFunc
 	frames     chan usr.Frame
@@ -113,7 +116,7 @@ func (d *driver) MAC() net.HardwareAddr         { return bytes.Clone(d.board.MAC
 func (d *driver) Channels() []int               { return slices.Clone(d.chip.channels()) }
 func (d *driver) Frames() <-chan usr.Frame      { return d.frames }
 func (d *driver) Disconnected() <-chan struct{} { return d.done }
-func (d *driver) InjectFrame([]byte) error      { return errors.ErrUnsupported }
+func (d *driver) InjectFrame(mpdu []byte) error { return d.injectFrame(mpdu) }
 
 func (d *driver) Open(ctx context.Context) error {
 	d.mu.Lock()
@@ -157,17 +160,30 @@ func (d *driver) Open(ctx context.Context) error {
 	if err != nil {
 		return errors.Join(err, d.stop())
 	}
+	var tx bulkWrite
+	if d.openTX != nil {
+		tx, err = d.openTX(d.usb)
+		if err != nil {
+			return errors.Join(err, d.stop())
+		}
+	}
 	d.ctx, d.cancel = context.WithCancel(ctx)
 	d.frames = make(chan usr.Frame, 64)
 	d.done = make(chan struct{})
+	d.tx = tx
 	ch := 1
 	d.tuned.Store(&ch)
 	go d.receive(read, &ch)
-	r.update8(R92C_CR, R92C_CR_MACTXEN, R92C_CR_MACRXEN)
+	if tx != nil {
+		r.update8(R92C_CR, 0, R92C_CR_MACTXEN|R92C_CR_MACRXEN)
+	} else {
+		r.update8(R92C_CR, R92C_CR_MACTXEN, R92C_CR_MACRXEN)
+	}
 	if r.err != nil {
 		d.cancel()
 		<-d.done
 		d.cancel = nil
+		d.tx = nil
 		return errors.Join(r.err, d.stop())
 	}
 	return nil
@@ -193,9 +209,14 @@ func (d *driver) SetChannel(ch int, _ bool) error {
 	}
 	d.tuned.Store(nil)
 	r := registerIO{ctx: d.ctx, usb: d.usb, chip: d.chip}
+	txOn := d.tx != nil
 	r.update8(R92C_CR, R92C_CR_MACTXEN|R92C_CR_MACRXEN, 0)
 	d.board.tune(&r, ch, old == nil || (*old > 14) != (ch > 14))
-	r.update8(R92C_CR, R92C_CR_MACTXEN, R92C_CR_MACRXEN)
+	if txOn {
+		r.update8(R92C_CR, 0, R92C_CR_MACTXEN|R92C_CR_MACRXEN)
+	} else {
+		r.update8(R92C_CR, R92C_CR_MACTXEN, R92C_CR_MACRXEN)
+	}
 	if r.err != nil {
 		r.cleanup(func(c *registerIO) { c.update8(R92C_CR, R92C_CR_MACTXEN|R92C_CR_MACRXEN, 0) })
 		return r.err
@@ -245,6 +266,7 @@ func (d *driver) Close() error {
 		err = d.stop()
 		d.cancel = nil
 	}
+	d.tx = nil
 	d.usb = nil
 	return err
 }

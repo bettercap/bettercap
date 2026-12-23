@@ -51,7 +51,7 @@ func fixture88F() *fixture8188 {
 
 func Test88FMonitor(t *testing.T) {
 	dev, ok := usr.Lookup(0x0bda, 0xf179)
-	if len(usbIDs88F) != 1 || !ok || !dev.Info.ReceiveOnly || !slices.Equal(dev.Info.Bands, []int{2}) {
+	if len(usbIDs88F) != 1 || !ok || dev.Info.ReceiveOnly || !slices.Equal(dev.Info.Bands, []int{2}) {
 		t.Fatal("invalid USB profile")
 	}
 	if fmt.Sprintf("%x", sha256.Sum256(nicImage88F)) != "e6189d6d7032b83f0ed4284629c43db66262449a866f33fd329e611239f62e1f" {
@@ -60,6 +60,7 @@ func Test88FMonitor(t *testing.T) {
 	d := dev.New().(*driver)
 	f := fixture88F()
 	d.openRX = func(*usr.USB) (bulkRead, error) { return f.readBulk, nil }
+	d.openTX = nil
 	t.Cleanup(func() { _ = d.Close() })
 	ctx := context.Background()
 	for run := range 2 {

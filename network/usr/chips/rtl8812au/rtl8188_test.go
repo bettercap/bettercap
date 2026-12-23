@@ -131,7 +131,7 @@ func Test8188Monitor(t *testing.T) {
 	}
 	for _, id := range usbIDs8188 {
 		device, ok := usr.Lookup(id.vid, id.pid)
-		if !ok || !device.Info.ReceiveOnly || !slices.Equal(device.Info.Bands, []int{2}) || device.New().(*driver).chip != rtl8188 {
+		if !ok || device.Info.ReceiveOnly || !slices.Equal(device.Info.Bands, []int{2}) || device.New().(*driver).chip != rtl8188 {
 			t.Fatalf("invalid registration %x", id)
 		}
 	}
@@ -140,6 +140,7 @@ func Test8188Monitor(t *testing.T) {
 	f := new8188(8)
 	t.Cleanup(func() { _ = d.Close() })
 	d.openRX = func(*usr.USB) (bulkRead, error) { return f.readBulk, nil }
+	d.openTX = nil
 	ctx := context.Background()
 	for run := range 2 {
 		if err := d.Prepare(ctx, &f.usb, nil); err != nil {

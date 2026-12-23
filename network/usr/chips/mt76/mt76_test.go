@@ -1,6 +1,7 @@
 package mt76
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"io"
@@ -287,23 +288,17 @@ func TestParseUcode(t *testing.T) {
 }
 
 func Test7601DescriptorOrderedEndpoints(t *testing.T) {
-	for _, passive := range []bool{false, true} {
-		var ins, outs []int
-		u := &usr.USB{
-			In:  func(n int) (*gousb.InEndpoint, error) { ins = append(ins, n); return &gousb.InEndpoint{}, nil },
-			Out: func(n int) (*gousb.OutEndpoint, error) { outs = append(outs, n); return &gousb.OutEndpoint{}, nil },
-		}
-		_, err := open7601Endpoints(u, []int{7, 2}, []int{9, 3, 4, 2, 6, 1}, passive)
-		wantOut := []int{9}
-		if !passive {
-			wantOut = append(wantOut, 4)
-		}
-		if err != nil || !slices.Equal(ins, []int{7, 2}) || !slices.Equal(outs, wantOut) {
-			t.Fatalf("receive-only %t: endpoints %v/%v, err %v", passive, ins, outs, err)
-		}
-		if _, err := open7601Endpoints(u, []int{7}, []int{9, 3}, passive); err == nil {
-			t.Fatal("accepted incomplete endpoint descriptors")
-		}
+	var ins, outs []int
+	u := &usr.USB{
+		In:  func(n int) (*gousb.InEndpoint, error) { ins = append(ins, n); return &gousb.InEndpoint{}, nil },
+		Out: func(n int) (*gousb.OutEndpoint, error) { outs = append(outs, n); return &gousb.OutEndpoint{}, nil },
+	}
+	_, err := open7601Endpoints(u, []int{7, 2}, []int{9, 3, 4, 2, 6, 1})
+	if err != nil || !slices.Equal(ins, []int{7, 2}) || !slices.Equal(outs, []int{9, 4}) {
+		t.Fatalf("endpoints %v/%v, err %v", ins, outs, err)
+	}
+	if _, err := open7601Endpoints(u, []int{7}, []int{9, 3}); err == nil {
+		t.Fatal("accepted incomplete endpoint descriptors")
 	}
 }
 
@@ -344,5 +339,82 @@ func Test7601ReceiveRetune(t *testing.T) {
 	}
 	if _, ok := <-d.frames; ok {
 		t.Fatal("delivered a read across a retune")
+	}
+}
+
+func TestBuildTXFrame02(t *testing.T) {
+	mgmt := []byte{0x80, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 1, 2, 3, 4, 5, 6, 1, 2, 3, 4, 5, 6, 0, 0}
+	data := []byte{0x08, 0, 0, 0, 2, 1, 2, 3, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+	for _, tc := range []struct {
+		frame   []byte
+		channel int
+		qsel    uint32
+		rate    uint16
+	}{
+		{mgmt, 1, 0, 0},
+		{mgmt, 36, 0, 1 << 13},
+		{data, 1, 2 << 25, 0},
+		{data, 149, 2 << 25, 1 << 13},
+	} {
+		buf, err := buildTXFrame02(tc.frame, tc.channel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := binary.LittleEndian.Uint32(buf)
+		if h&0xffff != uint32((20+len(tc.frame)+3)&^3) || h&(1<<19) == 0 || h&(1<<24) == 0 || h&(3<<25) != tc.qsel {
+			t.Fatalf("chan %d header %#08x", tc.channel, h)
+		}
+		if binary.LittleEndian.Uint16(buf[6:8]) != tc.rate || binary.LittleEndian.Uint16(buf[10:12]) != uint16(len(tc.frame)) || buf[9] != 0xff {
+			t.Fatalf("chan %d txwi %x", tc.channel, buf[4:24])
+		}
+		if !bytes.Equal(buf[24:24+len(tc.frame)], tc.frame) || !bytes.Equal(buf[len(buf)-4:], make([]byte, 4)) {
+			t.Fatalf("chan %d payload/footer mismatch %x", tc.channel, buf)
+		}
+	}
+	if _, err := buildTXFrame02(nil, 1); err == nil {
+		t.Fatal("accepted empty frame")
+	}
+	if _, err := buildTXFrame02(make([]byte, 4097), 1); err == nil {
+		t.Fatal("accepted oversized frame")
+	}
+}
+
+func TestMT7601MonitorTXEnable(t *testing.T) {
+	f := newFakeBus()
+	d := newDriver(f)
+	if err := d.txrxEnable(); err != nil {
+		t.Fatal(err)
+	}
+	if f.regs[MTW_AUTO_RSP_CFG] != 0 || f.regs[MTW_MAC_SYS_CTRL] != MTW_MAC_RX_EN|MTW_MAC_TX_EN ||
+		f.regs[MTW_USB_DMA_CFG]&MTW_USB_TX_EN == 0 || f.regs[MTW_WPDMA_GLO_CFG]&MTW_TX_DMA_EN == 0 {
+		t.Fatalf("monitor TX/RX state auto_rsp=%x mac=%x usb=%x wpdma=%x",
+			f.regs[MTW_AUTO_RSP_CFG], f.regs[MTW_MAC_SYS_CTRL], f.regs[MTW_USB_DMA_CFG], f.regs[MTW_WPDMA_GLO_CFG])
+	}
+	mgmt := []byte{0x80, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 2, 1, 2, 3, 4, 5, 2, 1, 2, 3, 4, 5, 0, 0}
+	if err := d.InjectFrame(mgmt); err == nil {
+		t.Fatal("transmit without USB endpoint succeeded")
+	}
+	if err := d.InjectFrame(nil); err == nil {
+		t.Fatal("accepted empty TX frame")
+	}
+}
+
+func TestAllMT76ProfilesTransmit(t *testing.T) {
+	counts := map[string]int{}
+	for _, dev := range usr.Devices() {
+		switch dev.Info.Name {
+		case "MediaTek MT7601U", "MediaTek MT7610U":
+			counts[dev.Info.Name]++
+			if dev.Info.ReceiveOnly || dev.Info.ProbeRequestsOnly {
+				t.Fatalf("%s %04x:%04x is not transmit-capable: %+v", dev.Info.Name, dev.VID, dev.PID, dev.Info)
+			}
+		}
+	}
+	if counts["MediaTek MT7601U"] != 16 || counts["MediaTek MT7610U"] != 23 {
+		t.Fatalf("profile counts: %+v", counts)
+	}
+	shared, ok := usr.Lookup(0x148f, 0x760a)
+	if !ok || shared.Info.ReceiveOnly || shared.Info.ProbeRequestsOnly {
+		t.Fatalf("shared 148f:760a profile: %+v", shared.Info)
 	}
 }

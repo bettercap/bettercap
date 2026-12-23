@@ -24,9 +24,8 @@ import (
 
 // Driver is one MT76 USB device.
 type Driver struct {
-	bus         bus
-	monitorMCU  *mt76x02USB
-	receiveOnly bool
+	bus        bus
+	monitorMCU *mt76x02USB
 
 	asicVer uint16
 	asicRev uint16

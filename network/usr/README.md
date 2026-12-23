@@ -122,24 +122,28 @@ the stack was developed against.
 
 | Package | Chips | Bands | Firmware | Transmit |
 |---|---|---|---|---|
-| `run` | Ralink RT2870, RT3070, RT3572 | 2.4 GHz, 5 GHz on RT3572 | embedded | raw frames, receive only on two D-Link IDs |
-| `run` | Ralink RT5370, RT5372, RT5572 | 2.4 GHz, 5 GHz on RT5572 | embedded | no |
-| `rt2500usb` | Ralink RT2570 | 2.4 GHz | none | no |
-| `mt76` | MediaTek MT7601U | 2.4 GHz | `mediatek/mt7601u.bin` | raw frames on the two reference IDs |
-| `mt76` | MediaTek MT7610U, MT7630, MT7650 | 2.4 and 5 GHz | `mediatek/mt7610e.bin` or `mt7610u.bin` | diagnostic probe only |
-| `mt76` | MediaTek MT7612U | 2.4 and 5 GHz | `mediatek/mt7662_rom_patch.bin` and `mt7662.bin` | no |
-| `mt792x` | MediaTek MT7921AU | 2.4 and 5 GHz | `WIFI_MT7961_patch_mcu_1_2_hdr.bin` and `WIFI_RAM_CODE_MT7961_1.bin` | no |
-| `mt792x` | MediaTek MT7925AU | 2.4 and 5 GHz | `WIFI_MT7925_PATCH_MCU_1_1_hdr.bin` and `WIFI_RAM_CODE_MT7925_1_1.bin` | no |
-| `ar9271` | Atheros AR9271 | 2.4 GHz | `ath9k_htc/htc_9271-1.4.0.fw` | no |
-| `rtl8187` | Realtek RTL8187L, RTL8187B | 2.4 GHz | none | no |
-| `rtl8812au` | Realtek RTL8188EUS, RTL8188FTV, RTL8192CU, RTL8188CU, RTL8192EU, RTL8192FU | 2.4 GHz | embedded | no |
-| `rtl8812au` | Realtek RTL8812AU, RTL8821AU, RTL8814AU | 2.4 and 5 GHz | embedded | no |
-| `rtw88` | Realtek RTL8822BU, RTL8821CU, RTL8822CU | 2.4 and 5 GHz | embedded | no |
-| `rtw89` | Realtek RTL8922AU | 2.4 and 5 GHz | embedded | no |
+| `run` | Ralink RT2870, RT3070, RT3572 | 2.4 GHz, 5 GHz on RT3572 | embedded | raw frames |
+| `run` | Ralink RT5370, RT5372, RT5572 | 2.4 GHz, 5 GHz on RT5572 | embedded | raw frames |
+| `rt2500usb` | Ralink RT2570 | 2.4 GHz | none | raw frames |
+| `mt76` | MediaTek MT7601U | 2.4 GHz | `mediatek/mt7601u.bin` | raw frames |
+| `mt76` | MediaTek MT7610U, MT7630, MT7650 | 2.4 and 5 GHz | `mediatek/mt7610e.bin` or `mt7610u.bin` | raw frames |
+| `mt76` | MediaTek MT7612U | 2.4 and 5 GHz | `mediatek/mt7662_rom_patch.bin` and `mt7662.bin` | raw frames |
+| `mt792x` | MediaTek MT7921AU | 2.4 and 5 GHz | `WIFI_MT7961_patch_mcu_1_2_hdr.bin` and `WIFI_RAM_CODE_MT7961_1.bin` | raw frames |
+| `mt792x` | MediaTek MT7925AU | 2.4 and 5 GHz | `WIFI_MT7925_PATCH_MCU_1_1_hdr.bin` and `WIFI_RAM_CODE_MT7925_1_1.bin` | raw frames |
+| `mt7663u` | MediaTek MT7663U | 2.4 and 5 GHz | `mediatek/mt7663pr2h_rebb.bin` and `mediatek/mt7663_n9_rebb.bin` | raw frames |
+| `ar9271` | Atheros AR9271 | 2.4 GHz | `ath9k_htc/htc_9271-1.4.0.fw` | raw frames |
+| `ar7010` | Atheros AR7010 + AR9280/AR9287 | 2.4 and 5 GHz | `ath9k_htc/htc_7010-1.4.0.fw` or `htc_7010.fw` | raw frames |
+| `rt73usb` | Ralink RT2571W, RT2671 | 2.4 GHz | `rt73.bin` | raw frames |
+| `rtl8187` | Realtek RTL8187L, RTL8187B | 2.4 GHz | none | raw frames |
+| `rtl8812au` | Realtek RTL8188EUS, RTL8188FTV, RTL8192CU, RTL8188CU, RTL8192EU, RTL8192FU | 2.4 GHz | embedded | raw frames |
+| `rtl8812au` | Realtek RTL8812AU, RTL8821AU, RTL8814AU | 2.4 and 5 GHz | embedded | raw frames |
+| `rtw88` | Realtek RTL8822BU, RTL8821CU, RTL8822CU | 2.4 and 5 GHz | embedded | raw frames |
+| `rtw89` | Realtek RTL8922AU | 2.4 and 5 GHz | embedded | raw frames |
+| `rtl8852` | Realtek RTL8852AU, RTL8852BU | 2.4 and 5 GHz | `rtw8852a_fw.bin` / `rtw8852b_fw-1.bin` | raw frames |
 
 RTL8822BU boards with RF front-end types 12, 18 and 19 also need the
 `rtl8822bu-calibration.bin` asset described in
-[the rtw88 notes](chips/rtw88/PROVENANCE.md). The registry holds 388 USB IDs,
+[the rtw88 notes](chips/rtw88/PROVENANCE.md). The registry holds 502 USB IDs,
 and [a test](chips/all/all_test.go) checks each of them against its chip
 family. Where every source file and table of a driver comes from is recorded in
 its `PROVENANCE.md`.

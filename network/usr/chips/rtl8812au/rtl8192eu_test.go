@@ -92,7 +92,7 @@ func Test92EMonitor(t *testing.T) {
 	}
 	for _, id := range ids {
 		d, ok := usr.Lookup(id.vid, id.pid)
-		if !ok || d.New().(*driver).chip != rtl8192eu || !d.Info.ReceiveOnly || !slices.Equal(d.Info.Bands, []int{2}) {
+		if !ok || d.New().(*driver).chip != rtl8192eu || d.Info.ReceiveOnly || !slices.Equal(d.Info.Bands, []int{2}) {
 			t.Fatalf("%04x:%04x profile %+v", id.vid, id.pid, d)
 		}
 	}
@@ -109,6 +109,7 @@ func Test92EMonitor(t *testing.T) {
 			dev, _ := usr.Lookup(0x2357, 0x0109)
 			d := dev.New().(*driver)
 			d.openRX = func(*usr.USB) (bulkRead, error) { return f.readBulk, nil }
+			d.openTX = nil
 			t.Cleanup(func() { _ = d.Close() })
 			ctx := context.Background()
 			for run := range 2 {

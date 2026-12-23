@@ -11,7 +11,7 @@ import (
 
 func init() {
 	info := deviceInfo
-	info.Name, info.Bands, info.ReceiveOnly = "Ralink RT5572", []int{2, 5}, true
+	info.Name, info.Bands = "Ralink RT5572", []int{2, 5}
 	usr.Register(usr.Device{VID: vendorRalink, PID: 0x5572, Info: info, New: func() usr.Driver { return &Driver{monitorMAC: 0x5592} }})
 }
 

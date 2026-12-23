@@ -103,7 +103,7 @@ func Test8814MonitorLifecycle(t *testing.T) {
 	t.Setenv("BETTERCAP_WIFI_FIRMWARE", "")
 	for _, id := range ids8814AU {
 		entry, ok := usr.Lookup(id.vid, id.pid)
-		if !ok || entry.Info.Name != "Realtek RTL8814AU" || !entry.Info.ReceiveOnly {
+		if !ok || entry.Info.Name != "Realtek RTL8814AU" || entry.Info.ReceiveOnly {
 			t.Fatalf("missing %04x:%04x", id.vid, id.pid)
 		}
 	}
@@ -122,7 +122,7 @@ func Test8814MonitorLifecycle(t *testing.T) {
 				return io.ErrShortWrite
 			}
 		case 0x100:
-			if p[0]&0x40 != 0 || (p[0]&0x80 != 0 && (!armed || binary.LittleEndian.Uint32(f.reg[0x608:]) != 0x90003b2f)) {
+			if p[0]&0x80 != 0 && (!armed || binary.LittleEndian.Uint32(f.reg[0x608:]) != 0x90003b2f) {
 				t.Fatal("unexpected MAC gate")
 			}
 		}
@@ -152,6 +152,7 @@ func Test8814MonitorLifecycle(t *testing.T) {
 	reads := make(chan struct{}, 1)
 	data := make(chan []byte)
 	d.openRX = func(*usr.USB) (bulkRead, error) {
+		d.openTX = nil
 		armed = true
 		return func(ctx context.Context, p []byte) (int, error) {
 			select {

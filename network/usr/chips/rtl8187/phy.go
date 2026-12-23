@@ -117,5 +117,5 @@ func (b board) tune(r *registers, ch int) {
 	r.w8(URTW_CMD, r.r8(URTW_CMD)&^(URTW_CMD_RX_ENABLE|URTW_CMD_TX_ENABLE))
 	r.rfWrite(b.asic, 7, pllChannels[ch])
 	r.delay(10 * time.Millisecond)
-	r.w8(URTW_CMD, URTW_CMD_RX_ENABLE)
+	r.w8(URTW_CMD, URTW_CMD_RX_ENABLE|URTW_CMD_TX_ENABLE)
 }

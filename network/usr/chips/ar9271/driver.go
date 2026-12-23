@@ -17,7 +17,7 @@ func init() {
 	for _, id := range usbIDs {
 		usr.Register(usr.Device{VID: uint16(id >> 16), PID: uint16(id), Info: usr.Info{
 			Name: "Atheros AR9271", Bands: []int{2}, ConflictingModules: []string{"ath9k_htc"}, NeedsFirmware: true, FirmwareName: firmware_name,
-			Reenumerates: true, ReceiveOnly: true, ActiveMonitor: usr.ActiveMonitorNone,
+			Reenumerates: true, ActiveMonitor: usr.ActiveMonitorNone,
 		}, New: func() usr.Driver { return &driver{} }})
 	}
 }
@@ -155,7 +155,16 @@ func (d *driver) Disconnected() <-chan struct{} {
 	defer d.mu.Unlock()
 	return d.disconnected
 }
-func (d *driver) InjectFrame([]byte) error { return errors.ErrUnsupported }
+func (d *driver) InjectFrame(mpdu []byte) error {
+	d.mu.Lock()
+	a, ctx := d.adapter, d.ctx
+	open := d.receiver != nil
+	d.mu.Unlock()
+	if !open || a == nil || ctx == nil {
+		return errors.New("AR9271 transmitter is not open")
+	}
+	return a.inject(ctx, mpdu)
+}
 
 func (d *driver) Open(ctx context.Context) error {
 	d.mu.Lock()

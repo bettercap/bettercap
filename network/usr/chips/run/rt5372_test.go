@@ -12,8 +12,8 @@ import (
 
 func Test5372DualChainEFuseMonitor(t *testing.T) {
 	profile, ok := usr.Lookup(vendorRalink, 0x5372)
-	if !ok || !profile.Info.ReceiveOnly {
-		t.Fatal("missing RT5372 monitor profile")
+	if !ok || profile.Info.ReceiveOnly || profile.Info.ProbeRequestsOnly {
+		t.Fatal("missing transmit-capable RT5372 profile")
 	}
 	e := emulate5370(t)
 	e.regs[rt2860ASICVerID] = 0x53920223
@@ -32,7 +32,7 @@ func Test5372DualChainEFuseMonitor(t *testing.T) {
 	}
 	unplug := errors.New("test bulk endpoint disconnect")
 	e.usb.In = func(int) (*gousb.InEndpoint, error) {
-		if e.bbp[3]&0x18 != 8 || e.bbp[88] != 0x90 || e.rf[1]&RT3070_RX1_PD == 0 || e.rf[56] != 0xc1 || e.regs[RT2860_TX_PIN_CFG]&lnaPE1En != lnaPE1En || e.regs[RT2860_MAC_SYS_CTRL] != RT2860_MAC_RX_EN || e.regs[RT2860_AUTO_RSP_CFG] != 0 || e.bbp[158] != 3 || e.bbp[159] != 0x56 {
+		if e.bbp[3]&0x18 != 8 || e.bbp[88] != 0x90 || e.rf[1]&RT3070_RX1_PD == 0 || e.rf[56] != 0xc1 || e.regs[RT2860_TX_PIN_CFG]&lnaPE1En != lnaPE1En || e.regs[RT2860_MAC_SYS_CTRL] != RT2860_MAC_RX_EN|RT2860_MAC_TX_EN || e.regs[RT2860_AUTO_RSP_CFG] != 0 || e.bbp[158] != 3 || e.bbp[159] != 0x56 {
 			t.Fatal("missing second receive chain, factory calibration or passive MAC setup")
 		}
 		return nil, unplug

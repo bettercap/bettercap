@@ -73,6 +73,7 @@ type monitorTarget struct {
 	stallCal   bool
 	commands   []uint16
 	pipe       *testPipe
+	tx         *testTxPipe
 	started    bool
 	startedCal bool
 }
@@ -80,6 +81,23 @@ type monitorTarget struct {
 func (d *monitorTarget) openPipe() (readPipe, error) {
 	d.pipe = &testPipe{data: make(chan []byte, 2), lost: make(chan struct{})}
 	return d.pipe, nil
+}
+func (d *monitorTarget) openTx() (writePipe, error) {
+	d.tx = &testTxPipe{}
+	return d.tx, nil
+}
+
+type testTxPipe struct {
+	writes [][]byte
+	err    error
+}
+
+func (p *testTxPipe) WriteContext(_ context.Context, b []byte) (int, error) {
+	if p.err != nil {
+		return 0, p.err
+	}
+	p.writes = append(p.writes, bytes.Clone(b))
+	return len(b), nil
 }
 func (d *monitorTarget) control() *control {
 	return &control{read: func(ctx context.Context, b []byte) (int, error) {
@@ -162,7 +180,7 @@ func (d *monitorTarget) send(ctx context.Context, b []byte) (int, error) {
 		if reg == 0x9860 && set&1 != 0 {
 			d.startedCal = true
 		}
-	case 0x04, 0x06, 0x0e:
+	case 0x04, 0x06, 0x0e, 0x10, 0x11, 0x12, 0x13:
 	case 0x0f:
 		if !bytes.Equal(b[12:], []byte{0, 1}) {
 			return 0, errors.New("wrong RF mode")
@@ -237,9 +255,51 @@ func TestDriverAcrossFirmwareRestart(t *testing.T) {
 	if driver.MAC().String() != "00:11:22:33:44:55" || target.services != 9 {
 		t.Fatalf("wrong MAC or services (%d)", target.services)
 	}
+	driver.adapter.startTx = target.openTx
 	if err := driver.Open(ctx); err != nil {
 		t.Fatal(err)
 	}
+	mgmt := []byte{0x80, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 2, 0, 1, 2, 3, 4, 5, 2, 0, 1, 2, 3, 4, 5, 0, 0}
+	data := []byte{0x08, 0x01, 0, 0, 2, 0, 1, 2, 3, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+	if err := driver.InjectFrame(mgmt); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.InjectFrame(data); err != nil {
+		t.Fatal(err)
+	}
+	if len(target.tx.writes) != 2 {
+		t.Fatalf("TX writes %d", len(target.tx.writes))
+	}
+	for i, tc := range []struct {
+		frame []byte
+		ep    byte
+		hdr   int
+	}{{mgmt, 5, 8}, {data, 6, 12}} {
+		w := target.tx.writes[i]
+		if len(w) != 4+tc.hdr+8+len(tc.frame) || binary.LittleEndian.Uint16(w[2:]) != 0x697e || w[4] != tc.ep || !bytes.Equal(w[4+tc.hdr+8:], tc.frame) {
+			t.Fatalf("TX %d wire %x", i, w)
+		}
+		if binary.LittleEndian.Uint16(w[0:]) != uint16(len(w)-4) || be.Uint16(w[6:]) != uint16(tc.hdr+len(tc.frame)) {
+			t.Fatalf("TX %d lengths %x", i, w[:12])
+		}
+		if i == 0 && (w[16] != 0 || w[17] != 0xff || w[12] != 0 || w[13] != 0) {
+			t.Fatalf("mgmt header %x", w[12:20])
+		}
+		if i == 1 && (w[12] != 2 || w[20] != 0 || w[21] != 0xff || w[22] != 0) {
+			t.Fatalf("data header %x", w[12:24])
+		}
+	}
+	if err := driver.InjectFrame(nil); err == nil {
+		t.Fatal("accepted empty TX frame")
+	}
+	if err := driver.InjectFrame(make([]byte, 4096)); err == nil {
+		t.Fatal("accepted oversized TX frame")
+	}
+	target.tx.err = errors.New("bulk write failed")
+	if err := driver.InjectFrame(mgmt); err == nil {
+		t.Fatal("lost TX error")
+	}
+	target.tx.err = nil
 	if target.regs[0x7014] != 0x142c || target.regs[0x50040] != 0x304 || target.regs[0x9874]&0x3fffffff != 0x30a0cccc || target.regs[0x9814]&0xffffe000 != 0xa9d26000 || target.regs[0x99d0]&0x7ffff != 0x4c6b3 || target.maxWrites != 62 {
 		t.Fatalf("incorrect clock, synthesizer, slope or batch count: %#x %#x %#x %#x %#x %d", target.regs[0x7014], target.regs[0x50040], target.regs[0x9874], target.regs[0x9814], target.regs[0x99d0], target.maxWrites)
 	}
@@ -294,6 +354,7 @@ func TestDriverAcrossFirmwareRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	driver.adapter.startBulk = target.openPipe
+	driver.adapter.startTx = target.openTx
 	if driver.adapter.fresh || target.services != 9 {
 		t.Fatal("warm reopen repeated cold handshake")
 	}
@@ -302,6 +363,9 @@ func TestDriverAcrossFirmwareRestart(t *testing.T) {
 	}
 	if err := driver.Close(); err != nil || target.started || !target.pipe.closed {
 		t.Fatalf("incomplete close: %v", err)
+	}
+	if err := driver.InjectFrame(mgmt); err == nil {
+		t.Fatal("transmit after close")
 	}
 }
 
@@ -372,7 +436,7 @@ func TestRegisteredBoardIDs(t *testing.T) {
 	}
 	for _, id := range usbIDs {
 		dev, ok := usr.Lookup(uint16(id>>16), uint16(id))
-		if !ok || !dev.Info.ReceiveOnly || !dev.Info.Reenumerates || dev.Info.FirmwareName != firmware_name || !errors.Is(dev.New().InjectFrame(nil), errors.ErrUnsupported) {
+		if !ok || dev.Info.ReceiveOnly || !dev.Info.Reenumerates || dev.Info.FirmwareName != firmware_name || dev.New().InjectFrame(nil) == nil {
 			t.Fatalf("AR9271 USB ID %#x: %+v", id, dev)
 		}
 	}

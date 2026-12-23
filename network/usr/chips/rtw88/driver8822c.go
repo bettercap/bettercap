@@ -17,8 +17,10 @@ func init() {
 	for _, id := range ids8822CU {
 		d := usr.Device{VID: id[0], PID: id[1], InterfaceClass: gousb.ClassVendorSpec, Info: usr.Info{
 			Name: "Realtek RTL8822CU", Bands: []int{2, 5}, NeedsFirmware: true, FirmwareName: "rtl8822c_fw_nic.bin",
-			ReceiveOnly: true, ActiveMonitor: usr.ActiveMonitorNone, ConflictingModules: []string{"rtw88_8822cu", "8822cu"},
-		}, New: func() usr.Driver { return &driver8822C{monitorC: newMonitorC("RTL8822CU"), phyInput: phyInput8822C} }}
+			ActiveMonitor: usr.ActiveMonitorNone, ConflictingModules: []string{"rtw88_8822cu", "8822cu"},
+		}, New: func() usr.Driver {
+			return &driver8822C{monitorC: newMonitorCWithChecksum("RTL8822CU", 24), phyInput: phyInput8822C}
+		}}
 		if id == [2]uint16{0x2357, 0x0137} {
 			d.MatchConfig = config8822CU
 		}

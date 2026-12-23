@@ -57,6 +57,21 @@ type fakeChip struct {
 	phy               [2][128]byte
 	resetCount        int
 	failSynth         bool
+	txData, txMgmt    [][]byte
+}
+
+type txSink8187 struct {
+	f      *fakeChip
+	isMgmt bool
+}
+
+func (w txSink8187) Write(p []byte) (int, error) {
+	if w.isMgmt {
+		w.f.txMgmt = append(w.f.txMgmt, bytes.Clone(p))
+	} else {
+		w.f.txData = append(w.f.txData, bytes.Clone(p))
+	}
+	return len(p), nil
 }
 
 func newFake(width int, asic byte) *fakeChip {
@@ -139,9 +154,6 @@ func (f *fakeChip) write(req byte, addr, page uint16, p []byte) error {
 			window[0] = 0 // EEPROM autoload complete
 		}
 	case 0xff37:
-		if p[0]&4 != 0 {
-			return errors.New("MAC transmitter enabled by receiver")
-		}
 		if p[0]&0x10 != 0 {
 			f.resetCount++
 			window[0] &^= 0x10
@@ -214,7 +226,7 @@ func TestMonitor(t *testing.T) {
 			f.reg[0][0xe1] = 2
 			f.reg[0][0x5e] = 0x20
 			profile, ok := usr.Lookup(0x0bda, tc.pid)
-			if !ok || !profile.Info.ReceiveOnly || profile.Info.NeedsFirmware {
+			if !ok || profile.Info.ReceiveOnly || profile.Info.NeedsFirmware {
 				t.Fatalf("bad registry profile %+v", profile)
 			}
 			d := profile.New().(*driver)
@@ -241,6 +253,13 @@ func TestMonitor(t *testing.T) {
 					}
 				}, nil
 			}
+			d.openTX = func(_ *usr.USB, b bool) (bulkWrite, bulkWrite, error) {
+				data := txSink8187{f, false}
+				if b {
+					return txSink8187{f, true}, data, nil
+				}
+				return data, data, nil
+			}
 			t.Cleanup(func() { d.Close() })
 			ctx := context.Background()
 			if err := d.Prepare(ctx, &f.usb, nil); err != nil {
@@ -260,8 +279,16 @@ func TestMonitor(t *testing.T) {
 				t.Fatal(err)
 			}
 			b := tc.endpoint == 3
-			if f.rf[7] != 0x085c || f.gainRows != 95 || f.agcRows < 128 || f.reg[0][0x37] != 8 || f.reg[0][0x9f] != 3 {
+			if f.rf[7] != 0x085c || f.gainRows != 95 || f.agcRows < 128 || f.reg[0][0x37] != URTW_CMD_RX_ENABLE|URTW_CMD_TX_ENABLE || f.reg[0][0x9f] != 3 {
 				t.Fatalf("RF7=%x gain=%d AGC=%d CMD=%x antenna=%x", f.rf[7], f.gainRows, f.agcRows, f.reg[0][0x37], f.reg[0][0x9f])
+			}
+			tconf := binary.LittleEndian.Uint32(f.reg[0][URTW_TX_CONF:])
+			if !b {
+				if tconf&txConfCWMIN == 0 || tconf&txConfDISCW == 0 || tconf&txConfNoICV == 0 || tconf&txConfMXDMA != txConfMXDMA2048 {
+					t.Fatalf("RTL8187L TX_CONF %#08x", tconf)
+				}
+			} else if tconf&txConfHWSeqNum == 0 || tconf&txConfDisReqQSize == 0 || binary.LittleEndian.Uint16(f.reg[0][URTW_MSR:])&txConfLinkEnEDCA == 0 {
+				t.Fatalf("RTL8187B TX_CONF %#08x", tconf)
 			}
 			if b {
 				if f.rf[3] != 0x80 || f.phy[0][0x22] != 0x2c || f.extended[0x42] != 1 || binary.LittleEndian.Uint16(f.reg[3][0x72:]) != 0x59fa || f.phy[1][0x41] != 0x88 {
@@ -272,6 +299,35 @@ func TestMonitor(t *testing.T) {
 			}
 			if tc.name == "z2 RF" && (f.rf[3] != 0x80 || f.phy[0][0x21] != 0x37 || f.phy[0][0x0b] != 0x43) {
 				t.Fatal("RTL8225z2 gain configuration missing")
+			}
+			var txMgmt, txData []byte
+			if b {
+				txMgmt = []byte{0x80, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 2, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 2, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0, 0}
+				txData = []byte{0x08, 0x01, 0, 0, 2, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+			} else {
+				txMgmt = []byte{0x80, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 2, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 2, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0, 0}
+			}
+			if err := d.InjectFrame(txMgmt); err != nil {
+				t.Fatal(err)
+			}
+			if b {
+				if err := d.InjectFrame(txData); err != nil {
+					t.Fatal(err)
+				}
+				if len(f.txMgmt) != 1 || len(f.txData) != 1 || len(f.txMgmt[0]) != 32+len(txMgmt) || f.txMgmt[0][21] != urtwTXMaxRetry {
+					t.Fatalf("RTL8187B TX routing/data: mgmt=%d data=%d", len(f.txMgmt), len(f.txData))
+				}
+				if got := binary.LittleEndian.Uint32(f.txMgmt[0]); got&0xfff != uint32(len(txMgmt)) || got&txFlagNoEnc == 0 || (got>>24)&0xf != urtwTXRateCCK11 {
+					t.Fatalf("RTL8187B TX flag %#08x", got)
+				}
+				if binary.LittleEndian.Uint16(f.txMgmt[0][14:16]) == 0 {
+					t.Fatal("RTL8187B TX duration not set")
+				}
+			} else if len(f.txData) != 1 || len(f.txData[0]) != 12+len(txMgmt) || binary.LittleEndian.Uint32(f.txData[0][8:12]) != 3|7<<4|urtwTXMaxRetry<<8 {
+				t.Fatalf("RTL8187L TX descriptor %x", f.txData)
+			}
+			if err := d.InjectFrame(nil); err == nil {
+				t.Fatal("accepted empty TX frame")
 			}
 			next(t, ready)
 			urbs <- captureRecord(b, 1)
@@ -295,7 +351,7 @@ func TestMonitor(t *testing.T) {
 			if err := d.SetChannel(14, true); err != nil {
 				t.Fatal(err)
 			}
-			if f.rf[7] != 0xf72 || binary.LittleEndian.Uint16(f.reg[0][0x3c:]) != 0xffff || f.reg[0][0x37] != 8 {
+			if f.rf[7] != 0xf72 || binary.LittleEndian.Uint16(f.reg[0][0x3c:]) != 0xffff || f.reg[0][0x37] != URTW_CMD_RX_ENABLE|URTW_CMD_TX_ENABLE {
 				t.Fatal("retry failed to restore capture")
 			}
 			urbs <- captureRecord(b, 2)

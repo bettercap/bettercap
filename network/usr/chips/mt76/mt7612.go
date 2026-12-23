@@ -45,7 +45,7 @@ func init() {
 		profile := usr.Device{VID: id[0], PID: id[1],
 			Info: usr.Info{Name: "MediaTek MT7612U", Bands: []int{2, 5}, NeedsFirmware: true,
 				FirmwareName:       "mediatek/mt7662_rom_patch.bin and mediatek/mt7662.bin",
-				ConflictingModules: []string{"mt76x2u"}, ActiveMonitor: usr.ActiveMonitorNone, ReceiveOnly: true},
+				ConflictingModules: []string{"mt76x2u"}, ActiveMonitor: usr.ActiveMonitorNone},
 			New: func() usr.Driver { return &mt7612{} },
 		}
 		if id == [2]uint16{0x2357, 0x0137} {
@@ -158,8 +158,20 @@ func (d *mt7612) SetChannel(channel int, scan bool) error {
 	}
 	return d.tune(d.ctx, channel, scan)
 }
-func (d *mt7612) InjectFrame([]byte) error {
-	return fmt.Errorf("mt7612: receive-only driver: %w", errors.ErrUnsupported)
+func (d *mt7612) InjectFrame(mpdu []byte) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.cancel == nil || d.tuned.Load() == nil {
+		return errors.New("mt7612: transmit needs an open, tuned radio")
+	}
+	packet, err := buildTXFrame02(mpdu, *d.tuned.Load())
+	if err != nil {
+		return fmt.Errorf("mt7612: %w", err)
+	}
+	if err := writeBulk(d.ctx, d.command, packet); err != nil {
+		return fmt.Errorf("mt7612: transmit: %w", err)
+	}
+	return nil
 }
 func (d *mt7612) Frames() <-chan usr.Frame      { return d.frames }
 func (d *mt7612) Disconnected() <-chan struct{} { return d.done }

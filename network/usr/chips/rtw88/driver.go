@@ -19,8 +19,10 @@ func init() {
 	for _, id := range ids8822B {
 		usr.Register(usr.Device{VID: id[0], PID: id[1], Info: usr.Info{
 			Name: "Realtek RTL8822BU", Bands: []int{2, 5}, NeedsFirmware: true, FirmwareName: "rtl8822bu_fw.bin",
-			ReceiveOnly: true, ActiveMonitor: usr.ActiveMonitorNone, ConflictingModules: []string{"rtw88_8822bu", "88x2bu"},
-		}, New: func() usr.Driver { return &driver{firmwarePipe: firmwarePipe, receiver: openRX} }})
+			ActiveMonitor: usr.ActiveMonitorNone, ConflictingModules: []string{"rtw88_8822bu", "88x2bu"},
+		}, New: func() usr.Driver {
+			return &driver{firmwarePipe: firmwarePipe, receiver: openRX, sender: openTX, checksumWords: 16}
+		}})
 	}
 }
 
@@ -53,19 +55,23 @@ func openRX(u *usr.USB) (readUSB, error) {
 }
 
 type driver struct {
-	mu           sync.Mutex
-	usb          *usr.USB
-	board        Board
-	tables       radioTables
-	firmwarePipe func(*usr.USB) (sendFirmware, error)
-	receiver     func(*usr.USB) (readUSB, error)
-	ctx          context.Context
-	cancel       context.CancelFunc
-	frames       chan usr.Frame
-	done         chan struct{}
-	tuned        atomic.Pointer[int]
-	grant        uint32
-	restoreGrant bool
+	mu            sync.Mutex
+	txMu          sync.Mutex
+	usb           *usr.USB
+	board         Board
+	tables        radioTables
+	firmwarePipe  func(*usr.USB) (sendFirmware, error)
+	receiver      func(*usr.USB) (readUSB, error)
+	sender        func(*usr.USB) (bulkWrite, error)
+	checksumWords int
+	tx            bulkWrite
+	ctx           context.Context
+	cancel        context.CancelFunc
+	frames        chan usr.Frame
+	done          chan struct{}
+	tuned         atomic.Pointer[int]
+	grant         uint32
+	restoreGrant  bool
 }
 
 func (d *driver) Prepare(ctx context.Context, u *usr.USB, progress usr.ProgressFunc) error {
@@ -95,7 +101,18 @@ func (d *driver) MAC() net.HardwareAddr         { return bytes.Clone(d.board.MAC
 func (d *driver) Channels() []int               { return slices.Clone(channels8822B[:]) }
 func (d *driver) Frames() <-chan usr.Frame      { return d.frames }
 func (d *driver) Disconnected() <-chan struct{} { return d.done }
-func (d *driver) InjectFrame([]byte) error      { return errors.ErrUnsupported }
+func (d *driver) InjectFrame(mpdu []byte) error {
+	d.mu.Lock()
+	ctx, tx, ch := d.ctx, d.tx, 0
+	if p := d.tuned.Load(); p != nil {
+		ch = *p
+	}
+	d.mu.Unlock()
+	if ch == 0 {
+		return errors.New("RTL8822BU monitor is closed")
+	}
+	return injectTX(ctx, &d.txMu, tx, mpdu, ch, d.checksumWords)
+}
 
 func (d *driver) antennaGrant(r *registers) {
 	r.poll(0x1703, 1, 0x20, 0x20, 100*time.Millisecond)
@@ -164,17 +181,30 @@ func (d *driver) Open(ctx context.Context) error {
 	if err != nil {
 		return errors.Join(err, d.stop())
 	}
+	var tx bulkWrite
+	if d.sender != nil {
+		tx, err = d.sender(d.usb)
+		if err != nil {
+			return errors.Join(err, d.stop())
+		}
+	}
 	d.ctx, d.cancel = context.WithCancel(ctx)
 	d.frames, d.done = make(chan usr.Frame, 64), make(chan struct{})
+	d.tx = tx
 	ch := 1
 	d.tuned.Store(&ch)
 	go d.receive(read, &ch)
 	r.monitorFilters()
-	r.update(reg_cr, 1, macGates, macRX)
+	gate := uint32(macRX)
+	if tx != nil {
+		gate |= macTX
+	}
+	r.update(reg_cr, 1, macGates, gate)
 	if r.err != nil {
 		d.cancel()
 		<-d.done
 		d.cancel = nil
+		d.tx = nil
 		return errors.Join(r.err, d.stop())
 	}
 	return nil
@@ -233,7 +263,11 @@ func (d *driver) SetChannel(ch int, _ bool) error {
 	r := registers{ctx: d.ctx, usb: d.usb}
 	r.update(reg_cr, 1, macGates, 0)
 	r.tune8822B(d.board, ch, previous)
-	r.update(reg_cr, 1, macGates, macRX)
+	gate := uint32(macRX)
+	if d.tx != nil {
+		gate |= macTX
+	}
+	r.update(reg_cr, 1, macGates, gate)
 	if r.err != nil {
 		stop := registers{ctx: context.Background(), usb: d.usb}
 		stop.update(reg_cr, 1, macGates, 0)
@@ -268,6 +302,7 @@ func (d *driver) Close() error {
 		err = d.stop()
 		d.cancel = nil
 	}
+	d.tx = nil
 	d.usb = nil
 	return err
 }

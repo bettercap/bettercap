@@ -16,9 +16,22 @@ var be = binary.BigEndian
 
 // All REG_IN/REG_OUT transactions have a single owner during board discovery.
 type control struct {
-	read, write func(context.Context, []byte) (int, error)
-	endpoint    byte
-	seq         uint16
+	read, write    func(context.Context, []byte) (int, error)
+	endpoint       byte
+	mgmtEndpoint   byte
+	dataBeEndpoint byte
+	seq            uint16
+}
+
+func (c *control) txEndpoints() (byte, byte) {
+	mgmt, be := c.mgmtEndpoint, c.dataBeEndpoint
+	if mgmt == 0 {
+		mgmt = monitor_ep_default
+	}
+	if be == 0 {
+		be = data_be_ep_default
+	}
+	return mgmt, be
 }
 
 func openControl(u *usr.USB) (*control, error) {
@@ -144,8 +157,13 @@ func (c *control) connectServices(ctx context.Context, ready []byte) error {
 			return fmt.Errorf("invalid HTC service %#04x response %x", svc, response)
 		}
 		assigned[ep] = true
-		if svc == wmi_control_svc {
+		switch svc {
+		case wmi_control_svc:
 			c.endpoint = ep
+		case wmi_mgmt_svc:
+			c.mgmtEndpoint = ep
+		case wmi_data_be_svc:
+			c.dataBeEndpoint = ep
 		}
 	}
 	if err := c.send(ctx, 0, []byte{0, htc_msg_config_pipe_id, usb_wlan_tx_pipe, htc_credits_ar9271}); err != nil {

@@ -98,10 +98,6 @@ func emulate5370(t *testing.T) *usb5370 {
 				e.rf[17] = byte(e.regs[RT2860_H2M_MAILBOX])
 			}
 			e.regs[RT2860_H2M_MAILBOX] = 0
-		case RT2860_MAC_SYS_CTRL:
-			if v&RT2860_MAC_TX_EN != 0 {
-				t.Fatal("enabled MAC TX on receive-only adapter")
-			}
 		}
 		e.regs[base] = v
 		return nil
@@ -111,8 +107,8 @@ func emulate5370(t *testing.T) *usb5370 {
 
 func Test5370BootAndTune(t *testing.T) {
 	profile, ok := usr.Lookup(vendorRalink, 0x5370)
-	if !ok || !profile.Info.ReceiveOnly {
-		t.Fatal("missing receive-only registry profile")
+	if !ok || profile.Info.ReceiveOnly || profile.Info.ProbeRequestsOnly {
+		t.Fatal("missing transmit-capable RT5370 profile")
 	}
 	d := profile.New().(*Driver)
 	e := emulate5370(t)
@@ -124,8 +120,8 @@ func Test5370BootAndTune(t *testing.T) {
 	}
 	removed := errors.New("unplugged while opening bulk endpoint")
 	e.usb.In = func(n int) (*gousb.InEndpoint, error) {
-		if n != 1 || e.regs[RT2860_MAC_SYS_CTRL] != RT2860_MAC_RX_EN || e.regs[RT2860_AUTO_RSP_CFG] != 0 || e.regs[RT2860_USB_DMA_CFG]&RT2860_USB_TX_EN != 0 {
-			t.Fatal("incorrect monitor configuration")
+		if n != 1 || e.regs[RT2860_MAC_SYS_CTRL] != RT2860_MAC_RX_EN|RT2860_MAC_TX_EN || e.regs[RT2860_AUTO_RSP_CFG] != 0 || e.regs[RT2860_USB_DMA_CFG]&RT2860_USB_TX_EN == 0 || e.regs[RT2860_WPDMA_GLO_CFG]&RT2860_TX_DMA_EN == 0 {
+			t.Fatal("incorrect monitor transmit configuration")
 		}
 		if sum := fmt.Sprintf("%x", sha256.Sum256(e.fw[:])); sum != "b94fcb60065735d18709096cbe0e5345833fc15832e950669e2c9a2d838ae1b9" {
 			t.Fatalf("uploaded firmware %s", sum)
@@ -150,8 +146,18 @@ func Test5370BootAndTune(t *testing.T) {
 	if err := d.SetChannel(36, true); err == nil || d.channel.Load() != 14 {
 		t.Fatal("accepted unsupported channel")
 	}
-	if err := d.InjectFrame(nil); !errors.Is(err, errors.ErrUnsupported) {
+	w := &recordWriter{}
+	d.out = w
+	mpdu := []byte{0x80, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 2, 3, 4, 5, 6, 7, 2, 3, 4, 5, 6, 7, 0, 0}
+	if err := d.InjectFrame(mpdu); err != nil {
 		t.Fatalf("transmit: %v", err)
+	}
+	if len(w.writes) != 1 || len(w.writes[0]) != (4+txwiSize+len(mpdu)+3)&^3 || binary.LittleEndian.Uint16(w.writes[0][4+6:4+8]) != uint16(len(mpdu)) || !bytes.Equal(w.writes[0][4+txwiSize:4+txwiSize+len(mpdu)], mpdu) {
+		t.Fatalf("bad TX descriptor: %x", w.writes)
+	}
+	before := len(w.writes)
+	if err := d.InjectFrame(nil); err == nil || len(w.writes) != before {
+		t.Fatalf("empty frame: %v", err)
 	}
 	if err := d.Close(); err != nil || e.regs[RT2860_MAC_SYS_CTRL] != 0 {
 		t.Fatalf("close: %v", err)
@@ -185,5 +191,44 @@ func Test5370IdentityAndReceive(t *testing.T) {
 	clear(buf)
 	if f.Freq != 2472 || f.RSSI != -45 || len(f.MPDU) != 24 || !bytes.Equal(f.MPDU[:2], []byte{0x80, 0}) {
 		t.Fatalf("receive record %+v", f)
+	}
+}
+
+type recordWriter struct{ writes [][]byte }
+
+func (w *recordWriter) Write(p []byte) (int, error) {
+	w.writes = append(w.writes, bytes.Clone(p))
+	return len(p), nil
+}
+
+func Test5370TXErrorPaths(t *testing.T) {
+	e := emulate5370(t)
+	d := &Driver{usb: &e.usb, monitorMAC: 0x5390}
+	if err := d.InjectFrame([]byte{0x80}); err == nil {
+		t.Fatal("transmit before open")
+	}
+	d.open.Store(true)
+	d.out = &recordWriter{}
+	if err := d.InjectFrame(nil); err == nil {
+		t.Fatal("accepted empty frame")
+	}
+	if err := d.InjectFrame(make([]byte, 4097)); err == nil {
+		t.Fatal("accepted oversized frame")
+	}
+	if _, err := d.TXCount(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDLinkProfilesTransmit(t *testing.T) {
+	for _, pid := range []uint16{0x3c16, 0x3c0a} {
+		profile, ok := usr.Lookup(0x07d1, pid)
+		if !ok || profile.Info.ReceiveOnly || profile.Info.ProbeRequestsOnly {
+			t.Fatalf("missing transmit D-Link profile %#04x: %+v", pid, profile)
+		}
+		d := profile.New().(*Driver)
+		if d.monitorMAC != 0 {
+			t.Fatalf("D-Link %#04x should use the RT30xx path, got monitor MAC %#04x", pid, d.monitorMAC)
+		}
 	}
 }

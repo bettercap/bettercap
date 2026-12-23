@@ -20,15 +20,15 @@ type usbBus struct {
 	rx       *gousb.InEndpoint
 }
 
-func newUSBBus(u *usr.USB, receiveOnly bool) (*usbBus, error) {
+func newUSBBus(u *usr.USB) (*usbBus, error) {
 	in, out, err := u.BulkEndpoints()
 	if err != nil {
 		return nil, err
 	}
-	return open7601Endpoints(u, in, out, receiveOnly)
+	return open7601Endpoints(u, in, out)
 }
 
-func open7601Endpoints(u *usr.USB, in, out []int, receiveOnly bool) (*usbBus, error) {
+func open7601Endpoints(u *usr.USB, in, out []int) (*usbBus, error) {
 	if len(in) != 2 || len(out) != 6 {
 		return nil, fmt.Errorf("mt7601: expected 2 bulk IN and 6 bulk OUT endpoints, got %d/%d", len(in), len(out))
 	}
@@ -43,10 +43,10 @@ func open7601Endpoints(u *usr.USB, in, out []int, receiveOnly bool) (*usbBus, er
 	if b.fw, err = u.Out(out[0]); err != nil { // MT_EP_OUT_INBAND_CMD
 		return nil, err
 	}
-	if !receiveOnly {
-		b.tx, err = u.Out(out[2]) // MT_EP_OUT_AC_BE
+	if b.tx, err = u.Out(out[2]); err != nil { // MT_EP_OUT_AC_BE
+		return nil, err
 	}
-	return b, err
+	return b, nil
 }
 
 func (b *usbBus) read(reg uint16) (uint32, error) {

@@ -11,7 +11,7 @@ import (
 func Test7610RetailBoards(t *testing.T) {
 	for _, id := range [][2]uint16{{0x13b1, 0x003e}, {0x0b05, 0x17d1}, {0x148f, 0x761a}, {0x2357, 0x0105}} {
 		profile, ok := usr.Lookup(id[0], id[1])
-		if !ok || !profile.Info.ProbeRequestsOnly {
+		if !ok || profile.Info.ProbeRequestsOnly || profile.Info.ReceiveOnly {
 			t.Fatalf("unexpected profile for %04x:%04x: %+v", id[0], id[1], profile)
 		}
 		d := profile.New().(*mt7610)

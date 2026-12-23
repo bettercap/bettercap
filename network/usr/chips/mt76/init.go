@@ -222,11 +222,8 @@ func (d *Driver) txrxEnable() error {
 		return err
 	}
 
-	if d.receiveOnly {
-		if err := d.write(MTW_AUTO_RSP_CFG, 0); err != nil {
-			return err
-		}
-		return d.write(MTW_MAC_SYS_CTRL, MTW_MAC_RX_EN)
+	if err := d.write(MTW_AUTO_RSP_CFG, 0); err != nil {
+		return err
 	}
 	return d.write(MTW_MAC_SYS_CTRL, MTW_MAC_RX_EN|MTW_MAC_TX_EN)
 }

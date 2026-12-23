@@ -116,13 +116,14 @@ func TestRegisteredReceiver(t *testing.T) {
 	var d *driver
 	for _, id := range wlanIDs {
 		p, ok := usr.Lookup(id[0], id[1])
-		if !ok || p.Info.Name != "Realtek RTL8922AU" || !p.Info.ReceiveOnly || p.InterfaceClass != gousb.ClassVendorSpec {
+		if !ok || p.Info.Name != "Realtek RTL8922AU" || p.Info.ReceiveOnly || p.InterfaceClass != gousb.ClassVendorSpec {
 			t.Fatal(id, p)
 		}
 		d = p.New().(*driver)
 	}
 	b := newSimulatedRadio()
 	d.pipes = func(*usr.USB) (readUSB, writeFirmware, error) { return b.rx, b.send, nil }
+	d.sender = nil
 	ctx := context.Background()
 	for cycle := range 2 {
 		b.packets = 0
@@ -135,8 +136,8 @@ func TestRegisteredReceiver(t *testing.T) {
 		if err := d.Open(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if !errors.Is(d.InjectFrame(nil), errors.ErrUnsupported) {
-			t.Fatal("receive-only profile")
+		if err := d.InjectFrame(nil); err == nil {
+			t.Fatal("accepted empty TX frame")
 		}
 		b.capture(t, d, 1)
 		var last = 1

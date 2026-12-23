@@ -35,9 +35,8 @@ endpoints), firmware resolution and upload, the init sequence
 (`mtw_init_locked` monitor subset: MAC defaults, MAC address, DMA, TX power,
 radio enable, RF/BBP init), the calibration sequence (`mt7601_rf_setup`,
 `mt7601_rxdc_cal`), `mtw_txrx_enable`, RX loop and TX injection, and
-registration for the reference IDs 148f:7601 and 148f:760b. The other 15 USB
-IDs have receive-only profiles. Their in-band firmware and packet queues are
-selected in USB descriptor order. Cold boot writes ILM and DLM separately,
+registration for all 16 MT7601U USB IDs. Their in-band firmware and packet
+queues are selected in USB descriptor order and all use the same transmit path. Cold boot writes ILM and DLM separately,
 checks that each DMA block was consumed, transfers the IVB and waits for the
 MCU. Warm startup reuses the running firmware. [Linux MT7601U USB ID table](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt7601u/usb.c) · [MT7601U firmware protocol](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt7601u/mcu.c)
 
@@ -66,7 +65,8 @@ Upstream source: linux-firmware `mediatek/mt7601u.bin`.
 ## MT7610U
 
 The Go port handles the MT7610U reference USB IDs and MT7650 silicon behind
-the same descriptor. It implements 20 MHz monitor capture and a factory-address
+the same descriptor. It implements 20 MHz monitor capture, raw frame
+transmission using the shared MT76x02 USB TX descriptor, and a factory-address
 broadcast probe for hardware diagnostics.
 
 The MAC, BBP, RF and frequency tables come from Ralink's
@@ -95,10 +95,11 @@ adapter. The test firmware and USB transactions used by the Go tests are synthet
 [wifit3 reference adapter notes](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/mt76x0u/MT76X0U.md)
 
 The 24 USB IDs include the 5 GHz Archer T1U and two composite adapters.
-MT7630/7650 require WLAN interface class/subclass/protocol ff/02/ff.
+MT7630/7650 require WLAN interface class/subclass/protocol ff/02/ff and use the
+same transmit path as the standalone MT7610U boards.
 The MT7630 strap selects the 2.4 GHz RF table and bypasses standalone-radio
 calibration. For 148f:760a a read of the ASIC version selects the MT7601U or
-MT76x0 receive driver before any firmware transfer.
+MT76x0 driver before any firmware transfer; both are transmit-capable.
 [wifit3 USB IDs](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/mt76x0u/constants.py)
 [Linux mt76x0 USB table](https://github.com/torvalds/linux/blob/f802b6558eb81bd5888d761a0cdc8afe5fd8c941/drivers/net/wireless/mediatek/mt76/mt76x0/usb.c)
 
@@ -132,9 +133,10 @@ strips the patch and main image headers before transfer.
 python3 tools/regtable/gen_mt7612.py --src /path/to/wifit3/src/wifit3/chips/mt76x2u/constants.py --out network/usr/chips/mt76/mt7612_regs_gen.go
 ```
 
-The receive driver registers all 15 reference and retail WLAN IDs, including MT7632/7662 combo boards.
-It reads the board EEPROM, applies crystal trim, selects RF/BBP tables and
-calibrates the receiver before enabling the MAC. It exposes the primary
+The driver registers all 15 reference and retail WLAN IDs, including
+MT7632/7662 combo boards. It reads the board EEPROM, applies crystal trim,
+selects RF/BBP tables and calibrates the receiver before enabling the MAC, and
+uses the shared MT76x02 USB TX descriptor for raw frame injection. It exposes the primary
 20 MHz channels in the Python port, filtered by the board's band mask. USB
 aggregation and MAC auto-response are disabled. The USB record decoder shares
 the MT76x02 RXWI layout with MT7610U. Per-channel EEPROM gain and RSSI

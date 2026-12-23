@@ -61,9 +61,14 @@ Only the monitor mode paths are ported, matching what bettercap needs:
   `run_maxrssi_chain` -> `rx.go`
 - `run_set_tx_desc`, tail of `run_tx` -> `tx.go`
 
+`RT2860_EEPROM_DELTAPWR` and `b4inc()` are ported in `eeprom.go`; the
+2.4GHz and 5GHz 40MHz per-rate TX power words are derived from the factory
+register words exactly as in `run_read_eeprom()`. The monitor TX path uses
+the 20MHz power words and selects CCK on 2.4GHz and OFDM 6Mbps on 5GHz.
+
 Not ported: STA/AP/IBSS state machines, rate control (AMRR), crypto/key
-tables, aggregation, beaconing, TSF sync, LEDs, 40MHz and 5GHz txpower
-compensation, and RT3593-specific paths.
+tables, aggregation, beaconing, TSF sync, LEDs, 40MHz channel operation, and
+RT3593-specific paths.
 
 ## Firmware
 
@@ -87,10 +92,12 @@ Upstream source of the blob: `linux-firmware` (`rt2870.bin`), sha256
 ## RT5370
 
 The reference `148f:5370` profile verifies the RT5390 MAC, the RF5370 ID
-in EEPROM word zero and the 1T1R antenna configuration. The Go receiver
+in EEPROM word zero and the 1T1R antenna configuration. The Go driver
 uses the RT5390 BBP and RF initialization, factory trim and 2.4 GHz channel
 sequence from FreeBSD. Its receive format uses a 16-byte RXWI and the
-hardware strips the FCS. The radio reports receive-only capabilities.
+hardware strips the FCS. Monitor TX/RX enable follows FreeBSD
+`run_txrx_enable`, and the TX descriptor follows `run_set_tx_desc` for all
+RT53xx/RT5592 and RT30xx profiles, including the two D-Link IDs.
 [FreeBSD run(4) at 9dbdb1f](https://github.com/freebsd/freebsd-src/blob/9dbdb1fb4f5a5f83e2163327280c0a6b76cb01fd/sys/dev/usb/wlan/if_run.c)
 [wifit3 RT5370 reference board](https://github.com/derv82/wifit3/blob/2a2d91ed908867496c76c470ae143af864b07022/src/wifit3/chips/rt5370/RT5370.md)
 

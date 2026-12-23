@@ -53,9 +53,6 @@ func monitor8821C(t *testing.T, bluetooth bool) *monitorFixture8821C {
 			}
 		}
 		if reg == 0x100 {
-			if p[0]&macTX != 0 {
-				t.Fatal("air TX enabled")
-			}
 			if p[0]&macRX != 0 && (!f.armed || f.regs[0x608] != 1 || f.regs[0x60b] != 0x90) {
 				t.Fatal("RX gate opened before endpoint and filters")
 			}
@@ -80,10 +77,11 @@ func monitor8821C(t *testing.T, bluetooth bool) *monitorFixture8821C {
 	}
 	for _, id := range ids8821CU {
 		dev, ok := usr.Lookup(id[0], id[1])
-		if !ok || dev.InterfaceClass != gousb.ClassVendorSpec || !dev.Info.ReceiveOnly || dev.Info.ActiveMonitor != usr.ActiveMonitorNone {
+		if !ok || dev.InterfaceClass != gousb.ClassVendorSpec || dev.Info.ReceiveOnly || dev.Info.ActiveMonitor != usr.ActiveMonitorNone {
 			t.Fatal("wrong RTL8821CU registration", id)
 		}
 		f.driver = dev.New().(*driver8821C)
+		f.driver.sender = nil
 	}
 	f.driver.firmwarePipe = func(*usr.USB) (sendFirmware, error) { return f.sendFirmware, nil }
 	f.driver.receiver = func(*usr.USB) (readUSB, error) {
@@ -183,8 +181,8 @@ func TestMonitor8821CU(t *testing.T) {
 		if err := f.driver.SetChannel(47, false); err == nil {
 			t.Fatal("invalid 20 MHz channel")
 		}
-		if err := f.driver.InjectFrame(nil); !errors.Is(err, errors.ErrUnsupported) {
-			t.Fatal(err)
+		if err := f.driver.InjectFrame(nil); err == nil {
+			t.Fatal("accepted empty TX frame")
 		}
 		f.failTune = true
 		if err := f.driver.SetChannel(1, false); !errors.Is(err, io.ErrShortWrite) {

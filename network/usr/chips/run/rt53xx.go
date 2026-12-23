@@ -23,7 +23,6 @@ func init() {
 		if chip.mac == 0x5390 {
 			info.Name = "Ralink RT5370"
 		}
-		info.ReceiveOnly = true
 		usr.Register(usr.Device{VID: chip.vid, PID: chip.pid, Info: info, New: func() usr.Driver { return &Driver{monitorMAC: chip.mac} }})
 	}
 }
@@ -410,7 +409,7 @@ func (d *Driver) channelRFTrim(channel int) error {
 	return nil
 }
 
-func (d *Driver) enableMonitor53xx() error {
+func (d *Driver) enableMonitorTxRx53xx() error {
 	if err := d.write(RT2860_AUTO_RSP_CFG, 0); err != nil {
 		return err
 	}
@@ -421,7 +420,7 @@ func (d *Driver) enableMonitor53xx() error {
 			return err
 		}
 		if cfg&(RT2860_TX_DMA_BUSY|RT2860_RX_DMA_BUSY) == 0 {
-			if err := d.write(RT2860_WPDMA_GLO_CFG, cfg&^RT2860_TX_DMA_EN|RT2860_RX_DMA_EN); err != nil {
+			if err := d.write(RT2860_WPDMA_GLO_CFG, cfg|RT2860_TX_DMA_EN|RT2860_RX_DMA_EN|RT2860_TX_WB_DDONE); err != nil {
 				return err
 			}
 			break
@@ -431,13 +430,13 @@ func (d *Driver) enableMonitor53xx() error {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	if err := d.write(RT2860_USB_DMA_CFG, RT2860_USB_RX_EN|RT2860_USB_RX_AGG_EN|usbRxAggTo128|usbRxAggLmt2); err != nil {
+	if err := d.write(RT2860_USB_DMA_CFG, RT2860_USB_TX_EN|RT2860_USB_RX_EN|RT2860_USB_RX_AGG_EN|usbRxAggTo128|usbRxAggLmt2); err != nil {
 		return err
 	}
 	if err := d.write(RT2860_RX_FILTR_CFG, RT2860_DROP_CRC_ERR|RT2860_DROP_PHY_ERR); err != nil {
 		return err
 	}
-	return d.write(RT2860_MAC_SYS_CTRL, RT2860_MAC_RX_EN)
+	return d.write(RT2860_MAC_SYS_CTRL, RT2860_MAC_RX_EN|RT2860_MAC_TX_EN)
 }
 
 func (d *Driver) stopMonitor53xx() error {

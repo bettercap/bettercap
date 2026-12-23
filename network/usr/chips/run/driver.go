@@ -40,10 +40,8 @@ func init() {
 	// Only the MAC revisions this port actually implements. A device that
 	// reports a different revision fails in Prepare with a clear message
 	// instead of half-working.
-	info := deviceInfo
-	info.ReceiveOnly = true
 	for _, pid := range []uint16{0x3c16, 0x3c0a} { // D-Link DWA-125 A2 and DWA-140 B2
-		usr.Register(usr.Device{VID: 0x07d1, PID: pid, Info: info, New: func() usr.Driver { return &Driver{receiveOnly: true} }})
+		usr.Register(usr.Device{VID: 0x07d1, PID: pid, Info: deviceInfo, New: func() usr.Driver { return &Driver{} }})
 	}
 	for _, pid := range []uint16{0x3070, 0x3071, 0x3072, 0x3572} {
 		usr.Register(usr.Device{
@@ -59,12 +57,11 @@ func init() {
 type Driver struct {
 	usb *usr.USB
 
-	receiveOnly bool   // passive RT30xx profiles
-	monitorMAC  uint16 // expected MAC silicon for receive-only profiles
-	macVer      uint16
-	macRev      uint16
-	rfRev       uint16
-	mac         net.HardwareAddr
+	monitorMAC uint16 // expected MAC silicon for RT53xx/RT5592 profiles
+	macVer     uint16
+	macRev     uint16
+	rfRev      uint16
+	mac        net.HardwareAddr
 
 	iqControl uint16 // EEPROM bytes for RF I/Q compensation
 	freq      uint8
@@ -78,12 +75,16 @@ type Driver struct {
 	txmixgain  uint8
 	txmixgain5 uint8
 
-	lna      [4]uint8
-	txpow1   [54]int8
-	txpow2   [54]int8
-	txpow20  [5]uint32
-	rssi2ghz [3]int8
-	rssi5ghz [3]int8
+	lna          [4]uint8
+	txpow1       [54]int8
+	txpow2       [54]int8
+	txpow20      [5]uint32
+	txpow40mhz2g [5]uint32
+	txpow40mhz5g [5]uint32
+	delta2ghz    int8
+	delta5ghz    int8
+	rssi2ghz     [3]int8
+	rssi5ghz     [3]int8
 
 	bbp [10]bbpEntry
 	rf  [10]rfEntry
@@ -99,7 +100,7 @@ type Driver struct {
 	channel        atomic.Int32
 	tuneGeneration atomic.Uint64
 
-	out    *gousb.OutEndpoint
+	out    bulkWriter
 	frames chan usr.Frame
 	done   chan struct{}
 
@@ -204,6 +205,9 @@ func (d *Driver) Open(ctx context.Context) error {
 }
 
 type readBulk func(context.Context, []byte) (int, error)
+type bulkWriter interface {
+	Write([]byte) (int, error)
+}
 
 func (d *Driver) openRXEndpoint() (readBulk, error) {
 	num := 1
@@ -239,7 +243,7 @@ func (d *Driver) openReceiver(ctx context.Context, openRX func() (readBulk, erro
 		return errors.New("run: already open")
 	}
 
-	if d.monitorMAC != 0 || d.receiveOnly {
+	if d.monitorMAC != 0 {
 		defer func() {
 			if err != nil {
 				err = errors.Join(err, d.stopMonitor53xx())
@@ -301,7 +305,7 @@ func (d *Driver) SetChannel(channel int, scan bool) error {
 		if err := d.tuneMonitor(channel); err != nil {
 			return err
 		}
-		if err := d.write(RT2860_MAC_SYS_CTRL, RT2860_MAC_RX_EN); err != nil {
+		if err := d.write(RT2860_MAC_SYS_CTRL, RT2860_MAC_RX_EN|RT2860_MAC_TX_EN); err != nil {
 			d.channel.Store(0)
 			return err
 		}
@@ -327,7 +331,7 @@ func (d *Driver) Close() error {
 	if d.done != nil {
 		<-d.done
 	}
-	if (d.monitorMAC != 0 || d.receiveOnly) && d.open.Load() {
+	if d.monitorMAC != 0 && d.open.Load() {
 		d.txMu.Lock()
 		defer d.txMu.Unlock()
 		return d.stopMonitor53xx()
@@ -338,9 +342,6 @@ func (d *Driver) Close() error {
 
 // TXCount accumulates the clear-on-read success field of TX_STA_CNT1.
 func (d *Driver) TXCount() (uint64, error) {
-	if d.monitorMAC != 0 {
-		return 0, errors.ErrUnsupported
-	}
 	d.txMu.Lock()
 	defer d.txMu.Unlock()
 	val, err := d.read(RT2860_TX_STA_CNT1)

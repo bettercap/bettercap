@@ -62,9 +62,6 @@ func monitorFixture() *receiverFixture {
 		}
 		switch reg {
 		case 0x100:
-			if p[0]&0x40 != 0 {
-				return errors.New("MAC transmitter enabled")
-			}
 			if p[0]&0x80 != 0 {
 				if f.reg[0x80]&0x40 == 0 || binary.LittleEndian.Uint32(f.reg[0x608:]) != 0x9000382f {
 					return errors.New("RX enabled before firmware and filters")
@@ -138,7 +135,7 @@ func TestReceiveAndHop(t *testing.T) {
 	f := monitorFixture()
 	for _, id := range usbIDs {
 		profile, ok := usr.Lookup(id.vid, id.pid)
-		if !ok || !profile.Info.ReceiveOnly || !profile.Info.NeedsFirmware || profile.Info.Name != "Realtek RTL8812AU" {
+		if !ok || profile.Info.ReceiveOnly || !profile.Info.NeedsFirmware || profile.Info.Name != "Realtek RTL8812AU" {
 			t.Fatalf("profile %04x:%04x: %+v", id.vid, id.pid, profile)
 		}
 	}
@@ -146,6 +143,7 @@ func TestReceiveAndHop(t *testing.T) {
 	d := profile.New().(*driver)
 	ctx := context.Background()
 	d.openRX = func(*usr.USB) (bulkRead, error) { return f.readBulk, nil }
+	d.openTX = nil
 	for run := range 2 {
 		if err := d.Prepare(ctx, &f.usb, nil); err != nil {
 			t.Fatal(err)

@@ -158,11 +158,11 @@ func TestShared760aSilicon(t *testing.T) {
 		}
 		switch v := d.(type) {
 		case *Driver:
-			if chip != 0x7601 || !v.receiveOnly {
+			if chip != 0x7601 {
 				t.Fatal(chip)
 			}
 		case *mt7610:
-			if chip == 0x7601 || v.combo7630 != (chip == 0x7630) || !v.receiveOnly {
+			if chip == 0x7601 || v.combo7630 != (chip == 0x7630) {
 				t.Fatal(chip)
 			}
 		default:
@@ -173,8 +173,11 @@ func TestShared760aSilicon(t *testing.T) {
 
 func Test7630ComboMonitor(t *testing.T) {
 	p, ok := usr.Lookup(0x0e8d, 0x7630)
-	if !ok || !p.Info.ReceiveOnly || !slices.Equal(p.Info.Bands, []int{2}) {
+	if !ok || p.Info.ReceiveOnly || !slices.Equal(p.Info.Bands, []int{2}) {
 		t.Fatal(p)
+	}
+	if shared, ok := usr.Lookup(0x148f, 0x760a); !ok || shared.Info.ReceiveOnly {
+		t.Fatal("shared 148f:760a profile is receive-only")
 	}
 	d := p.New().(*mt7610)
 	e := emulate7610(t)
@@ -191,5 +194,9 @@ func Test7630ComboMonitor(t *testing.T) {
 	}
 	if e.regs[mcuRF+0x50002] != 0x1d || slices.Contains(e.commands, 31) {
 		t.Fatal("MT7630 RF and calibration settings", e.regs[mcuRF+0x50002], e.commands)
+	}
+	mgmt := []byte{0x80, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 2, 1, 2, 3, 4, 5, 2, 1, 2, 3, 4, 5, 0, 0}
+	if err := d.InjectFrame(mgmt); err != nil || len(e.probe) == 0 || !bytes.Equal(e.probe[24:24+len(mgmt)], mgmt) {
+		t.Fatalf("MT7630 transmit: %v, %x", err, e.probe)
 	}
 }

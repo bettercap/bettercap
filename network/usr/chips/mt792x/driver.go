@@ -31,7 +31,7 @@ func init() {
 		}
 		usr.Register(usr.Device{VID: id.vid, PID: id.pid, InterfaceClass: gousb.ClassVendorSpec,
 			Info: usr.Info{Name: "MediaTek " + id.f.String(), Bands: []int{2, 5}, NeedsFirmware: true, FirmwareName: fw,
-				ReceiveOnly: true, ActiveMonitor: usr.ActiveMonitorNone, ConflictingModules: []string{module}},
+				ActiveMonitor: usr.ActiveMonitorNone, ConflictingModules: []string{module}},
 			New: func() usr.Driver { return &driver{f: id.f, connect: openBus} },
 		})
 	}
@@ -103,6 +103,7 @@ func (bus *chipBus) prepare(ctx context.Context, b Board) (caps Capabilities, se
 
 type driver struct {
 	mu      sync.Mutex
+	txMu    sync.Mutex
 	f       Family
 	connect func(*usr.USB) (chipBus, error)
 	bus     *chipBus
@@ -160,7 +161,7 @@ func (d *driver) MAC() net.HardwareAddr {
 	defer d.mu.Unlock()
 	return bytes.Clone(d.caps.MAC)
 }
-func (d *driver) InjectFrame([]byte) error      { return errors.ErrUnsupported }
+
 func (d *driver) Frames() <-chan usr.Frame      { d.mu.Lock(); defer d.mu.Unlock(); return d.frames }
 func (d *driver) Disconnected() <-chan struct{} { d.mu.Lock(); defer d.mu.Unlock(); return d.done }
 

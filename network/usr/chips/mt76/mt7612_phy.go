@@ -209,7 +209,7 @@ func (d *mt7612) tune(ctx context.Context, channel int, scan bool) error {
 	if err := d.write(MTW_RX_FILTR_CFG, MTW_DROP_CRC_ERR|MTW_DROP_PHY_ERR); err != nil {
 		return err
 	}
-	if err := d.write(MTW_MAC_SYS_CTRL, MTW_MAC_RX_EN); err != nil {
+	if err := d.write(MTW_MAC_SYS_CTRL, MTW_MAC_RX_EN|MTW_MAC_TX_EN); err != nil {
 		return err
 	}
 	d.tuned.Store(&channel)

@@ -30,12 +30,11 @@ const (
 	txNSEQ = 1 << 1
 	txACK  = 1 << 0
 
-	// Rate: 1Mbps CCK. Management and control frames go out at the lowest
-	// basic rate on every network.
-	rateCCK1 = 0
+	// Rate index 0 is CCK 1Mbps on 2.4GHz and OFDM 6Mbps on 5GHz.
+	rateLowest = 0
 )
 
-func (d *Driver) txEndpoint() (*gousb.OutEndpoint, error) {
+func (d *Driver) txEndpoint() (bulkWriter, error) {
 	if d.out != nil {
 		return d.out, nil
 	}
@@ -61,9 +60,6 @@ func (d *Driver) txEndpoint() (*gousb.OutEndpoint, error) {
 
 // InjectFrame implements usr.Driver: transmit one MPDU without FCS.
 func (d *Driver) InjectFrame(mpdu []byte) error {
-	if d.monitorMAC != 0 || d.receiveOnly {
-		return errors.ErrUnsupported
-	}
 	d.txMu.Lock()
 	defer d.txMu.Unlock()
 
@@ -93,12 +89,16 @@ func (d *Driver) InjectFrame(mpdu []byte) error {
 	buf[2] = 0                                                // pad
 	buf[3] = txQSELEDCA                                       // flags
 
-	// TX wireless information.
+	// TX wireless information. 5GHz has no CCK rates; use OFDM 6Mbps there.
+	phy := uint16(RT2860_PHY_CCK)
+	if d.channel.Load() > 14 {
+		phy = RT2860_PHY_OFDM
+	}
 	txwi := buf[4 : 4+txwiSize]
-	txwi[0] = 0                                                       // flags
-	txwi[1] = txTXOPBackoff                                           // txop
-	binary.LittleEndian.PutUint16(txwi[2:4], rateCCK1|RT2860_PHY_CCK) // phy
-	txwi[4] = txNSEQ | txACK                                          // xflags
+	txwi[0] = 0                                              // flags
+	txwi[1] = txTXOPBackoff                                  // txop
+	binary.LittleEndian.PutUint16(txwi[2:4], rateLowest|phy) // phy
+	txwi[4] = txNSEQ | txACK                                 // xflags
 	// The factory-address broadcast probe used by wifiprobe has no ACK recipient.
 	if len(mpdu) >= 24 && mpdu[0] == 0x40 && mpdu[4]&1 != 0 && bytes.Equal(mpdu[10:16], d.mac) {
 		txwi[4] &^= txACK

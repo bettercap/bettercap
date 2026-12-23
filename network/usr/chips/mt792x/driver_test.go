@@ -142,7 +142,7 @@ func TestRegisteredMonitor(t *testing.T) {
 			for _, id := range usbFamilies {
 				if id.f == f {
 					dev, ok := usr.Lookup(id.vid, id.pid)
-					if !ok || !dev.Info.ReceiveOnly || dev.New().(*driver).f != f {
+					if !ok || dev.Info.ReceiveOnly || dev.New().(*driver).f != f {
 						t.Fatal(id)
 					}
 				}
@@ -219,8 +219,8 @@ func TestRegisteredMonitor(t *testing.T) {
 				t.Fatal(err)
 			}
 			take(6)
-			if !errors.Is(d.InjectFrame(nil), errors.ErrUnsupported) {
-				t.Fatal("unexpected TX")
+			if err := d.InjectFrame(nil); err == nil {
+				t.Fatal("accepted empty TX frame")
 			}
 			if err := d.Close(); err != nil {
 				t.Fatal(err)

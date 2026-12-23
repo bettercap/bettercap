@@ -199,7 +199,7 @@ func (d *Driver) initChip() error {
 		if err := d.tuneMonitor(1); err != nil {
 			return err
 		}
-		return d.enableMonitor53xx()
+		return d.enableMonitorTxRx53xx()
 	}
 	if err := d.rfSetup3070(); err != nil {
 		return fmt.Errorf("run: RF setup: %w", err)
@@ -207,10 +207,6 @@ func (d *Driver) initChip() error {
 
 	if err := d.setChannel(1); err != nil {
 		return err
-	}
-
-	if d.receiveOnly {
-		return d.enableMonitor53xx()
 	}
 
 	if err := d.write(RT2860_AUTO_RSP_CFG,

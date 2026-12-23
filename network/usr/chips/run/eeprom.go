@@ -166,11 +166,33 @@ func (d *Driver) readEEPROM() error {
 		return err
 	}
 
+	// Per-band TX power compensation from RT2860_EEPROM_DELTAPWR. Each byte
+	// carries a 4-bit signed delta when bit 7 (valid) is set; bit 6 is the sign.
+	deltaWord := srom(RT2860_EEPROM_DELTAPWR)
+	delta2ghz, delta5ghz := int8(0), int8(0)
+	if lo := deltaWord & 0xff; lo != 0xff && lo&0x80 != 0 {
+		delta2ghz = int8(lo & 0xf)
+		if lo&0x40 == 0 {
+			delta2ghz = -delta2ghz
+		}
+	}
+	if hi := deltaWord >> 8; hi != 0xff && hi&0x80 != 0 {
+		delta5ghz = int8(hi & 0xf)
+		if hi&0x40 == 0 {
+			delta5ghz = -delta5ghz
+		}
+	}
+	d.delta2ghz, d.delta5ghz = delta2ghz, delta5ghz
+
 	// Per-rate TX power words (5 x 32 bit), programmed into TX_PWR_CFG*.
+	// The 40MHz 2GHz/5GHz words apply the per-nibble compensation delta.
 	for ridx := 0; ridx < 5; ridx++ {
 		lo := srom(uint16(RT2860_EEPROM_RPWR) + uint16(ridx*2))
 		hi := srom(uint16(RT2860_EEPROM_RPWR) + uint16(ridx*2+1))
-		d.txpow20[ridx] = uint32(lo) | uint32(hi)<<16
+		reg := uint32(lo) | uint32(hi)<<16
+		d.txpow20[ridx] = reg
+		d.txpow40mhz2g[ridx] = b4inc(reg, delta2ghz)
+		d.txpow40mhz5g[ridx] = b4inc(reg, delta5ghz)
 	}
 
 	// RSSI offsets per antenna and band.
@@ -283,4 +305,19 @@ func (d *Driver) readTxPower() error {
 	}
 
 	return nil
+}
+
+// b4inc ports if_run.c b4inc(): add a signed delta to each 4-bit sub-word of
+// a 32-bit per-rate TX power word, clamping each nibble to 0..15.
+func b4inc(b32 uint32, delta int8) uint32 {
+	for i := 0; i < 8; i++ {
+		b4 := int(int8(b32&0xf)) + int(delta)
+		if b4 < 0 {
+			b4 = 0
+		} else if b4 > 0xf {
+			b4 = 0xf
+		}
+		b32 = b32>>4 | uint32(b4)<<28
+	}
+	return b32
 }

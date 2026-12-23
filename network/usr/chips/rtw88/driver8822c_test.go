@@ -58,9 +58,6 @@ func monitor8822C(t *testing.T, combo bool) *monitorFixture8822C {
 				f.segment, f.offs = 0, 0
 			}
 		case 0x100:
-			if p[0]&macTX != 0 {
-				t.Fatal("enabled air TX")
-			}
 			if p[0]&macRX != 0 && f.regs[0x60f] == 0x85 && f.regs[0x205]&0x7f == 7 && !f.armed && f.regs[0x6a0] != 0 {
 				t.Fatal("opened monitor before receive endpoint")
 			}
@@ -91,10 +88,11 @@ func monitor8822C(t *testing.T, combo bool) *monitorFixture8822C {
 		return out(req, reg, idx, p)
 	}
 	dev, ok := usr.Lookup(0x2001, 0x3329)
-	if !ok || dev.InterfaceClass != gousb.ClassVendorSpec || !dev.Info.ReceiveOnly || dev.Info.ActiveMonitor != usr.ActiveMonitorNone {
+	if !ok || dev.InterfaceClass != gousb.ClassVendorSpec || dev.Info.ReceiveOnly || dev.Info.ActiveMonitor != usr.ActiveMonitorNone {
 		t.Fatal("missing RTL8822CU monitor profile")
 	}
 	f.driver = dev.New().(*driver8822C)
+	f.driver.sender = nil
 	f.driver.firmwarePipe = func(*usr.USB) (sendFirmware, error) { return f.sendPage, nil }
 	f.driver.phyInput = func(*usr.USB) (readUSB, error) {
 		return func(_ context.Context, p []byte) (int, error) {

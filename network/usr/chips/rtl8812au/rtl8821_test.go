@@ -62,7 +62,7 @@ func Test8821Receive(t *testing.T) {
 	for _, id := range usbIDs8821 {
 		profile, ok := usr.Lookup(id.vid, id.pid)
 		if !ok || Matches(id.vid, id.pid) || profile.Info.Name != "Realtek RTL8821AU" || profile.InterfaceClass != gousb.ClassVendorSpec ||
-			!profile.Info.ReceiveOnly || profile.Info.FirmwareName != "rtl8821au_fw.bin" {
+			profile.Info.ReceiveOnly || profile.Info.FirmwareName != "rtl8821au_fw.bin" {
 			t.Fatalf("profile %04x:%04x: %+v", id.vid, id.pid, profile)
 		}
 	}
@@ -81,6 +81,7 @@ func Test8821Receive(t *testing.T) {
 	binary.LittleEndian.PutUint32(f.reg[0xf0:], 0x01000000)
 	f.reg[0x6a] = 4 // Bluetooth present
 	d.openRX = func(*usr.USB) (bulkRead, error) { return f.readBulk, nil }
+	d.openTX = nil
 	ctx := context.Background()
 	for run := range 2 {
 		if err := d.Prepare(ctx, &f.usb, nil); err != nil {

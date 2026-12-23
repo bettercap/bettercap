@@ -22,6 +22,9 @@ type Adapter struct {
 	c         *control
 	fresh     bool
 	startBulk func() (readPipe, error)
+	startTx   func() (writePipe, error)
+	tx        writePipe
+	usb       *usr.USB
 }
 
 type readPipe interface {
@@ -47,12 +50,21 @@ func Attach(ctx context.Context, u *usr.USB, afterDownload bool) (*Adapter, erro
 }
 
 func makeAdapter(c *control, b *Board, u *usr.USB, fresh bool) *Adapter {
-	return &Adapter{Board: b, c: c, fresh: fresh, startBulk: func() (readPipe, error) {
+	return &Adapter{Board: b, c: c, fresh: fresh, usb: u, startBulk: func() (readPipe, error) {
 		in, err := u.In(usb_wlan_rx_pipe)
 		if err != nil {
 			return nil, err
 		}
 		return in.NewStream(transferSize, 2)
+	}, startTx: func() (writePipe, error) {
+		out, err := u.Out(usb_wlan_tx_pipe)
+		if err != nil {
+			return nil, err
+		}
+		if out == nil {
+			return nil, errors.New("AR9271 missing bulk OUT endpoint")
+		}
+		return out, nil
 	}}
 }
 
@@ -133,6 +145,16 @@ func (a *Adapter) StartMonitor(ctx context.Context, channel int) (receiver *Rece
 	}
 	p.command(wmi_set_mode_cmdid, []byte{0, 1}) // HTC_MODE_11NG
 	p.command(wmi_ath_init_cmdid, nil)
+	if p.err == nil {
+		p.err = a.c.monitorInterfaceMAC(ctx, a.Board.MAC)
+	}
+	var tx writePipe
+	if p.err == nil && a.startTx != nil {
+		tx, err = a.startTx()
+		if err != nil {
+			return nil, err
+		}
+	}
 	p.command(wmi_start_recv_cmdid, nil)
 	p.startPCU()
 	p.command(wmi_enable_intr_cmdid, nil)
@@ -143,6 +165,7 @@ func (a *Adapter) StartMonitor(ctx context.Context, channel int) (receiver *Rece
 		return nil, err
 	}
 	a.active = true
+	a.tx = tx
 	return &Receiver{frequency: usr.ChannelFreq(channel), read: func(ctx context.Context, b []byte) (int, error) {
 		n, err := pipe.ReadContext(ctx, b)
 		// A gousb stream may report a partial transfer on cancellation without copying it into b.
@@ -163,7 +186,8 @@ func (a *Adapter) stop() error {
 	defer cancel()
 	_, intrErr := a.c.command(ctx, wmi_disable_intr_cmdid, nil)
 	_, rxErr := a.c.command(ctx, wmi_stop_recv_cmdid, nil)
-	return errors.Join(intrErr, rxErr)
+	removeErr := a.c.removeMonitorInterface(ctx)
+	return errors.Join(intrErr, rxErr, removeErr)
 }
 
 // gousb Close stops resubmissions. A cancelled read reaps the outstanding USB

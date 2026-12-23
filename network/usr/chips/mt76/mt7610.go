@@ -18,18 +18,17 @@ import (
 
 type mt7610 struct {
 	*usb7610
-	rom         [512]byte
-	combo7630   bool // 2.4 GHz WLAN plus Bluetooth silicon
-	receiveOnly bool
-	no2GHz      bool // USB board restriction in addition to the eFUSE band mask
-	channel     atomic.Int32
-	mu          sync.Mutex // serializes register sequences, MCU replies and shutdown
-	ctx         context.Context
-	cancel      context.CancelFunc
-	done        chan struct{}
-	frames      chan usr.Frame
-	txTotal     uint64
-	probeSeq    uint16
+	rom       [512]byte
+	combo7630 bool // 2.4 GHz WLAN plus Bluetooth silicon
+	no2GHz    bool // USB board restriction in addition to the eFUSE band mask
+	channel   atomic.Int32
+	mu        sync.Mutex // serializes register sequences, MCU replies and shutdown
+	ctx       context.Context
+	cancel    context.CancelFunc
+	done      chan struct{}
+	frames    chan usr.Frame
+	txTotal   uint64
+	probeSeq  uint16
 }
 
 func init() {
@@ -62,8 +61,8 @@ func init() {
 		p := usr.Device{VID: id.vid, PID: id.pid, Info: usr.Info{
 			Name: "MediaTek MT7610U", Bands: bands, ConflictingModules: []string{"mt76x0u"},
 			NeedsFirmware: true, FirmwareName: "mediatek/mt7610e.bin or mediatek/mt7610u.bin",
-			ActiveMonitor: usr.ActiveMonitorNone, ProbeRequestsOnly: !composite, ReceiveOnly: composite,
-		}, New: func() usr.Driver { return &mt7610{no2GHz: no2GHz, combo7630: combo7630, receiveOnly: composite} }}
+			ActiveMonitor: usr.ActiveMonitorNone,
+		}, New: func() usr.Driver { return &mt7610{no2GHz: no2GHz, combo7630: combo7630} }}
 		if composite {
 			p.InterfaceClass = gousb.ClassVendorSpec
 			p.MatchInterface = func(alt gousb.InterfaceSetting) bool { return alt.SubClass == 2 && alt.Protocol == 0xff }
@@ -73,7 +72,7 @@ func init() {
 }
 
 func (d *mt7610) Prepare(ctx context.Context, u *usr.USB, progress usr.ProgressFunc) (err error) {
-	d.usb7610, err = open7610USB(u, d.receiveOnly)
+	d.usb7610, err = open7610USB(u)
 	if err != nil {
 		return err
 	}
@@ -218,8 +217,22 @@ func (d *mt7610) SetChannel(channel int, scan bool) error {
 func (d *mt7610) Frames() <-chan usr.Frame      { return d.frames }
 func (d *mt7610) Disconnected() <-chan struct{} { return d.done }
 
-func (d *mt7610) InjectFrame([]byte) error {
-	return errors.New("mt7610: general frame injection is unavailable")
+func (d *mt7610) InjectFrame(mpdu []byte) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	ch := int(d.channel.Load())
+	if d.cancel == nil || ch == 0 {
+		return errors.New("mt7610: transmit needs an open, tuned radio")
+	}
+	packet, err := buildTXFrame02(mpdu, ch)
+	if err != nil {
+		return fmt.Errorf("mt7610: %w", err)
+	}
+	if err := writeBulk(d.ctx, d.probe, packet); err != nil {
+		return fmt.Errorf("mt7610: transmit: %w", err)
+	}
+	d.probeSeq++
+	return nil
 }
 func (d *mt7610) shutdown() error {
 	if d.usb7610 == nil {

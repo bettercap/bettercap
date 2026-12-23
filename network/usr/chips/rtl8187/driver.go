@@ -16,27 +16,32 @@ import (
 
 func init() {
 	for _, id := range usbIDs {
-		info := usr.Info{Name: "Realtek RTL8187L/B", Bands: []int{2}, ReceiveOnly: true, ActiveMonitor: usr.ActiveMonitorNone, ConflictingModules: []string{"rtl8187"}}
+		info := usr.Info{Name: "Realtek RTL8187L/B", Bands: []int{2}, ActiveMonitor: usr.ActiveMonitorNone, ConflictingModules: []string{"rtl8187"}}
 		if id.b {
 			info.Name = "Realtek RTL8187B"
 		}
-		usr.Register(usr.Device{VID: id.vendor, PID: id.product, Info: info, New: func() usr.Driver { return &driver{product: id.product, bModel: id.b, openRX: openRX} }})
+		usr.Register(usr.Device{VID: id.vendor, PID: id.product, Info: info, New: func() usr.Driver { return &driver{product: id.product, bModel: id.b, openRX: openRX, openTX: openTX} }})
 	}
 }
 
 type readBulk func(context.Context, []byte) (int, error)
 type driver struct {
-	mu      sync.Mutex
-	product uint16
-	bModel  bool
-	board   board
-	usb     *usr.USB
-	openRX  func(*usr.USB, int) (readBulk, error)
-	tuned   atomic.Pointer[int]
-	ctx     context.Context
-	cancel  context.CancelFunc
-	done    chan struct{}
-	frames  chan usr.Frame
+	mu         sync.Mutex
+	txMu       sync.Mutex
+	product    uint16
+	bModel     bool
+	board      board
+	usb        *usr.USB
+	openRX     func(*usr.USB, int) (readBulk, error)
+	openTX     func(*usr.USB, bool) (bulkWrite, bulkWrite, error)
+	outMgmt    bulkWrite
+	outData    bulkWrite
+	packetSize int
+	tuned      atomic.Pointer[int]
+	ctx        context.Context
+	cancel     context.CancelFunc
+	done       chan struct{}
+	frames     chan usr.Frame
 }
 
 func openRX(u *usr.USB, number int) (readBulk, error) {
@@ -84,7 +89,7 @@ func (d *driver) ProductName() string           { return d.board.name() }
 func (d *driver) Channels() []int               { return []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14} }
 func (d *driver) Frames() <-chan usr.Frame      { return d.frames }
 func (d *driver) Disconnected() <-chan struct{} { return d.done }
-func (d *driver) InjectFrame([]byte) error      { return errors.ErrUnsupported }
+func (d *driver) InjectFrame(mpdu []byte) error { return d.injectFrame(mpdu) }
 
 func (d *driver) Open(ctx context.Context) error {
 	d.mu.Lock()
@@ -100,17 +105,35 @@ func (d *driver) Open(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var mgmt, data bulkWrite
+	if d.openTX != nil {
+		mgmt, data, err = d.openTX(d.usb, d.board.b)
+		if err != nil {
+			return err
+		}
+	}
 	r := registers{ctx: ctx, usb: d.usb}
 	d.board.checkSwitch(&r)
 	if r.err != nil {
 		return r.err
 	}
 	d.board.initialize(&r)
+	d.board.enableTX(&r)
 	if r.err != nil {
 		return errors.Join(r.err, d.stop())
 	}
 	ch := 1
 	d.tuned.Store(&ch)
+	d.outMgmt, d.outData = mgmt, data
+	d.packetSize = 64
+	if d.usb.Intf != nil {
+		for _, ep := range d.usb.Intf.Setting.Endpoints {
+			if ep.TransferType == gousb.TransferTypeBulk && ep.Address&0x80 == 0 && ep.MaxPacketSize > 0 {
+				d.packetSize = int(ep.MaxPacketSize)
+				break
+			}
+		}
+	}
 	d.ctx, d.cancel = context.WithCancel(ctx)
 	d.frames = make(chan usr.Frame, 64)
 	d.done = make(chan struct{})
@@ -168,6 +191,7 @@ func (d *driver) Close() error {
 		err = d.stop()
 		d.cancel = nil
 	}
+	d.outMgmt, d.outData = nil, nil
 	d.usb = nil
 	return err
 }

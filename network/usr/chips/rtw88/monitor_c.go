@@ -13,43 +13,71 @@ import (
 )
 
 type monitorC struct {
-	mu           sync.Mutex
-	ioMu         sync.Mutex // serializes bulk IN with tuning and register access
-	firmwarePipe func(*usr.USB) (sendFirmware, error)
-	receiver     func(*usr.USB) (readUSB, error)
-	usb          *usr.USB
-	ctx          context.Context
-	cancel       context.CancelFunc
-	frames       chan usr.Frame
-	done         chan struct{}
-	channel      int
-	chip         string
-	tune         func(*registers, int, int)
-	rssi         func([]byte) int8
-	adapt        func(*registers)
+	mu            sync.Mutex
+	txMu          sync.Mutex
+	ioMu          sync.Mutex // serializes bulk IN with tuning and register access
+	firmwarePipe  func(*usr.USB) (sendFirmware, error)
+	receiver      func(*usr.USB) (readUSB, error)
+	sender        func(*usr.USB) (bulkWrite, error)
+	usb           *usr.USB
+	ctx           context.Context
+	cancel        context.CancelFunc
+	frames        chan usr.Frame
+	done          chan struct{}
+	channel       int
+	chip          string
+	checksumWords int
+	tx            bulkWrite
+	tune          func(*registers, int, int)
+	rssi          func([]byte) int8
+	adapt         func(*registers)
 }
 
 func newMonitorC(name string) monitorC {
-	return monitorC{chip: name, firmwarePipe: firmwarePipe, receiver: openRX}
+	return newMonitorCWithChecksum(name, 16)
+}
+
+func newMonitorCWithChecksum(name string, checksumWords int) monitorC {
+	return monitorC{chip: name, firmwarePipe: firmwarePipe, receiver: openRX, sender: openTX, checksumWords: checksumWords}
 }
 
 func (d *monitorC) Channels() []int               { return slices.Clone(channels8822B[:]) }
 func (d *monitorC) Frames() <-chan usr.Frame      { return d.frames }
 func (d *monitorC) Disconnected() <-chan struct{} { return d.done }
-func (d *monitorC) InjectFrame([]byte) error      { return errors.ErrUnsupported }
+func (d *monitorC) InjectFrame(mpdu []byte) error {
+	d.mu.Lock()
+	ctx, tx, ch := d.ctx, d.tx, d.channel
+	d.mu.Unlock()
+	if ch == 0 {
+		return errors.New("rtw88 monitor is closed")
+	}
+	return injectTX(ctx, &d.txMu, tx, mpdu, ch, d.checksumWords)
+}
 
 func (d *monitorC) start(ctx context.Context, r *registers) error {
 	read, err := d.receiver(d.usb)
 	if err != nil {
 		return err
 	}
+	var tx bulkWrite
+	if d.sender != nil {
+		tx, err = d.sender(d.usb)
+		if err != nil {
+			return err
+		}
+	}
 	d.ctx, d.cancel = context.WithCancel(ctx)
 	d.frames, d.done = make(chan usr.Frame, 64), make(chan struct{})
 	d.channel = 1
+	d.tx = tx
 	// openRX has already submitted one transfer. Finish opening the gate
 	// before the reader begins its first timed wait, then let it own ioMu
 	// before releasing the control lock to the first channel change.
-	r.update(reg_cr, 1, macGates, macRX)
+	gate := uint32(macRX)
+	if tx != nil {
+		gate |= macTX
+	}
+	r.update(reg_cr, 1, macGates, gate)
 	started := make(chan struct{})
 	go d.receive(read, started)
 	<-started
@@ -57,6 +85,7 @@ func (d *monitorC) start(ctx context.Context, r *registers) error {
 		d.cancel()
 		<-d.done
 		d.cancel = nil
+		d.tx = nil
 		return r.err
 	}
 	return nil
@@ -137,7 +166,11 @@ func (d *monitorC) SetChannel(ch int, _ bool) error {
 	r := registers{ctx: d.ctx, usb: d.usb}
 	r.update(reg_cr, 1, macGates, 0)
 	d.tune(&r, ch, previous)
-	r.update(reg_cr, 1, macGates, macRX)
+	gate := uint32(macRX)
+	if d.tx != nil {
+		gate |= macTX
+	}
+	r.update(reg_cr, 1, macGates, gate)
 	if r.err != nil {
 		// The last USB request may have reached the radio before it failed.
 		quiet := registers{ctx: context.Background(), usb: d.usb}
@@ -158,6 +191,7 @@ func (d *monitorC) closeWith(powerDown func() error) error {
 		err = powerDown()
 		d.cancel = nil
 	}
+	d.tx = nil
 	d.usb = nil
 	return err
 }

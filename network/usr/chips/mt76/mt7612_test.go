@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
-	"errors"
 	"io"
 	"slices"
 	"testing"
@@ -47,8 +46,8 @@ func Test7612MonitorLifecycle(t *testing.T) {
 	u.In = func(n int) (*gousb.InEndpoint, error) { opened = append(opened, n|0x80); return nil, nil }
 	u.Out = func(n int) (*gousb.OutEndpoint, error) { opened = append(opened, n); return nil, nil }
 	profile, ok := usr.Lookup(0x0e8d, 0x7612)
-	if !ok || !profile.Info.ReceiveOnly {
-		t.Fatal("missing receive-only MT7612 profile")
+	if !ok || profile.Info.ReceiveOnly {
+		t.Fatal("missing transmit-capable MT7612 profile")
 	}
 	d := profile.New().(*mt7612)
 	start := func() {
@@ -102,7 +101,7 @@ func Test7612MonitorLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = d.Close() })
-	if e.regs[MTW_MAC_SYS_CTRL] != MTW_MAC_RX_EN || e.regs[MTW_AUTO_RSP_CFG] != 0 || e.cfg[MT_XO_CTRL5]&0x7f00 != 0x2100 || e.cfg[0x9018]&(1<<21) != 0 {
+	if e.regs[MTW_MAC_SYS_CTRL] != MTW_MAC_RX_EN|MTW_MAC_TX_EN || e.regs[MTW_AUTO_RSP_CFG] != 0 || e.cfg[MT_XO_CTRL5]&0x7f00 != 0x2100 || e.cfg[0x9018]&(1<<21) != 0 {
 		t.Fatal("incorrect passive RX initialization")
 	}
 	if len(d.Channels()) != 22 || *d.tuned.Load() != 1 {
@@ -121,9 +120,29 @@ func Test7612MonitorLifecycle(t *testing.T) {
 	if err := d.SetChannel(37, false); err == nil || *d.tuned.Load() != 36 {
 		t.Fatal("invalid channel changed radio")
 	}
-	if !errors.Is(d.InjectFrame(nil), errors.ErrUnsupported) {
-		t.Fatal("receiver accepted transmission")
+	var tx []byte
+	d.command = write7610Func(func(_ context.Context, p []byte) (int, error) {
+		tx = bytes.Clone(p)
+		return len(p), nil
+	})
+	mgmt := []byte{0x80, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 2, 1, 2, 3, 4, 5, 2, 1, 2, 3, 4, 5, 0, 0}
+	if err := d.InjectFrame(mgmt); err != nil {
+		t.Fatal(err)
 	}
+	if got := binary.LittleEndian.Uint32(tx); got&0xffff != uint32((20+len(mgmt)+3)&^3) || got&(1<<19) == 0 || got&(1<<24) == 0 || got&(3<<25) != 0 || !bytes.Equal(tx[24:24+len(mgmt)], mgmt) {
+		t.Fatalf("bad MT7612 management TX %x", tx)
+	}
+	data := []byte{0x08, 0x01, 0, 0, 2, 1, 2, 3, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+	if err := d.InjectFrame(data); err != nil {
+		t.Fatal(err)
+	}
+	if got := binary.LittleEndian.Uint32(tx); got&(3<<25) != 2<<25 || binary.LittleEndian.Uint16(tx[6:8]) != 1<<13 {
+		t.Fatalf("bad MT7612 data TX %#08x", got)
+	}
+	if err := d.InjectFrame(nil); err == nil {
+		t.Fatal("accepted empty frame")
+	}
+	d.command = command
 	record := make([]byte, 4+32+32+4)
 	binary.LittleEndian.PutUint16(record, 64)
 	binary.LittleEndian.PutUint16(record[10:], 30)

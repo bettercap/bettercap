@@ -17,7 +17,6 @@ func init() {
 		{0x13d3, 0x3431}, {0x13d3, 0x3434}, {0x148f, 0x760c}, {0x148f, 0x760d}, {0x2001, 0x3d04},
 		{0x2717, 0x4106}, {0x2955, 0x0001}, {0x2955, 0x1001}, {0x2955, 0x1003}, {0x2a5f, 0x1000}, {0x7392, 0x7710},
 	} {
-		passive := id != [2]uint16{0x148f, 0x7601} && id != [2]uint16{0x148f, 0x760b}
 		usr.Register(usr.Device{
 			VID: id[0],
 			PID: id[1],
@@ -28,9 +27,8 @@ func init() {
 				NeedsFirmware:      true,
 				FirmwareName:       "mediatek/mt7601u.bin",
 				ActiveMonitor:      usr.ActiveMonitorNone,
-				ReceiveOnly:        passive,
 			},
-			New: func() usr.Driver { return &Driver{receiveOnly: passive, chanGroup: -1} },
+			New: func() usr.Driver { return &Driver{chanGroup: -1} },
 		})
 	}
 }
@@ -39,18 +37,16 @@ var _ usr.Driver = (*Driver)(nil)
 
 // Prepare claims the bus, identifies the chip, loads firmware and reads the ROM.
 func (d *Driver) Prepare(ctx context.Context, usb *usr.USB, progress usr.ProgressFunc) (err error) {
-	b, err := newUSBBus(usb, d.receiveOnly)
+	b, err := newUSBBus(usb)
 	if err != nil {
 		return err
 	}
 	d.bus = b
-	if d.receiveOnly {
-		defer func() {
-			if err != nil {
-				err = errors.Join(err, d.stopMonitor())
-			}
-		}()
-	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, d.stopMonitor())
+		}
+	}()
 	if progress == nil {
 		progress = func(float64, string) {}
 	}
@@ -109,9 +105,6 @@ func (d *Driver) SetChannel(channel int, scan bool) error {
 
 // InjectFrame implements usr.Driver.
 func (d *Driver) InjectFrame(mpdu []byte) error {
-	if d.receiveOnly {
-		return errors.ErrUnsupported
-	}
 	if err := checkTXFrame(mpdu); err != nil {
 		return err
 	}
@@ -119,8 +112,12 @@ func (d *Driver) InjectFrame(mpdu []byte) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
+	bus, ok := d.bus.(*usbBus)
+	if !ok || bus == nil || bus.tx == nil {
+		return errors.New("mt76: transmit endpoint is unavailable")
+	}
 	mgmt := (mpdu[0]>>2)&0x3 == 0
-	_, err := d.bus.(*usbBus).tx.Write(buildTXFrame(mpdu, mgmt))
+	_, err := bus.tx.Write(buildTXFrame(mpdu, mgmt))
 	return err
 }
 
@@ -132,10 +129,7 @@ func (d *Driver) Close() error {
 	if d.done != nil {
 		<-d.done
 	}
-	if d.receiveOnly {
-		return d.stopMonitor()
-	}
-	return nil
+	return d.stopMonitor()
 }
 
 func (d *Driver) stopMonitor() error {

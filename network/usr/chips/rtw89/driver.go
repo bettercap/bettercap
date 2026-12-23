@@ -18,8 +18,8 @@ func init() {
 	for _, id := range wlanIDs {
 		usr.Register(usr.Device{VID: id[0], PID: id[1], InterfaceClass: gousb.ClassVendorSpec,
 			Info: usr.Info{Name: "Realtek RTL8922AU", Bands: []int{2, 5}, NeedsFirmware: true, FirmwareName: "rtw8922a_fw-4.bin",
-				ConflictingModules: []string{"rtw89_8922au", "rtw89_8922au_usb"}, ReceiveOnly: true, ActiveMonitor: usr.ActiveMonitorNone},
-			New: func() usr.Driver { return &driver{pipes: openPipes} }})
+				ConflictingModules: []string{"rtw89_8922au", "rtw89_8922au_usb"}, ActiveMonitor: usr.ActiveMonitorNone},
+			New: func() usr.Driver { return &driver{pipes: openPipes, sender: openTX} }})
 	}
 }
 
@@ -44,11 +44,16 @@ func openPipes(u *usr.USB) (readUSB, writeFirmware, error) {
 
 type driver struct {
 	mu      sync.Mutex
+	txMu    sync.Mutex
 	pipes   func(*usr.USB) (readUSB, writeFirmware, error)
+	sender  func(*usr.USB) (writeFirmware, error)
 	read    readUSB
 	address net.HardwareAddr
 	radio   *radioState
+	usb     *usr.USB
 	rx      *stream
+	tx      writeFirmware
+	ctx     context.Context
 }
 
 func (d *driver) Prepare(ctx context.Context, u *usr.USB, progress usr.ProgressFunc) error {
@@ -83,7 +88,7 @@ func (d *driver) Prepare(ctx context.Context, u *usr.USB, progress usr.ProgressF
 		rand.Read(d.address)
 		d.address[0] = d.address[0]&0xfc | 2
 	}
-	d.read, d.radio = read, s
+	d.read, d.radio, d.usb = read, s, u
 	if progress != nil {
 		progress(1, fmt.Sprintf("RTL8922AU cut %d, RFE %d, MAC %s", s.cut, s.factory.RFE, d.address))
 	}
@@ -115,8 +120,6 @@ func (d *driver) Disconnected() <-chan struct{} {
 	}
 	return d.rx.done
 }
-func (*driver) InjectFrame([]byte) error { return errors.ErrUnsupported }
-
 func (d *driver) Open(ctx context.Context) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -136,6 +139,14 @@ func (d *driver) Open(ctx context.Context) error {
 		d.radio = nil
 		return errors.Join(err, r.shutdown())
 	}
+	var tx writeFirmware
+	if d.sender != nil {
+		tx, err = d.sender(d.usb)
+		if err != nil {
+			d.radio = nil
+			return errors.Join(err, r.shutdown())
+		}
+	}
 	rx := startStream(ctx, d.read)
 	s.coldCalibration(rx)
 	s.monitorRole()
@@ -146,7 +157,7 @@ func (d *driver) Open(ctx context.Context) error {
 		return errors.Join(err, r.shutdown())
 	}
 	rx.channel.Store(&ch)
-	d.rx = rx
+	d.rx, d.tx, d.ctx = rx, tx, ctx
 	return nil
 }
 
@@ -189,6 +200,8 @@ func (d *driver) Close() error {
 	s := d.radio
 	d.radio = nil
 	d.read = nil
+	d.tx = nil
+	d.ctx = nil
 	if d.rx == nil {
 		return nil
 	} // Prepare already powered the board down.

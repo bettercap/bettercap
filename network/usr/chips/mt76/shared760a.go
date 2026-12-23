@@ -22,8 +22,8 @@ func init() {
 		VID: 0x148f, PID: 0x760a,
 		Info: usr.Info{Name: "MediaTek MT7601U / MT7610U", Bands: []int{2, 5}, NeedsFirmware: true,
 			FirmwareName:       "mt7601u.bin or mt7610e.bin / mt7610u.bin (by silicon)",
-			ConflictingModules: []string{"mt7601u", "mt76x0u"}, ActiveMonitor: usr.ActiveMonitorNone, ReceiveOnly: true},
-		New: func() usr.Driver { return &shared760a{monitorDriver: &Driver{receiveOnly: true, chanGroup: -1}} },
+			ConflictingModules: []string{"mt7601u", "mt76x0u"}, ActiveMonitor: usr.ActiveMonitorNone},
+		New: func() usr.Driver { return &shared760a{monitorDriver: &Driver{chanGroup: -1}} },
 	})
 }
 
@@ -36,9 +36,9 @@ func identify760a(ctx context.Context, u *usr.USB) (monitorDriver, error) {
 	chip := uint16(id >> 16)
 	switch {
 	case chip == 0x7601:
-		return &Driver{receiveOnly: true, chanGroup: -1}, nil
+		return &Driver{chanGroup: -1}, nil
 	case isMT76x0(chip):
-		return &mt7610{receiveOnly: true, combo7630: chip == 0x7630}, nil
+		return &mt7610{combo7630: chip == 0x7630}, nil
 	default:
 		return nil, fmt.Errorf("148f:760a reported unsupported ASIC %#04x", chip)
 	}

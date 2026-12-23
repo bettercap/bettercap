@@ -25,8 +25,8 @@ func rt5572Board(t *testing.T, antenna uint16) (*Driver, *usb5370) {
 	put(RT2860_EEPROM_RSSI2_5GHZ, 0x0900)
 	put(RT5390_EEPROM_RF_IQ_COMPENSATION_CTL/2, 0xff39)
 	profile, ok := usr.Lookup(vendorRalink, 0x5572)
-	if !ok || !profile.Info.ReceiveOnly || !slices.Equal(profile.Info.Bands, []int{2, 5}) {
-		t.Fatal("missing dual-band monitor profile")
+	if !ok || profile.Info.ReceiveOnly || !slices.Equal(profile.Info.Bands, []int{2, 5}) {
+		t.Fatal("missing dual-band monitor/transmit profile")
 	}
 	d := profile.New().(*Driver)
 	if err := d.Prepare(t.Context(), &e.usb, nil); err != nil {
@@ -61,7 +61,7 @@ func Test5572MonitorCaptureAndHop(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	if d.channel.Load() != 1 || e.rf[8] != 0xe2 || e.rf[9]&0x9f != 0x14 || e.rf[17] != 43 || e.bbp[254]&0x80 == 0 || e.regs[RT2860_MAC_SYS_CTRL] != RT2860_MAC_RX_EN {
+	if d.channel.Load() != 1 || e.rf[8] != 0xe2 || e.rf[9]&0x9f != 0x14 || e.rf[17] != 43 || e.bbp[254]&0x80 == 0 || e.regs[RT2860_MAC_SYS_CTRL] != RT2860_MAC_RX_EN|RT2860_MAC_TX_EN {
 		t.Fatal("20 MHz crystal cold-start sequence")
 	}
 	// Hold one read across a hop. It must be discarded, even if it completes
@@ -144,5 +144,30 @@ func Test5572ReferenceAntennaAndCrystal(t *testing.T) {
 	e.regs[rt2860ASICVerID] = 0x53920221
 	if err := d.Prepare(t.Context(), &e.usb, nil); err == nil {
 		t.Fatal("RT5572 USB profile accepted an RT5392 MAC")
+	}
+}
+
+func Test5572TransmitRateFollowsBand(t *testing.T) {
+	d, _ := rt5572Board(t, 0x0f22)
+	w := &recordWriter{}
+	d.out = w
+	d.open.Store(true)
+	mpdu := []byte{0x80, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 2, 1, 2, 3, 4, 5, 2, 1, 2, 3, 4, 5, 0, 0}
+	for _, tc := range []struct {
+		channel int
+		phy     uint16
+	}{
+		{1, RT2860_PHY_CCK},
+		{36, RT2860_PHY_OFDM},
+		{165, RT2860_PHY_OFDM},
+	} {
+		d.channel.Store(int32(tc.channel))
+		if err := d.InjectFrame(mpdu); err != nil {
+			t.Fatal(err)
+		}
+		last := w.writes[len(w.writes)-1]
+		if got := binary.LittleEndian.Uint16(last[4+2 : 4+4]); got != tc.phy {
+			t.Fatalf("channel %d PHY field %#x want %#x", tc.channel, got, tc.phy)
+		}
 	}
 }

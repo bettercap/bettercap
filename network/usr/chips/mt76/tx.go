@@ -56,3 +56,30 @@ func checkTXFrame(mpdu []byte) error {
 	}
 	return nil
 }
+
+// buildTXFrame02 assembles the MT76x0/MT76x2 USB TX record:
+// 4-byte TXD info, 20-byte TXWI, MPDU padded to 4 bytes, 4-byte zero FCE.
+func buildTXFrame02(mpdu []byte, channel int) ([]byte, error) {
+	if err := checkTXFrame(mpdu); err != nil {
+		return nil, err
+	}
+	const txwi = 20
+	mgmt := (mpdu[0]>>2)&0x3 == 0
+	n := (txwi + len(mpdu) + 3) &^ 3
+	packet := make([]byte, 4+n+4)
+	flags := uint32(n) | 1<<19 | 1<<24 // 802.11 native, no key (WIV)
+	if !mgmt {
+		flags |= 2 << 25 // EDCA queue for data frames
+	}
+	binary.LittleEndian.PutUint32(packet, flags)
+	packet[5] = 3 // TXOP backoff
+	var rate uint16
+	if channel > 14 {
+		rate = 1 << 13 // OFDM 6 Mb/s on 5 GHz
+	}
+	binary.LittleEndian.PutUint16(packet[6:], rate)
+	packet[9] = 0xff // raw WCID
+	binary.LittleEndian.PutUint16(packet[10:], uint16(len(mpdu)))
+	copy(packet[4+txwi:], mpdu)
+	return packet, nil
+}

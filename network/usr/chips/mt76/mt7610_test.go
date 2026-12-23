@@ -143,16 +143,16 @@ func Test7610EndpointRoles(t *testing.T) {
 	var opened []int
 	u.In = func(n int) (*gousb.InEndpoint, error) { opened = append(opened, n|0x80); return nil, nil }
 	u.Out = func(n int) (*gousb.OutEndpoint, error) { opened = append(opened, n); return nil, nil }
-	if _, err := open7610USB(u, false); err != nil || !slices.Equal(opened, []int{0x84, 0x85, 8, 9}) {
+	if _, err := open7610USB(u); err != nil || !slices.Equal(opened, []int{0x84, 0x85, 8, 9}) {
 		t.Fatalf("opened %v: %v", opened, err)
 	}
 	delete(eps, ep7610Probe)
 	opened = nil
-	if _, err := open7610USB(u, true); err != nil || !slices.Equal(opened, []int{0x84, 0x85, 8}) {
-		t.Fatalf("receive-only pipes %v: %v", opened, err)
+	if _, err := open7610USB(u); err == nil {
+		t.Fatal("accepted missing transmit endpoint")
 	}
 	delete(eps, 0x85)
-	if _, err := open7610USB(u, false); err == nil {
+	if _, err := open7610USB(u); err == nil {
 		t.Fatal("accepted missing response endpoint")
 	}
 }
@@ -216,8 +216,18 @@ func Test7610MonitorLifecycle(t *testing.T) {
 	if err := d.SetChannel(-1, false); err == nil || d.channel.Load() != 36 {
 		t.Fatal("invalid tune changed channel")
 	}
-	if err := d.InjectFrame([]byte{0x40}); err == nil {
-		t.Fatal("accepted arbitrary frame")
+	mpdu := []byte{0x80, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02, 1, 2, 3, 4, 5, 0x02, 1, 2, 3, 4, 5, 0, 0}
+	if err := d.InjectFrame(mpdu); err != nil {
+		t.Fatal(err)
+	}
+	if got := binary.LittleEndian.Uint32(e.probe); got&0xffff != uint32((20+len(mpdu)+3)&^3) || got&(1<<19) == 0 || got&(1<<24) == 0 || got&(3<<25) != 0 {
+		t.Fatalf("bad 2.4 GHz management TXD %#08x", got)
+	}
+	if !bytes.Equal(e.probe[24:24+len(mpdu)], mpdu) || binary.LittleEndian.Uint16(e.probe[10:12]) != uint16(len(mpdu)) {
+		t.Fatalf("bad TX packet %x", e.probe)
+	}
+	if err := d.InjectFrame(nil); err == nil {
+		t.Fatal("accepted empty frame")
 	}
 	if err := d.SendDiagnosticProbe(); err != nil {
 		t.Fatal(err)
@@ -227,7 +237,7 @@ func Test7610MonitorLifecycle(t *testing.T) {
 		t.Fatalf("wrong diagnostic probe %x", frame[:24])
 	}
 	for range 2 {
-		if n, err := d.TXCount(); err != nil || n != 1 {
+		if n, err := d.TXCount(); err != nil || n != 2 {
 			t.Fatalf("clear-on-read TX counter %d %v", n, err)
 		}
 	}

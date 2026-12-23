@@ -32,9 +32,6 @@ func newMonitorFixture(t *testing.T) *monitorFixture {
 	out, in := f.usb.ControlOut, f.usb.ControlIn
 	f.usb.ControlOut = func(req byte, reg, idx uint16, p []byte) error {
 		if reg == 0x100 {
-			if p[0]&0x40 != 0 {
-				t.Fatal("enabled MAC TX during monitor bring-up")
-			}
 			if p[0]&0x80 != 0 && (!f.armed || binary.LittleEndian.Uint32(f.regs[0x608:]) != 0x90000001) {
 				t.Fatal("opened monitor gate before posting RX and configuring filters")
 			}
@@ -60,10 +57,11 @@ func newMonitorFixture(t *testing.T) *monitorFixture {
 		return in(req, reg, idx, p)
 	}
 	dev, ok := usr.Lookup(0x2357, 0x138)
-	if !ok || !dev.Info.ReceiveOnly || dev.Info.ActiveMonitor != usr.ActiveMonitorNone {
+	if !ok || dev.Info.ReceiveOnly || dev.Info.ActiveMonitor != usr.ActiveMonitorNone {
 		t.Fatal("RTL8822BU monitor registration")
 	}
 	f.driver = dev.New().(*driver)
+	f.driver.sender = nil
 	f.driver.firmwarePipe = func(*usr.USB) (sendFirmware, error) { return f.firmware, nil }
 	f.driver.receiver = func(*usr.USB) (readUSB, error) {
 		f.armed = true
@@ -141,8 +139,8 @@ func TestMonitorLifecycle(t *testing.T) {
 	if len(f.driver.Channels()) != 39 || f.driver.MAC().String() != "02:11:22:33:44:55" || f.regs[0x100]&0xc0 != 0x80 || f.commands != 2 {
 		t.Fatal("unexpected monitor state")
 	}
-	if err := f.driver.InjectFrame(nil); !errors.Is(err, errors.ErrUnsupported) {
-		t.Fatal(err)
+	if err := f.driver.InjectFrame(nil); err == nil {
+		t.Fatal("accepted empty TX frame")
 	}
 	packet := make([]byte, 24+14)
 	binary.LittleEndian.PutUint32(packet, 14)
