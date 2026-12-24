@@ -387,7 +387,7 @@ func (p *HTTPProxy) logClientHello(host string, port int, hello *tls.ClientHello
 		versions = append(versions, tls.VersionName(version))
 	}
 
-	p.Info("client hello from %s:%d: versions=[%s] sigalgs=[%s] curves=[%s] sni=%q",
+	p.Debug("client hello from %s:%d: versions=[%s] sigalgs=[%s] curves=[%s] sni=%q",
 		tui.Yellow(host), port,
 		strings.Join(versions, " "),
 		strings.Join(schemes, " "),

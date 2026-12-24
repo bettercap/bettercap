@@ -21,7 +21,7 @@ func (p *HTTPProxy) fixRequestHeaders(req *http.Request) {
 
 func (p *HTTPProxy) onRequestFilter(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Request, *http.Response) {
 	if p.shouldProxy(req) {
-		p.Debug("< %s %s %s%s", req.RemoteAddr, req.Method, req.Host, req.URL.Path)
+		p.Info("< %s %s %s%s", req.RemoteAddr, req.Method, req.Host, req.URL.Path)
 
 		p.fixRequestHeaders(req)
 
@@ -106,7 +106,7 @@ func (p *HTTPProxy) onResponseFilter(res *http.Response, ctx *goproxy.ProxyCtx) 
 	}
 
 	if p.shouldProxy(res.Request) {
-		p.Debug("> %s %s %s%s", res.Request.RemoteAddr, res.Request.Method, res.Request.Host, res.Request.URL.Path)
+		p.Info("> %s %s %s%s", res.Request.RemoteAddr, res.Request.Method, res.Request.Host, res.Request.URL.Path)
 
 		p.Stripper.Process(res, ctx)
 
