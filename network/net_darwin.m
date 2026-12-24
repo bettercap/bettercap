@@ -44,13 +44,13 @@ const char *GetSupportedFrequencies(const char *iface) {
     }
 }
 
-bool SetInterfaceChannel(const char *iface, int channel) {
+// Returns NULL on success, or a malloc'd error message the caller must free.
+const char *SetInterfaceChannel(const char *iface, int channel) {
     @autoreleasepool {
         NSString *interfaceName = [NSString stringWithUTF8String:iface];
         CWInterface *interface = [[CWWiFiClient sharedWiFiClient] interfaceWithName: interfaceName];
         if (!interface) {
-            NSLog(@"failed to serialize get interface by nmae: %@", interfaceName);
-            return false;
+            return strdup([[NSString stringWithFormat:@"interface %@ not found", interfaceName] UTF8String]);
         }
 
         NSError *error = nil;
@@ -58,17 +58,15 @@ bool SetInterfaceChannel(const char *iface, int channel) {
         for (CWChannel * channelObj in supportedChannels) {
             // it looks like we can't directly build a CWChannel object anymore
             if ([channelObj channelNumber] == channel) {
-                [interface setWLANChannel:channelObj error:nil];
-                 if (error) {
-                    NSLog(@"failed to set channel: %@", error);
-                    return false;
+                // not permitted while associated to a network
+                if (![interface setWLANChannel:channelObj error:&error]) {
+                    NSString *reason = error ? [error localizedDescription] : @"unknown error";
+                    return strdup([[NSString stringWithFormat:@"%@ (is it connected to a WiFi network?)", reason] UTF8String]);
                 }
-                return true;
+                return NULL;
             }
         }
 
-        NSLog(@"channel %d not supported", channel);
-
-        return false;
+        return strdup([[NSString stringWithFormat:@"channel %d not supported", channel] UTF8String]);
     }
 }
