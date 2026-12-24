@@ -11,17 +11,29 @@ import (
 )
 
 func vIP(ip net.IP) string {
-	if session.I.Interface.IP.Equal(ip) {
+	return vIPFor(session.I, ip)
+}
+
+func vIPFor(sess *session.Session, ip net.IP) string {
+	if sess == nil {
+		return ip.String()
+	}
+
+	if sess.Interface != nil && sess.Interface.IP.Equal(ip) {
 		return tui.Dim("local")
-	} else if session.I.Gateway.IP.Equal(ip) {
+	} else if sess.Gateway != nil && sess.Gateway.IP.Equal(ip) {
 		return "gateway"
 	}
 
 	address := ip.String()
-	host := session.I.Lan.GetByIp(address)
-	if host != nil {
-		if host.Hostname != "" {
-			return host.Hostname
+	if sess.Lan != nil {
+		if host := sess.Lan.GetByIp(address); host != nil {
+			if host.Alias != "" {
+				return fmt.Sprintf("%s (%s)", address, host.Alias)
+			}
+			if host.Hostname != "" {
+				return host.Hostname
+			}
 		}
 	}
 
