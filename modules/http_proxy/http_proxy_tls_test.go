@@ -1,6 +1,7 @@
 package http_proxy
 
 import (
+	"bytes"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -141,5 +142,35 @@ func TestCALookupLeavesRevocationRequestsAlone(t *testing.T) {
 				t.Fatalf("revocation request replaced for %s (excluded=%t)", u, excluded)
 			}
 		}
+	}
+}
+
+func TestProxyMalformedLeafTLSConfig(t *testing.T) {
+	origin := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer origin.Close()
+
+	sess, _ := createMockSession()
+	p := NewHTTPProxy(sess, "test")
+	if err := p.ConfigureTLSMalformedLeaf("127.0.0.1", 0, 0, false, "", "", false); err != nil {
+		t.Fatal(err)
+	}
+	action := p.connectAction.Load()
+	if action == nil || action.TLSConfig == nil {
+		t.Fatal("missing malformed-leaf TLS config")
+	}
+	cfg, err := action.TLSConfig(origin.Listener.Addr().String(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Certificates) != 1 || len(cfg.Certificates[0].Certificate) < 2 {
+		t.Fatalf("unexpected certificate chain: %d certs", len(cfg.Certificates))
+	}
+	if _, err := x509.ParseCertificate(cfg.Certificates[0].Certificate[0]); err == nil {
+		t.Fatal("leaf[0] unexpectedly parses as X.509")
+	}
+	if !bytes.Equal(cfg.Certificates[0].Certificate[1], origin.Certificate().Raw) {
+		t.Fatal("leaf[1] is not the real origin leaf")
 	}
 }
