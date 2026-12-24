@@ -88,12 +88,23 @@ func TestRadioOperatorCommands(t *testing.T) {
 	var stdout bytes.Buffer
 	s.Events.OnPrint(func(format string, a ...interface{}) { fmt.Fprintf(&stdout, format, a...) })
 	for _, name := range []string{
-		"wifi.radio.read", "wifi.radio.info", "wifi.radio.probe", "wifi.radio.write 8000ab",
+		"wifi.radio.info", "wifi.radio.probe",
 		"wifi.radio.channel", "wifi.radio.channel 36", "wifi.radio.txpower", "wifi.radio.txpower 10", "wifi.radio.txpower auto",
 	} {
 		if err := s.Run(name); err == nil || !strings.Contains(err.Error(), "wifi.radio.show") {
 			t.Fatalf("%s before opening: %v", name, err)
 		}
+	}
+	for _, name := range []string{"wifi.radio.read", "wifi.radio.write 8000ab"} {
+		if err := s.Run(name); err == nil || !errors.Is(err, errNoCapture) {
+			t.Fatalf("%s without capture: %v", name, err)
+		}
+	}
+	if err := s.Run("wifi.radio.read 0"); err == nil || !strings.Contains(err.Error(), "timeout") {
+		t.Fatalf("read with zero timeout: %v", err)
+	}
+	if err := s.Run("wifi.radio.read 5 abc"); err == nil || !strings.Contains(err.Error(), "hexadecimal filter") {
+		t.Fatalf("read with odd filter: %v", err)
 	}
 
 	r := &testMonitor{}
@@ -233,9 +244,22 @@ func TestRadioOperatorCommands(t *testing.T) {
 	if err != nil || result.String() != "8000ab,5180,-43,usb1" {
 		t.Fatalf("script read: %v, %v", result, err)
 	}
-	result, err = vm.Run(`wifiRadioWrite("D4000000AABBCCDDEEFF")`)
-	if err != nil || !result.IsBoolean() || result.String() != "true" || len(r.written) != 2 || !bytes.Equal(r.written[1], wantWrite) {
+	result, err = vm.Run(`var w = wifiRadioWrite("D4000000AABBCCDDEEFF"); [w.radio, w.written].join(',')`)
+	if err != nil || result.String() != "usb1,10" || len(r.written) != 2 || !bytes.Equal(r.written[1], wantWrite) {
 		t.Fatalf("script write: %v, %v, packets %x", result, err, r.written)
+	}
+	for _, expr := range []string{"wifiRadioRead(5, 'zz')", "wifiRadioRead(0)", "wifiRadioRead(601)", "wifiRadioRead(true)"} {
+		// Script errors are logged and yield undefined, they do not throw.
+		if got, err := vm.Run(expr); err != nil || !got.IsUndefined() {
+			t.Fatalf("%s = %v, %v", expr, got, err)
+		}
+	}
+	if got, err := vm.Run(`wifiRadioRead(0.1, 'ffffffff')`); err != nil || !got.IsUndefined() {
+		t.Fatalf("filtered read: %v, %v", got, err)
+	}
+	result, err = vm.Run(`var ff = wifiRadioRead(5, '8000'); [ff.hex, ff.rssi_dbm].join(',')`)
+	if err != nil || result.String() != "8000ab,-43" {
+		t.Fatalf("script filtered read: %v, %v", result, err)
 	}
 	result, err = vm.Run(`var rc = wifiRadioChannel(1); [rc.channel, rc.frequency_mhz].join(',')`)
 	if err != nil || result.String() != "1,2412" || r.channel != 1 {
@@ -293,7 +317,7 @@ func TestStopWaitsForUSBWrite(t *testing.T) {
 		}
 
 		writeDone := make(chan error, 1)
-		go func() { writeDone <- mod.writeRadioFrame("00") }()
+		go func() { _, err := mod.writeRadioFrame("00"); writeDone <- err }()
 		<-h.entered
 		stopped := make(chan error, 1)
 		go func() { stopped <- mod.Stop() }()
@@ -318,7 +342,7 @@ func TestStopWaitsForUSBWrite(t *testing.T) {
 		default:
 			t.Fatal("Stop returned with handle open")
 		}
-		if err := mod.writeRadioFrame("00"); err == nil {
+		if _, err := mod.writeRadioFrame("00"); err == nil {
 			t.Fatal("write accepted after stop")
 		}
 	})

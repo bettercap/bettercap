@@ -153,7 +153,7 @@ func TestNewWiFiModule(t *testing.T) {
 		"wifi.radio.info",
 		"wifi.radio.channel [CHANNEL]",
 		"wifi.radio.txpower [DBM|auto]",
-		"wifi.radio.read",
+		"wifi.radio.read [TIMEOUT] [HEX_FILTER]",
 		"wifi.radio.probe",
 		"wifi.radio.write HEX",
 		"wifi.recon on",

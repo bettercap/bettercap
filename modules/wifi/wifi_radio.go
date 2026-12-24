@@ -1,6 +1,7 @@
 package wifi
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -112,10 +113,19 @@ func (mod *WiFiModule) registerRadioHandlers() {
 			}
 			return json.NewEncoder(mod.Session.Events.Stdout).Encode(info)
 		}))
-	mod.AddHandler(session.NewModuleHandler("wifi.radio.read", "",
-		"Read the next frame from USB recon as JSON (hex capture bytes and radio metadata, five-second timeout).",
-		func([]string) error {
-			frame, err := mod.readRadioFrame()
+	mod.AddHandler(session.NewModuleHandler("wifi.radio.read [TIMEOUT] [HEX_FILTER]",
+		`(?i)^wifi\.radio\.read(?:\s+([0-9]+(?:\.[0-9]+)?))?(?:\s+([a-f0-9]+))?$`,
+		"Read the next captured frame as JSON: the raw 802.11 bytes in hex, the radio metadata and the decoded header and payload fields. Optionally wait up to TIMEOUT seconds (default 5) and only for a frame containing the hexadecimal pattern HEX_FILTER.",
+		func(args []string) error {
+			timeout, err := rawReadTimeout(args[0])
+			if err != nil {
+				return err
+			}
+			filter, err := parseRawFilter(args[1])
+			if err != nil {
+				return err
+			}
+			frame, err := mod.readRadioFrame(timeout, filter)
 			if err != nil {
 				return err
 			}
@@ -131,21 +141,79 @@ func (mod *WiFiModule) registerRadioHandlers() {
 			return monitor.radio.SendDiagnosticProbe()
 		}))
 	mod.AddHandler(session.NewModuleHandler("wifi.radio.write HEX", `(?i)^wifi\.radio\.write\s+([a-f0-9]+)$`,
-		"Write one raw 802.11 frame as hexadecimal MPDU bytes (no radiotap or FCS) from the active USB radio.",
+		"Write one raw 802.11 frame given as hexadecimal MPDU bytes (no radiotap header or FCS) from the active radio, and print a JSON acknowledgement.",
 		func(args []string) error {
-			return mod.writeRadioFrame(args[0])
+			report, err := mod.writeRadioFrame(args[0])
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(mod.Session.Events.Stdout).Encode(report)
 		}))
 }
 
+// rawReadTimeout parses the optional timeout of wifi.radio.read.
+func rawReadTimeout(arg string) (time.Duration, error) {
+	if arg == "" {
+		return rawReadDefaultTimeout, nil
+	}
+	seconds, err := strconv.ParseFloat(arg, 64)
+	if err != nil || seconds <= 0 || seconds > rawReadMaxTimeout.Seconds() {
+		return 0, fmt.Errorf("wifi.radio.read: timeout must be greater than 0 and at most %v seconds", rawReadMaxTimeout.Seconds())
+	}
+	return time.Duration(seconds * float64(time.Second)), nil
+}
+
 func (mod *WiFiModule) showRadioInfo() error {
-	monitor, err := mod.activeUSB()
+	info, err := mod.radioInfo()
 	if err != nil {
 		return err
 	}
-	radio := monitor.radio
+	return json.NewEncoder(mod.Session.Events.Stdout).Encode(info)
+}
+
+// radioInfo describes the active radio as JSON. On a kernel interface it
+// answers before recon is started too, so that an agent can tell whether the
+// selected interface can transmit before trying.
+func (mod *WiFiModule) radioInfo() (map[string]any, error) {
+	monitor, err := mod.activeUSB()
+	if err == nil {
+		return usbRadioInfo(monitor.radio)
+	}
+	mod.lifecycle.Lock()
+	defer mod.lifecycle.Unlock()
+	if mod.radio == nil || network.IsUserlandSpec(mod.radio.Name()) {
+		return nil, err
+	}
+	freqs, err := mod.radio.Channels()
+	if err != nil {
+		return nil, err
+	}
+	channels := make([]int, 0, len(freqs))
+	for _, freq := range freqs {
+		channels = append(channels, network.Dot11Freq2Chan(freq))
+	}
+	radio := mod.radio
+	caps := radio.Caps()
+	return map[string]any{
+		"radio":              radio.Name(),
+		"driver":             "kernel",
+		"mac":                radio.Endpoint().HwAddress,
+		"channel":            network.GetInterfaceChannel(radio.Name()),
+		"channels":           channels,
+		"raw_tx":             caps.Inject,
+		"hop":                caps.Hop,
+		"spoof_mac":          caps.SpoofMAC,
+		"active_monitor":     caps.ActiveMonitor.String(),
+		"diagnostic_probe":   false,
+		"tx_power_supported": false,
+	}, nil
+}
+
+// usbRadioInfo describes a userland USB radio as JSON.
+func usbRadioInfo(radio diagnosticRadio) (map[string]any, error) {
 	freqs, err := radio.Channels()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	channels := make([]int, 0, len(freqs))
 	for _, freq := range freqs {
@@ -169,7 +237,7 @@ func (mod *WiFiModule) showRadioInfo() error {
 		if errors.Is(err, errors.ErrUnsupported) {
 			info["tx_power_supported"] = false
 		} else if err != nil {
-			return fmt.Errorf("%s: reading TX power: %w", radio.Name(), err)
+			return nil, fmt.Errorf("%s: reading TX power: %w", radio.Name(), err)
 		} else {
 			info["tx_power_supported"] = !state.AutoOnly
 			info["tx_power_mode"] = state.Mode
@@ -183,10 +251,10 @@ func (mod *WiFiModule) showRadioInfo() error {
 		if err == nil {
 			info["tx_success"] = n
 		} else if !errors.Is(err, errors.ErrUnsupported) {
-			return fmt.Errorf("%s: reading TX counter: %w", radio.Name(), err)
+			return nil, fmt.Errorf("%s: reading TX counter: %w", radio.Name(), err)
 		}
 	}
-	return json.NewEncoder(mod.Session.Events.Stdout).Encode(info)
+	return info, nil
 }
 
 // Channel numbers overlap between bands. Use the same advertised MHz value
@@ -332,57 +400,105 @@ func (mod *WiFiModule) autoRadioTxPower() (map[string]any, error) {
 	return radioTxPowerInfo(monitor.radio, state), nil
 }
 
-func (mod *WiFiModule) readRadioFrame() (map[string]any, error) {
-	monitor, err := mod.activeUSB()
-	if err != nil {
-		return nil, err
+// readRadioFrame waits up to timeout for the next frame that contains filter
+// (for any frame when filter is nil) and describes it as JSON.
+func (mod *WiFiModule) readRadioFrame(timeout time.Duration, filter []byte) (rawFrameReport, error) {
+	mod.lifecycle.Lock()
+	var capture context.Context
+	var monitor *usbMonitor
+	name := ""
+	if mod.usbMonitor != nil {
+		monitor, capture, name = mod.usbMonitor, mod.usbMonitor.ctx, mod.usbMonitor.radio.Name()
+	} else if mod.handle != nil && mod.captureCtx != nil {
+		capture = mod.captureCtx
+		if mod.radio != nil {
+			name = mod.radio.Name()
+		}
+	} else {
+		mod.lifecycle.Unlock()
+		return rawFrameReport{}, errNoCapture
 	}
-	ctx, cancel := context.WithTimeout(monitor.ctx, 5*time.Second)
+	mod.lifecycle.Unlock()
+
+	ctx, cancel := context.WithTimeout(capture, timeout)
 	defer cancel()
-	frame, err := monitor.frames.NextFrame(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("%s: waiting for a frame: %w", monitor.radio.Name(), err)
+
+	var frame usr.Frame
+	var err error
+	if monitor != nil {
+		// The USB handle keeps one sample for an operator between reads, so
+		// a filter is applied by reading until a frame matches.
+		for frame, err = monitor.frames.NextFrame(ctx); err == nil; frame, err = monitor.frames.NextFrame(ctx) {
+			if filter == nil || bytes.Contains(frame.MPDU, filter) {
+				break
+			}
+		}
+	} else {
+		frame, err = mod.rawTap.next(ctx, filter)
 	}
-	return map[string]any{
-		"radio":          monitor.radio.Name(),
-		"timestamp":      frame.Timestamp.UTC().Format(time.RFC3339Nano),
-		"hex":            hex.EncodeToString(frame.MPDU),
-		"frequency_mhz":  frame.Freq,
-		"rssi_dbm":       frame.RSSI,
-		"noise_dbm":      frame.Noise,
-		"rate_mbps":      float64(frame.Rate) / 2,
-		"short_preamble": frame.ShortPreamble,
-		"l2_padding":     frame.L2Pad,
-		"bad_fcs":        frame.BadFCS,
-	}, nil
+	if err != nil {
+		return rawFrameReport{}, fmt.Errorf("%s: waiting for a frame: %w", name, err)
+	}
+	return newRawFrameReport(name, frame), nil
 }
 
-func (mod *WiFiModule) writeRadioFrame(encoded string) error {
+// writeRadioFrame sends one raw 802.11 frame and reports it as JSON.
+func (mod *WiFiModule) writeRadioFrame(encoded string) (map[string]any, error) {
+	mpdu, err := hex.DecodeString(encoded)
+	if err != nil {
+		return nil, fmt.Errorf("wifi.radio.write: invalid hexadecimal frame: %w", err)
+	}
+
 	mod.lifecycle.Lock()
-	monitor, err := mod.activeUSBLocked()
+	// Everything the acknowledgement needs is collected here: Stop holds
+	// this lock while it waits for running writes, so nothing may take it
+	// again once the write is over.
+	var writer frameWriter
+	var name string
+	var caps network.Caps
+	var stats usr.Statser
+	if mod.usbMonitor != nil {
+		// The USB handle validates the frame itself.
+		writer, name, caps = mod.usbMonitor.writer, mod.usbMonitor.radio.Name(), mod.usbMonitor.radio.Caps()
+		stats, _ = mod.usbMonitor.radio.(usr.Statser)
+	} else if mod.handle == nil || mod.captureCtx == nil {
+		err = errNoCapture
+	} else if err = mod.requiresInjection("wifi.radio.write"); err == nil {
+		if len(mpdu) < minMPDULength {
+			// The kernel path writes to libpcap directly, so refuse here
+			// what cannot be an 802.11 frame.
+			err = fmt.Errorf("wifi.radio.write: frame too short to be 802.11 (%d bytes, at least %d required)", len(mpdu), minMPDULength)
+		} else {
+			writer, name, caps = mod.handle, mod.radio.Name(), mod.radio.Caps()
+		}
+	}
 	if err == nil {
 		mod.writes.Add(1)
 	}
 	mod.lifecycle.Unlock()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer mod.writes.Done()
-	if caps := monitor.radio.Caps(); !caps.Inject {
-		return fmt.Errorf("wifi.radio.write: "+errNoRadioInjection, caps)
-	}
-	mpdu, err := hex.DecodeString(encoded)
-	if err != nil {
-		return fmt.Errorf("wifi.radio.write: invalid hexadecimal frame: %w", err)
+	if !caps.Inject {
+		return nil, fmt.Errorf("wifi.radio.write: "+errNoRadioInjection, caps)
 	}
 
 	// WritePacketData accepts radiotap followed by an MPDU. Supplying an empty
 	// header keeps operator-provided MPDUs unambiguous and preserves their bytes.
 	data := append([]byte{0, 0, 8, 0, 0, 0, 0, 0}, mpdu...)
-	if err := monitor.writer.WritePacketData(data); err != nil {
-		return fmt.Errorf("%s: writing raw frame: %w", monitor.radio.Name(), err)
+	if err := writer.WritePacketData(data); err != nil {
+		mod.Session.Queue.TrackError()
+		return nil, fmt.Errorf("%s: writing raw frame: %w", name, err)
 	}
-	return nil
+	mod.Session.Queue.TrackSent(uint64(len(data)))
+	report := map[string]any{"radio": name, "written": len(mpdu)}
+	if stats != nil {
+		if n, err := stats.TXCount(); err == nil {
+			report["tx_success"] = n
+		}
+	}
+	return report, nil
 }
 
 func wifiRadioScriptModule(name string) (*WiFiModule, error) {
@@ -396,7 +512,7 @@ func wifiRadioScriptModule(name string) (*WiFiModule, error) {
 	return module.(*WiFiModule), nil
 }
 
-func wifiRadioScriptValue(call otto.FunctionCall, name string, info map[string]any, err error) otto.Value {
+func wifiRadioScriptValue(call otto.FunctionCall, name string, info any, err error) otto.Value {
 	if err != nil {
 		return js.ReportError("%s: %v", name, err)
 	}
@@ -405,6 +521,34 @@ func wifiRadioScriptValue(call otto.FunctionCall, name string, info map[string]a
 		return js.ReportError("%s: %v", name, err)
 	}
 	return result
+}
+
+// scriptRawReadArgs reads the optional timeout and hexadecimal filter of
+// wifiRadioRead from a script call: a number is a timeout in seconds, a
+// string is a filter.
+func scriptRawReadArgs(name string, call otto.FunctionCall) (time.Duration, []byte, error) {
+	timeout, filter := rawReadDefaultTimeout, ""
+	for _, arg := range call.ArgumentList {
+		if arg.IsNumber() {
+			if seconds, err := arg.ToFloat(); err == nil {
+				timeout = time.Duration(seconds * float64(time.Second))
+				continue
+			}
+		}
+		if arg.IsString() {
+			filter = arg.String()
+			continue
+		}
+		return 0, nil, errors.New("expected a timeout in seconds or a hexadecimal filter")
+	}
+	parsed, err := parseRawFilter(filter)
+	if err != nil {
+		return 0, nil, err
+	}
+	if timeout <= 0 || timeout > rawReadMaxTimeout {
+		return 0, nil, fmt.Errorf("timeout must be greater than 0 and at most %v seconds", rawReadMaxTimeout.Seconds())
+	}
+	return timeout, parsed, nil
 }
 
 func scriptInteger(arg otto.Value) (int, error) {
@@ -420,45 +564,39 @@ func scriptInteger(arg otto.Value) (int, error) {
 
 func init() {
 	plugin.Defines["wifiRadioRead"] = func(call otto.FunctionCall) otto.Value {
-		if len(call.ArgumentList) != 0 {
-			return js.ReportError("wifiRadioRead takes no arguments")
+		const name = "wifiRadioRead"
+		if len(call.ArgumentList) > 2 {
+			return js.ReportError("%s takes an optional timeout in seconds and an optional hexadecimal filter", name)
 		}
-		if session.I == nil {
-			return js.ReportError("wifiRadioRead: session is unavailable")
-		}
-		err, module := session.I.Module("wifi")
+		timeout, filter, err := scriptRawReadArgs(name, call)
 		if err != nil {
-			return js.ReportError("wifiRadioRead: %v", err)
+			return js.ReportError("%s: %v", name, err)
 		}
-		frame, err := module.(*WiFiModule).readRadioFrame()
+		mod, err := wifiRadioScriptModule(name)
 		if err != nil {
-			return js.ReportError("wifiRadioRead: %v", err)
+			return js.ReportError("%v", err)
 		}
-		result, err := call.Otto.ToValue(frame)
+		frame, err := mod.readRadioFrame(timeout, filter)
 		if err != nil {
-			return js.ReportError("wifiRadioRead: %v", err)
+			return js.ReportError("%s: %v", name, err)
 		}
-		return result
+		return wifiRadioScriptValue(call, name, frame, nil)
 	}
 
 	plugin.Defines["wifiRadioWrite"] = func(call otto.FunctionCall) otto.Value {
-		if len(call.ArgumentList) != 1 {
-			return js.ReportError("wifiRadioWrite takes one hexadecimal string argument")
+		const name = "wifiRadioWrite"
+		if len(call.ArgumentList) != 1 || !call.Argument(0).IsString() {
+			return js.ReportError("%s takes one hexadecimal string argument", name)
 		}
-		if !call.Argument(0).IsString() {
-			return js.ReportError("wifiRadioWrite: frame must be a hexadecimal string")
-		}
-		if session.I == nil {
-			return js.ReportError("wifiRadioWrite: session is unavailable")
-		}
-		err, module := session.I.Module("wifi")
+		mod, err := wifiRadioScriptModule(name)
 		if err != nil {
-			return js.ReportError("wifiRadioWrite: %v", err)
+			return js.ReportError("%v", err)
 		}
-		if err := module.(*WiFiModule).writeRadioFrame(call.Argument(0).String()); err != nil {
-			return js.ReportError("wifiRadioWrite: %v", err)
+		report, err := mod.writeRadioFrame(call.Argument(0).String())
+		if err != nil {
+			return js.ReportError("%s: %v", name, err)
 		}
-		return otto.TrueValue()
+		return wifiRadioScriptValue(call, name, report, nil)
 	}
 
 	plugin.Defines["wifiRadioChannel"] = func(call otto.FunctionCall) otto.Value {

@@ -61,27 +61,32 @@ type WiFiModule struct {
 	skipBroken      bool
 	lifecycle       sync.Mutex
 	stopCapture     context.CancelFunc
-	usbMonitor      *usbMonitor
-	deauthSkip      []net.HardwareAddr
-	deauthSilent    bool
-	deauthOpen      bool
-	deauthAcquired  bool
-	assocSkip       []net.HardwareAddr
-	assocSilent     bool
-	assocOpen       bool
-	assocAcquired   bool
-	csaSilent       bool
-	fakeAuthSilent  bool
-	filterProbeSTA  *regexp.Regexp
-	filterProbeAP   *regexp.Regexp
-	apRunning       atomic.Bool
-	showManuf       bool
-	apConfig        packets.Dot11ApConfig
-	probeMac        net.HardwareAddr
-	writes          *sync.WaitGroup
-	reads           *sync.WaitGroup
-	chanLock        *sync.Mutex
-	selector        *utils.ViewSelector
+	// captureCtx ends when the capture is stopped, so a raw frame reader
+	// waiting on it does not sit out its timeout after wifi.recon is turned off.
+	captureCtx context.Context
+	// rawTap feeds wifi.radio.read from the capture loop on kernel interfaces.
+	rawTap         rawFrameTap
+	usbMonitor     *usbMonitor
+	deauthSkip     []net.HardwareAddr
+	deauthSilent   bool
+	deauthOpen     bool
+	deauthAcquired bool
+	assocSkip      []net.HardwareAddr
+	assocSilent    bool
+	assocOpen      bool
+	assocAcquired  bool
+	csaSilent      bool
+	fakeAuthSilent bool
+	filterProbeSTA *regexp.Regexp
+	filterProbeAP  *regexp.Regexp
+	apRunning      atomic.Bool
+	showManuf      bool
+	apConfig       packets.Dot11ApConfig
+	probeMac       net.HardwareAddr
+	writes         *sync.WaitGroup
+	reads          *sync.WaitGroup
+	chanLock       *sync.Mutex
+	selector       *utils.ViewSelector
 
 	// raw monitor-mode bruteforce backend (wifi_bruteforce_raw.go)
 	rawRx             chan gopacket.Packet
@@ -1170,6 +1175,7 @@ func (mod *WiFiModule) startCaptureLocked() error {
 	mod.SetPrompt(wifiPrompt)
 	ctx, cancel := context.WithCancel(context.Background())
 	mod.stopCapture = cancel
+	mod.captureCtx = ctx
 	if mod.source == "" {
 		mod.usbMonitor = newUSBMonitor(ctx, mod.radio, mod.handle)
 	}
@@ -1201,6 +1207,12 @@ func (mod *WiFiModule) startCaptureLocked() error {
 					return
 				}
 				packet = p
+			}
+
+			// Offer every frame to a waiting wifi.radio.read, before the
+			// checksum filter: a reader wants the air as it was captured.
+			if mod.rawTap.waiting() {
+				mod.rawTap.offer(rawFrameFromPacket(packet))
 			}
 
 			if mod.iface == mod.Session.Interface || mod.radio != nil {
@@ -1269,6 +1281,7 @@ func (mod *WiFiModule) stopLocked() error {
 }
 
 func (mod *WiFiModule) closeCaptureLocked() {
+	mod.captureCtx = nil
 	if mod.handle != nil {
 		mod.handle.Close()
 		mod.handle = nil
