@@ -24,6 +24,12 @@ func TestWiFiWPSCommandValidation(t *testing.T) {
 	if err := mod.handleWPSCommand("a b c"); err == nil || !strings.Contains(err.Error(), "usage") {
 		t.Fatalf("too many args: %v", err)
 	}
+	if err := mod.handleWPSCommand("unknown-target brute"); err == nil || !strings.Contains(err.Error(), "known access point") {
+		t.Fatalf("unknown target brute: %v", err)
+	}
+	if err := mod.handleWPSCommand("unknown-target bruteforce"); err == nil || !strings.Contains(err.Error(), "known access point") {
+		t.Fatalf("unknown target bruteforce: %v", err)
+	}
 	if err := mod.handleWPSCommand("stop"); err != nil {
 		t.Fatalf("stop with nothing running: %v", err)
 	}

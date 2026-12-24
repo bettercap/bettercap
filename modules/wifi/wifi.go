@@ -725,9 +725,21 @@ func NewWiFiModule(s *session.Session) *WiFiModule {
 	mod.AddParam(session.NewIntParameter("wifi.wps.timeout",
 		"5",
 		"Timeout in seconds for each WPS authentication/EAP exchange step."))
-	mod.AddHandler(session.NewModuleHandler("wifi.wps BSSID [PIN]",
+	mod.AddParam(session.NewIntParameter("wifi.wps.brute.delay",
+		"0",
+		"Milliseconds to wait between online WPS PIN brute-force attempts. Increase this when an access point rate-limits or drops rapid attempts."))
+	mod.AddParam(session.NewIntParameter("wifi.wps.brute.retries",
+		"2",
+		"Retries for the current WPS PIN candidate when an exchange fails with a transport error instead of an explicit WSC NACK."))
+	mod.AddParam(session.NewIntParameter("wifi.wps.brute.lock_delay",
+		"60",
+		"Seconds to wait when the access point reports WPS setup locked before retrying the same candidate. Set to 0 to abort on lockout."))
+	mod.AddParam(session.NewIntParameter("wifi.wps.brute.progress",
+		"100",
+		"Log online WPS PIN brute-force progress every N candidates (0 disables periodic progress logs)."))
+	mod.AddHandler(session.NewModuleHandler("wifi.wps BSSID [PIN|empty|capture|brute]",
 		`^wifi\.wps(?:\s+(.*))?$`,
-		"Run the built-in WPS attack (reaver/Pixie-Dust functionality) against a WPS access point: 'wifi.wps BSSID' associates as a WPS Registrar, captures M1-M3, recovers the PIN offline via Pixie-Dust and completes WPS enrollment (M4-M8) to recover the SSID and WPA PSK; 'wifi.wps BSSID PIN' uses a known 8-digit (or 'empty') PIN; 'wifi.wps BSSID capture' only prints the captured Pixie-Dust parameters; 'wifi.wps stop' stops the running attack.",
+		"Run the built-in WPS attack (reaver/Pixie-Dust functionality) against a WPS access point: 'wifi.wps BSSID' associates as a WPS Registrar, captures M1-M3, recovers the PIN offline via Pixie-Dust and completes WPS enrollment (M4-M8) to recover the SSID and WPA PSK; 'wifi.wps BSSID PIN' uses a known 8-digit (or 'empty') PIN; 'wifi.wps BSSID brute' runs the online exhaustive PIN search (10,000 first halves + 1,000 second halves); 'wifi.wps BSSID capture' only prints the captured Pixie-Dust parameters; 'wifi.wps stop' stops the running attack.",
 		func(args []string) error {
 			cmd := ""
 			if len(args) > 0 {

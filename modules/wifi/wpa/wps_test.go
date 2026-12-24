@@ -47,6 +47,7 @@ type fakeWPSAP struct {
 	m7Raw      []byte
 	m8Raw      []byte
 	lastEAPID  uint8
+	lockNACKs  int
 	dupM1      bool
 	wscDone    bool
 }
@@ -231,14 +232,18 @@ func (ap *fakeWPSAP) sendM7() {
 	ap.sendWSC(WSCOpMsg, m7)
 }
 
-func (ap *fakeWPSAP) sendNACK(id uint8) {
+func (ap *fakeWPSAP) sendNACKConfig(id uint8, configError uint16) {
 	var nack []byte
 	nack = append(nack, wpsAttr(attrVersion, []byte{WPSVersion})...)
 	nack = append(nack, wpsAttr(attrMsgType, []byte{WPSMsgWscNack})...)
 	nack = append(nack, wpsAttr(attrEnrolleeNonce, ap.enonce)...)
 	nack = append(nack, wpsAttr(attrRegistrarNonce, ap.rnonce)...)
-	nack = append(nack, wpsAttr(attrConfigError, []byte{0, 0})...)
+	nack = append(nack, wpsAttr(attrConfigError, []byte{byte(configError >> 8), byte(configError)})...)
 	ap.sendWSC(WSCOpNack, nack)
+}
+
+func (ap *fakeWPSAP) sendNACK(id uint8) {
+	ap.sendNACKConfig(id, 0)
 }
 
 func (ap *fakeWPSAP) sendWSCDone() {
@@ -337,6 +342,11 @@ func (ap *fakeWPSAP) Send(raw []byte) error {
 			ap.m2Raw = append([]byte{}, wsc...)
 			ap.rnonce = append([]byte{}, attrs[attrRegistrarNonce]...)
 			ap.pkr = append([]byte{}, attrs[attrPublicKey]...)
+			if ap.lockNACKs > 0 {
+				ap.lockNACKs--
+				ap.sendNACKConfig(ap.lastEAPID, 15)
+				return nil
+			}
 			if ap.dupM1 {
 				ap.dupM1 = false
 				// Retransmit M1 just before M3, like an AP that did not
@@ -493,6 +503,70 @@ func TestWPSEnrollWrongPIN(t *testing.T) {
 	_, err = client.Enroll(context.Background(), "12340000", 2*time.Second)
 	if !errors.Is(err, ErrWPSRejectedSecondHalf) {
 		t.Fatalf("expected second-half rejection, got %v", err)
+	}
+}
+
+func TestWPSBrutePINOnline(t *testing.T) {
+	pin := wpsPINFromHalves("0002", "003")
+	ap := newFakeWPSAP(t, pin)
+	client := newWPSClient(ap)
+
+	var phases []string
+	var firstHalf string
+	res, err := client.BrutePIN(context.Background(), 2*time.Second, WPSBruteOptions{
+		ProgressEvery: 1,
+		OnProgress: func(phase string, index, total, attempts int, candidate string, elapsed time.Duration) {
+			phases = append(phases, phase)
+			if phase == "first-found" {
+				firstHalf = candidate
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.PIN != pin || res.PSK != ap.psk || res.SSID != ap.essid {
+		t.Fatalf("unexpected brute-force result: %+v", res)
+	}
+	if firstHalf != "0002" {
+		t.Fatalf("first half %q, want 0002", firstHalf)
+	}
+	if len(phases) < 3 || phases[0] != "first" || phases[1] != "first" || phases[2] != "first-found" {
+		t.Fatalf("unexpected progress phases: %v", phases)
+	}
+	foundSecond := false
+	for _, phase := range phases {
+		if phase == "second" {
+			foundSecond = true
+		}
+	}
+	if !foundSecond {
+		t.Fatalf("no second-half progress in %v", phases)
+	}
+}
+
+func TestWPSBrutePINCancelled(t *testing.T) {
+	ap := newFakeWPSAP(t, "12345670")
+	client := newWPSClient(ap)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := client.BrutePIN(ctx, time.Second, WPSBruteOptions{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context cancellation, got %v", err)
+	}
+}
+
+func TestWPSBrutePINLockRetry(t *testing.T) {
+	ap := newFakeWPSAP(t, "00000000")
+	ap.lockNACKs = 1
+	client := newWPSClient(ap)
+	res, err := client.BrutePIN(context.Background(), 2*time.Second, WPSBruteOptions{
+		LockDelay: time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.PIN != "00000000" || res.PSK != ap.psk {
+		t.Fatalf("unexpected result after lock retry: %+v", res)
 	}
 }
 
