@@ -42,6 +42,10 @@ import (
 )
 
 func LoadModules(sess *session.Session) {
+	if sess == nil {
+		return
+	}
+
 	sess.Register(any_proxy.NewAnyProxy(sess))
 	sess.Register(arp_spoof.NewArpSpoofer(sess))
 	sess.Register(api_rest.NewRestAPI(sess))

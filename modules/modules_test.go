@@ -5,14 +5,8 @@ import (
 )
 
 func TestLoadModulesWithNilSession(t *testing.T) {
-	// This test verifies that LoadModules handles nil session gracefully
-	// In the actual implementation, this would panic, which is expected behavior
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic when loading modules with nil session, but didn't get one")
-		}
-	}()
-
+	// Loading modules without a session must be a no-op: module constructors
+	// register parameters against the session environment.
 	LoadModules(nil)
 }
 
