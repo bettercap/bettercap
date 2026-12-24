@@ -71,10 +71,12 @@ func (r *kernelRadio) SetChannel(channel int) error {
 	}
 
 	err := SetInterfaceChannel(r.name, channel)
-	if err != nil && strings.Contains(err.Error(), "busy") {
+	if err != nil && runtime.GOOS != "darwin" && strings.Contains(err.Error(), "busy") {
 		// a managed interface that is up holds the channel context and
 		// refuses changes (EBUSY): take it down and retry, forcing monitor
-		// mode as a last resort (see #819).
+		// mode as a last resort (see #819). Skipped on macOS: ForceMonitorMode
+		// does nothing there, so this code would never bring the interface
+		// back up.
 		Debug("set channel %d on %s failed (%v), deactivating and retrying", channel, r.name, err)
 		if DeactivateInterface(r.name) == nil {
 			err = SetInterfaceChannel(r.name, channel)

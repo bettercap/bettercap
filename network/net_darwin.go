@@ -6,13 +6,14 @@ package network
 #include <stdlib.h>
 
 const char *GetSupportedFrequencies(const char *iface);
-bool SetInterfaceChannel(const char *iface, int channel);
+const char *SetInterfaceChannel(const char *iface, int channel);
 */
 import "C"
 
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"unsafe"
 )
@@ -29,9 +30,9 @@ func SetInterfaceChannel(iface string, channel int) error {
 	cIface := C.CString(iface)
 	defer C.free(unsafe.Pointer(cIface))
 
-	success := C.SetInterfaceChannel(cIface, C.int(channel))
-	if !success {
-		return errors.New("failed to set interface channel")
+	if cErr := C.SetInterfaceChannel(cIface, C.int(channel)); cErr != nil {
+		defer C.free(unsafe.Pointer(cErr))
+		return fmt.Errorf("failed to set %s to channel %d: %s", iface, channel, C.GoString(cErr))
 	}
 
 	SetInterfaceCurrentChannel(iface, channel)
