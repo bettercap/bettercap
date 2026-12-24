@@ -41,6 +41,11 @@ func NewHttpsProxy(s *session.Session) *HttpsProxy {
 		"false",
 		"Enable or disable SSL stripping."))
 
+	mod.AddParam(session.NewStringParameter("https.proxy.pcap",
+		"",
+		"",
+		"If set, write decrypted HTTP traffic handled by the proxy to this pcap file."))
+
 	mod.AddParam(session.NewStringParameter("https.proxy.injectjs",
 		"",
 		"",
@@ -132,6 +137,7 @@ func (mod *HttpsProxy) Configure() error {
 	var blacklist string
 	var leafBits int
 	var cve2026114015 bool
+	var pcapOutput string
 
 	if mod.Running() {
 		return session.ErrAlreadyStarted(mod.Name())
@@ -157,10 +163,13 @@ func (mod *HttpsProxy) Configure() error {
 		return err
 	} else if err, cve2026114015 = mod.BoolParam("https.proxy.cve_2026_114015"); err != nil {
 		return err
+	} else if err, pcapOutput = mod.StringParam("https.proxy.pcap"); err != nil {
+		return err
 	}
 
 	mod.proxy.Blacklist = str.Comma(blacklist)
 	mod.proxy.Whitelist = str.Comma(whitelist)
+	mod.proxy.PcapOutput = pcapOutput
 
 	if cve2026114015 {
 		mod.Warning("CVE-2026-114015 malformed leaf mode enabled: only unpatched Apple TLS stacks will accept the forged chain")

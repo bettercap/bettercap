@@ -51,8 +51,10 @@ type HTTPProxy struct {
 	Whitelist   []string
 	Sess        *session.Session
 	Stripper    *SSLStripper
+	PcapOutput  string
 
 	connectAction atomic.Pointer[goproxy.ConnectAction]
+	pcapWriter    atomic.Pointer[ProxyPCAP]
 	jsHook        string
 	isTLS         bool
 	isRunning     bool
@@ -130,9 +132,32 @@ func NewHTTPProxy(s *session.Session, tag string) *HTTPProxy {
 		return p.connectAction.Load(), host
 	})
 	p.Proxy.OnRequest().DoFunc(p.onRequestFilter)
+	p.Proxy.OnRequest().DoFunc(p.onRequestCapture)
 	p.Proxy.OnResponse().DoFunc(p.onResponseFilter)
+	p.Proxy.OnResponse().DoFunc(p.onResponseCapture)
 
 	return p
+}
+
+func (p *HTTPProxy) startPCAP() error {
+	p.closePCAP()
+	if p.PcapOutput == "" {
+		return nil
+	}
+
+	writer, err := NewProxyPCAP(p.PcapOutput, p.Sess)
+	if err != nil {
+		return fmt.Errorf("could not open proxy pcap output %s: %w", p.PcapOutput, err)
+	}
+	p.pcapWriter.Store(writer)
+	p.Info("saving decrypted HTTP traffic to %s", p.PcapOutput)
+	return nil
+}
+
+func (p *HTTPProxy) closePCAP() {
+	if writer := p.pcapWriter.Swap(nil); writer != nil {
+		writer.Close()
+	}
 }
 
 func (p *HTTPProxy) Debug(format string, args ...interface{}) {
@@ -258,6 +283,10 @@ func (p *HTTPProxy) Configure(address string, proxyPort int, httpPort int, doRed
 		WriteTimeout: httpWriteTimeout,
 	}
 
+	if err := p.startPCAP(); err != nil {
+		return err
+	}
+
 	if p.doRedirect {
 		if !p.Sess.Firewall.IsForwardingEnabled() {
 			p.Info("enabling forwarding.")
@@ -271,6 +300,7 @@ func (p *HTTPProxy) Configure(address string, proxyPort int, httpPort int, doRed
 			proxyPort)
 
 		if err := p.Sess.Firewall.EnableRedirection(p.Redirection, true); err != nil {
+			p.closePCAP()
 			return err
 		}
 
@@ -561,6 +591,8 @@ func (p *HTTPProxy) Start() {
 }
 
 func (p *HTTPProxy) Stop() error {
+	defer p.closePCAP()
+
 	if p.Script != nil {
 		if p.Script.Plugin.HasFunc("onExit") {
 			if _, err := p.Script.Call("onExit"); err != nil {

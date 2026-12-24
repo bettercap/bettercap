@@ -54,6 +54,11 @@ func NewHttpProxy(s *session.Session) *HttpProxy {
 		"false",
 		"Enable or disable SSL stripping."))
 
+	mod.AddParam(session.NewStringParameter("http.proxy.pcap",
+		"",
+		"",
+		"If set, write decrypted HTTP traffic handled by the proxy to this pcap file."))
+
 	mod.AddHandler(session.NewModuleHandler("http.proxy on", "",
 		"Start HTTP proxy.",
 		func(args []string) error {
@@ -94,6 +99,7 @@ func (mod *HttpProxy) Configure() error {
 	var jsToInject string
 	var blacklist string
 	var whitelist string
+	var pcapOutput string
 
 	if mod.Running() {
 		return session.ErrAlreadyStarted(mod.Name())
@@ -115,10 +121,13 @@ func (mod *HttpProxy) Configure() error {
 		return err
 	} else if err, whitelist = mod.StringParam("http.proxy.whitelist"); err != nil {
 		return err
+	} else if err, pcapOutput = mod.StringParam("http.proxy.pcap"); err != nil {
+		return err
 	}
 
 	mod.proxy.Blacklist = str.Comma(blacklist)
 	mod.proxy.Whitelist = str.Comma(whitelist)
+	mod.proxy.PcapOutput = pcapOutput
 
 	error := mod.proxy.Configure(address, proxyPort, httpPort, doRedirect, scriptPath, jsToInject, stripSSL)
 

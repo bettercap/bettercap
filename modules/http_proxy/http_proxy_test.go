@@ -148,6 +148,7 @@ func TestNewHttpProxy(t *testing.T) {
 		"http.proxy.blacklist",
 		"http.proxy.whitelist",
 		"http.proxy.sslstrip",
+		"http.proxy.pcap",
 	}
 	for _, param := range params {
 		if !mod.Session.Env.Has(param) {
