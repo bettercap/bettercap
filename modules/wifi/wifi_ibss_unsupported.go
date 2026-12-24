@@ -22,3 +22,7 @@ func (mod *WiFiModule) setupActiveMonitor(_ string) (string, error) {
 }
 
 func (mod *WiFiModule) teardownActiveMonitor() {}
+
+func (mod *WiFiModule) setupWPSIBSSShadow(_ int) (net.HardwareAddr, error) {
+	return nil, errors.New("IBSS shadow is only supported on Linux")
+}

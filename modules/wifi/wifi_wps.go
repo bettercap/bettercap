@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bettercap/bettercap/v2/core"
 	"github.com/bettercap/bettercap/v2/modules/wifi/wpa"
 	"github.com/bettercap/bettercap/v2/network"
 
@@ -294,38 +293,6 @@ func (mod *WiFiModule) openWPSRaw(target *wpsTarget) (*wpsRawSession, error) {
 	mod.Debug("wps: STA MAC %s, channel %d, shadow=%v activeMon=%v", staMAC, target.channel, mod.ibssShadow, mod.activeMon)
 	mod.State.Store("channel", target.channel)
 	return sess, nil
-}
-
-// setupWPSIBSSShadow creates an IBSS shadow with its own MAC and joins the
-// target channel without changing the monitor interface's MAC address. The
-// WPS Registrar then uses the shadow MAC as its station address so the
-// hardware acknowledges the AP's replies while the monitor interface only
-// injects and captures.
-func (mod *WiFiModule) setupWPSIBSSShadow(channel int) (net.HardwareAddr, error) {
-	phy := network.InterfacePhy(mod.iface.Name())
-	if phy == "" {
-		return nil, fmt.Errorf("could not determine the phy of %s", mod.iface.Name())
-	}
-	mod.Info("creating IBSS shadow interface to handle AP acknowledgements ...")
-	mod.execLog("iw", "dev", ibssShadowName, "del")
-	if out, err := core.Exec("iw", []string{"phy", phy, "interface", "add", ibssShadowName, "type", "ibss"}); err != nil {
-		return nil, fmt.Errorf("could not create IBSS interface: iw: out=%s err=%v", out, err)
-	}
-	mod.unmanageNetworkManager(ibssShadowName)
-	mod.ibssShadowOrigMAC = nil // do not rewrite the monitor interface MAC
-	mod.Debug("waiting for NetworkManager to settle on %s ...", ibssShadowName)
-	time.Sleep(1500 * time.Millisecond)
-	mac := mod.stabilizeIBSSShadow()
-	if mac == nil {
-		mod.teardownIBSSShadow()
-		return nil, fmt.Errorf("could not read %s MAC address", ibssShadowName)
-	}
-	mod.execLog("ip", "link", "set", ibssShadowName, "up")
-	if err := mod.joinIBSSShadow(channel, nil); err != nil {
-		mod.teardownIBSSShadow()
-		return nil, err
-	}
-	return mac, nil
 }
 
 func (s *wpsRawSession) close() {
