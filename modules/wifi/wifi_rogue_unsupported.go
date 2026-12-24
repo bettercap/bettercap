@@ -8,6 +8,8 @@ import (
 
 var errRogueUnsupported = errors.New("wifi.rogue is only supported on Linux")
 
+func rogueSupported() bool { return false }
+
 func (mod *WiFiModule) startRogue() error {
 	return errRogueUnsupported
 }

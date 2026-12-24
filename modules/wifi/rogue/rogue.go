@@ -324,11 +324,108 @@ func New(cfg Config, tx Transport) *RogueAP {
 // BSSID returns the AP's address.
 func (ap *RogueAP) BSSID() net.HardwareAddr { return ap.cfg.BSSID }
 
+// BaseSSID returns the configured base SSID (may be empty).
+func (ap *RogueAP) BaseSSID() string { return ap.cfg.SSID }
+
 // Channel returns the AP's channel.
 func (ap *RogueAP) Channel() int { return ap.cfg.Channel }
 
 // Encryption returns what the AP advertises.
 func (ap *RogueAP) Encryption() string { return ap.cfg.Encryption.String() }
+
+// SSIDInfo is a snapshot of one SSID the rogue AP is advertising or
+// impersonating, for display purposes.
+type SSIDInfo struct {
+	SSID       string
+	Encryption string
+	// Source is "base", "owe", "pool" or "learned" (probed/preferred).
+	Source  string
+	Hot     bool
+	Clients int
+}
+
+// SSIDs returns a sorted snapshot of every SSID the rogue AP knows about:
+// the base identity, the OWE companion, pool SSIDs and the ones learned from
+// probe requests (global and per-client preferred network lists).
+func (ap *RogueAP) SSIDs() []SSIDInfo {
+	type entry struct {
+		source  string
+		hot     bool
+		clients int
+	}
+	entries := make(map[string]*entry)
+	add := func(ssid, source string) {
+		if ssid == "" {
+			return
+		}
+		// keep the most specific origin: base/owe/pool configured identities
+		// win over the learned ones
+		if existing, found := entries[ssid]; found {
+			if source == "base" || source == "owe" || source == "pool" {
+				existing.source = source
+			}
+			return
+		}
+		entries[ssid] = &entry{source: source}
+	}
+
+	ap.mu.Lock()
+	add(ap.cfg.SSID, "base")
+	if ap.cfg.OWETransition {
+		add(ap.cfg.OWESSID, "owe")
+	}
+	for _, pooled := range ap.cfg.Pool {
+		add(pooled, "pool")
+	}
+	for ssid := range ap.globalPnl {
+		add(ssid, "learned")
+	}
+	for _, pnl := range ap.pnl {
+		for ssid := range pnl {
+			add(ssid, "learned")
+		}
+	}
+	now := time.Now()
+	for ssid, until := range ap.hotSSIDs {
+		if now.Before(until) {
+			if e, found := entries[ssid]; found {
+				e.hot = true
+			}
+		}
+	}
+	for _, cl := range ap.clients {
+		if !cl.assoc {
+			continue
+		}
+		ssid := cl.ssid
+		if ssid == "" {
+			ssid = ap.cfg.SSID
+		}
+		if e, found := entries[ssid]; found {
+			e.clients++
+		}
+	}
+	ap.mu.Unlock()
+
+	out := make([]SSIDInfo, 0, len(entries))
+	for ssid, e := range entries {
+		out = append(out, SSIDInfo{
+			SSID:       ssid,
+			Encryption: ap.securityFor(ssid).String(),
+			Source:     e.source,
+			Hot:        e.hot,
+			Clients:    e.clients,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		// base identity first, then alphabetical
+		if (out[i].Source == "base") != (out[j].Source == "base") {
+			return out[i].Source == "base"
+		}
+		return out[i].SSID < out[j].SSID
+	})
+	return out
+}
 
 // SSIDFor returns the SSID the given client associated to (or the base one).
 func (ap *RogueAP) SSIDFor(client net.HardwareAddr) string {

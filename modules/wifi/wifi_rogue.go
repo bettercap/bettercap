@@ -3,7 +3,9 @@ package wifi
 import (
 	"io"
 	"os"
+	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/bettercap/bettercap/v2/modules/wifi/rogue"
 	"github.com/bettercap/bettercap/v2/network"
@@ -15,11 +17,36 @@ const rogueTapName = "bcap-tap"
 // shadow interfaces (see wifi.rogue.shadow_ssid).
 const ibssShadowSSID = "shd-net"
 
+// rogueActiveConfig is the immutable snapshot of the configuration a
+// running rogue AP was started with, exposed to the web UI.
+type rogueActiveConfig struct {
+	SSID          string
+	BSSID         string
+	Interface     string
+	Channel       int
+	Encryption    string
+	Karma         bool
+	Loud          bool
+	Hidden        bool
+	DHCP          bool
+	Forward       bool
+	NAT           bool
+	Upstream      string
+	Subnet        string
+	CaptivePortal string
+	StartedAt     time.Time
+}
+
 type rogueState struct {
 	running atomic.Bool
-	ap      *rogue.RogueAP
-	tap     *os.File
-	nat     bool
+	// mu protects active, ap and the captured findings slices. The AP pointer
+	// is swapped under it so session snapshots can read it safely while the
+	// rogue is starting or stopping.
+	mu     sync.RWMutex
+	active rogueActiveConfig
+	ap     *rogue.RogueAP
+	tap    *os.File
+	nat    bool
 	// captive-probe keeper (DNS+HTTP on the gateway), running when the rogue
 	// has no upstream: io.Closer to keep this struct platform-neutral
 	keeper io.Closer
@@ -37,6 +64,15 @@ type rogueState struct {
 	// forward broadcast/multicast frames from the host stack to clients
 	// (wifi.rogue.forward_mcast)
 	forwardMcast bool
+
+	// findings captured during the current (or last) run, exposed to the UI
+	credentials []RogueCredEvent
+	identities  []RogueIdentityEvent
+	wpa3        []RogueWPA3Event
+	bypasses    []RogueBypassEvent
+	passpoint   []RoguePasspointEvent
+	leases      []RogueLeaseEvent
+	handshakes  []HandshakeEvent
 }
 
 // RogueLeaseEvent is fired when the built-in DHCP server leases an address

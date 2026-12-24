@@ -21,6 +21,8 @@ import (
 	"github.com/gopacket/gopacket"
 )
 
+func rogueSupported() bool { return true }
+
 func (mod *WiFiModule) radioChannel() int {
 	if current, ok := mod.State.Load("channel"); ok {
 		if ch, ok := current.(int); ok && ch > 0 {
@@ -320,6 +322,7 @@ func (mod *WiFiModule) startRogue() error {
 	// ----------------------------------------------------------------------
 	// phase 2: mutations — from here on any failure rolls everything back
 	// ----------------------------------------------------------------------
+	mod.rogue.resetFindings()
 	mod.rogue.running.Store(true)
 	mod.rogue.forwardMcast = forwardMcast
 	rollback := true
@@ -575,7 +578,37 @@ func (mod *WiFiModule) startRogue() error {
 	}
 
 	ap := rogue.New(cfg, mod.rawTransport)
-	mod.rogue.ap = ap
+	mod.rogue.setAP(ap)
+
+	active := rogueActiveConfig{
+		SSID:          ap.BaseSSID(),
+		BSSID:         bssid.String(),
+		Channel:       channel,
+		Encryption:    cfg.Encryption.String(),
+		Karma:         karma,
+		Loud:          loud,
+		Hidden:        hidden,
+		DHCP:          dhcpCfg != nil,
+		Forward:       forward && mod.rogue.nat,
+		NAT:           mod.rogue.nat,
+		Upstream:      upstream,
+		CaptivePortal: captivePortal,
+		StartedAt:     time.Now(),
+	}
+	// report the interface the operator selected, not the temporary active
+	// monitor vif created above (if any)
+	if mod.rogue.origIfaceName != "" {
+		active.Interface = mod.rogue.origIfaceName
+	} else if mod.iface != nil {
+		active.Interface = mod.iface.Name()
+	}
+	if subnetNet != nil {
+		active.Subnet = subnetNet.String()
+	}
+	if !mod.rogue.nat {
+		active.Upstream = ""
+	}
+	mod.rogue.setActive(active)
 
 	// seed the impersonation pool with the manually configured SSIDs
 	for _, pooled := range cfg.Pool {
@@ -793,12 +826,14 @@ func (mod *WiFiModule) rogueOnHandshake(client net.HardwareAddr, m1, m2 gopacket
 		}
 	}
 
-	mod.Session.Events.Add("wifi.client.handshake", HandshakeEvent{
+	ev := HandshakeEvent{
 		File:    fileName,
 		AP:      bssid,
 		Station: client.String(),
 		Half:    true,
-	})
+	}
+	mod.Session.Events.Add("wifi.client.handshake", ev)
+	mod.rogue.addHandshake(ev)
 }
 
 // rogueDeauth kicks a client off its access point with a burst of
@@ -859,15 +894,23 @@ func (mod *WiFiModule) rogueDeauth(clientMac string, apMac string) error {
 }
 
 func (mod *WiFiModule) rogueOnLease(client net.HardwareAddr, ip net.IP) {
-	mod.Session.Events.Add("wifi.rogue.client.ip", RogueLeaseEvent{
+	bssid := ""
+	if mod.rogue.ap != nil {
+		bssid = mod.rogue.ap.BSSID().String()
+	}
+	ev := RogueLeaseEvent{
 		Client: client.String(),
 		IP:     ip.String(),
-		AP:     mod.rogue.ap.BSSID().String(),
-	})
+		AP:     bssid,
+	}
+	mod.Session.Events.Add("wifi.rogue.client.ip", ev)
+	mod.rogue.addLease(ev)
 }
 
 func (mod *WiFiModule) rogueOnCred(cred rogue.CredEvent) {
-	mod.Session.Events.Add("wifi.rogue.cred", RogueCredEvent(cred))
+	ev := RogueCredEvent(cred)
+	mod.Session.Events.Add("wifi.rogue.cred", ev)
+	mod.rogue.addCredential(ev)
 }
 
 func (mod *WiFiModule) rogueOnIdentity(client net.HardwareAddr, identity string, inner bool) {
@@ -875,40 +918,48 @@ func (mod *WiFiModule) rogueOnIdentity(client net.HardwareAddr, identity string,
 	if mod.rogue.ap != nil {
 		ssid = mod.rogue.ap.SSIDFor(client)
 	}
-	mod.Session.Events.Add("wifi.rogue.enterprise.identity", RogueIdentityEvent{
+	ev := RogueIdentityEvent{
 		Client:   client.String(),
 		Identity: identity,
 		Inner:    inner,
 		SSID:     ssid,
-	})
+	}
+	mod.Session.Events.Add("wifi.rogue.enterprise.identity", ev)
+	mod.rogue.addIdentity(ev)
 }
 
 func (mod *WiFiModule) rogueOnBypass(client net.HardwareAddr, ssid string) {
 	mod.Info("rogue: %s accepted the enterprise TLV bypass (CVE-2023-52160), giving it a working connection", client)
-	mod.Session.Events.Add("wifi.rogue.enterprise.bypass", RogueBypassEvent{
+	ev := RogueBypassEvent{
 		Client: client.String(),
 		SSID:   ssid,
-	})
+	}
+	mod.Session.Events.Add("wifi.rogue.enterprise.bypass", ev)
+	mod.rogue.addBypass(ev)
 }
 
 // rogueOnWPA3 reports a successful SAE exchange: the client proved knowledge
 // of the password, which came from our wordlist (or the configured one).
 func (mod *WiFiModule) rogueOnWPA3(client net.HardwareAddr, password string) {
 	mod.Info("rogue: %s completed SAE with password '%s'", client, password)
-	mod.Session.Events.Add("wifi.rogue.wpa3.success", RogueWPA3Event{
+	ev := RogueWPA3Event{
 		Client:   client.String(),
 		Password: password,
-	})
+	}
+	mod.Session.Events.Add("wifi.rogue.wpa3.success", ev)
+	mod.rogue.addWPA3(ev)
 }
 
 // rogueOnPasspointQuery reports a pre-association GAS/ANQP query: the client
 // leaked its global (non-randomized) MAC and the info IDs reveal what kind of
 // Passpoint credentials it holds.
 func (mod *WiFiModule) rogueOnPasspointQuery(client net.HardwareAddr, infoIDs []uint16) {
-	mod.Session.Events.Add("wifi.rogue.passpoint.query", RoguePasspointEvent{
+	ev := RoguePasspointEvent{
 		Client:  client.String(),
-		InfoIDs: infoIDs,
-	})
+		InfoIDs: append([]uint16(nil), infoIDs...),
+	}
+	mod.Session.Events.Add("wifi.rogue.passpoint.query", ev)
+	mod.rogue.addPasspoint(ev)
 }
 
 func (mod *WiFiModule) stopRogue() error {
@@ -929,10 +980,14 @@ func (mod *WiFiModule) rogueCleanup() {
 	if !mod.rogue.running.CompareAndSwap(true, false) {
 		return
 	}
-	if mod.rogue.ap != nil {
-		mod.rogue.ap.Stop()
-		mod.rogue.ap = nil
+	mod.rogue.mu.RLock()
+	ap := mod.rogue.ap
+	mod.rogue.mu.RUnlock()
+	if ap != nil {
+		ap.Stop()
+		mod.rogue.setAP(nil)
 	}
+	mod.rogue.clearActive()
 	if mod.rogue.keeper != nil {
 		mod.rogue.keeper.Close()
 		mod.rogue.keeper = nil
