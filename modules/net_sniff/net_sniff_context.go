@@ -7,8 +7,10 @@ import (
 
 	"github.com/bettercap/bettercap/v2/log"
 	"github.com/bettercap/bettercap/v2/network"
+	"github.com/bettercap/bettercap/v2/packets"
 	"github.com/bettercap/bettercap/v2/session"
 
+	"github.com/gopacket/gopacket/layers"
 	"github.com/gopacket/gopacket/pcap"
 	"github.com/gopacket/gopacket/pcapgo"
 
@@ -25,6 +27,10 @@ type SnifferContext struct {
 	Expression   string
 	Compiled     *regexp.Regexp
 	Output       string
+	PPI          bool
+	LinkType     layers.LinkType
+	OutputLink   layers.LinkType
+	WrapPPI      bool
 	OutputFile   *os.File
 	OutputWriter *pcapgo.NgWriter
 }
@@ -70,6 +76,17 @@ func (mod *Sniffer) GetContext() (error, *SnifferContext) {
 		return err, ctx
 	}
 
+	if err, ctx.PPI = mod.BoolParam("net.sniff.ppi"); err != nil {
+		return err, ctx
+	}
+
+	ctx.LinkType = ctx.Handle.LinkType()
+	ctx.OutputLink = ctx.LinkType
+	ctx.WrapPPI = ctx.PPI && ctx.LinkType != packets.LinkTypePPI
+	if ctx.PPI {
+		ctx.OutputLink = packets.LinkTypePPI
+	}
+
 	if err, ctx.Filter = mod.StringParam("net.sniff.filter"); err != nil {
 		return err, ctx
 	} else if ctx.Filter != "" {
@@ -94,7 +111,7 @@ func (mod *Sniffer) GetContext() (error, *SnifferContext) {
 			return err, ctx
 		}
 
-		ctx.OutputWriter, err = pcapgo.NewNgWriter(ctx.OutputFile, ctx.Handle.LinkType())
+		ctx.OutputWriter, err = pcapgo.NewNgWriter(ctx.OutputFile, ctx.OutputLink)
 		if err != nil {
 			return err, ctx
 		}
@@ -114,6 +131,7 @@ func NewSnifferContext() *SnifferContext {
 		Expression:   "",
 		Compiled:     nil,
 		Output:       "",
+		PPI:          false,
 		OutputFile:   nil,
 		OutputWriter: nil,
 	}
@@ -135,6 +153,7 @@ func (c *SnifferContext) Log(sess *session.Session) {
 	log.Info("BPF Filter         : '%s'", tui.Yellow(c.Filter))
 	log.Info("Regular expression : '%s'", tui.Yellow(c.Expression))
 	log.Info("File output        : '%s'", tui.Yellow(c.Output))
+	log.Info("PPI GPS output     : %s", yn[c.PPI])
 }
 
 func (c *SnifferContext) Close() {

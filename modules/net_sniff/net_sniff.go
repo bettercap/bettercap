@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/bettercap/bettercap/v2/packets"
 	"github.com/bettercap/bettercap/v2/session"
 
 	"github.com/gopacket/gopacket"
@@ -15,6 +16,7 @@ type Sniffer struct {
 	Stats         *SnifferStats
 	Ctx           *SnifferContext
 	pktSourceChan chan gopacket.Packet
+	done          chan struct{}
 
 	fuzzActive bool
 	fuzzSilent bool
@@ -51,6 +53,10 @@ func NewSniffer(s *session.Session) *Sniffer {
 		"",
 		"",
 		"If set, the sniffer will write captured packets to this file."))
+
+	mod.AddParam(session.NewBoolParameter("net.sniff.ppi",
+		"false",
+		"If true, captured packets are wrapped in a PPI header (link type 192) with the current GPS fix embedded as a PPI GPS field when available."))
 
 	mod.AddParam(session.NewStringParameter("net.sniff.source",
 		"",
@@ -155,6 +161,25 @@ func (mod *Sniffer) onPacketMatched(pkt gopacket.Packet) {
 	}
 }
 
+func (mod *Sniffer) wrapPPI(data []byte) []byte {
+	gpsState := mod.Session.GPS
+	gps := packets.PPIGPSFromFix(gpsState.Updated,
+		gpsState.Latitude,
+		gpsState.Longitude,
+		gpsState.Altitude,
+		gpsState.FixQuality)
+	wrapped, err := packets.WrapPPI(mod.Ctx.LinkType, data, gps)
+	if err != nil {
+		mod.Debug("could not encode GPS metadata in PPI header: %v", err)
+		wrapped, err = packets.WrapPPI(mod.Ctx.LinkType, data, nil)
+	}
+	if err != nil {
+		mod.Debug("could not wrap packet in PPI header: %v", err)
+		return nil
+	}
+	return wrapped
+}
+
 func (mod *Sniffer) Configure() error {
 	var err error
 
@@ -185,7 +210,10 @@ func (mod *Sniffer) Start() error {
 		}
 	}
 
+	done := make(chan struct{})
+	mod.done = done
 	return mod.SetRunning(true, func() {
+		defer close(done)
 		mod.Stats = NewSnifferStats()
 
 		src := gopacket.NewPacketSource(mod.Ctx.Handle, mod.Ctx.Handle.LinkType())
@@ -235,7 +263,16 @@ func (mod *Sniffer) Start() error {
 						// ifindex, which the pcapng writer rejects
 						ci := packet.Metadata().CaptureInfo
 						ci.InterfaceIndex = 0
-						if err := mod.Ctx.OutputWriter.WritePacket(ci, data); err != nil {
+						output := data
+						if mod.Ctx.WrapPPI {
+							output = mod.wrapPPI(data)
+						}
+						if output == nil {
+							continue
+						}
+						ci.CaptureLength = len(output)
+						ci.Length = len(output)
+						if err := mod.Ctx.OutputWriter.WritePacket(ci, output); err != nil {
 							mod.Debug("could not write packet to %s: %v", mod.Ctx.Output, err)
 						} else {
 							mod.Stats.NumWrote++

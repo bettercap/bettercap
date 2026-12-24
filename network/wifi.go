@@ -254,6 +254,13 @@ func (w *WiFi) NumHandshakes() int {
 }
 
 func (w *WiFi) SaveHandshakesTo(fileName string, linkType layers.LinkType) error {
+	return w.SaveHandshakesToEncoded(fileName, linkType, nil)
+}
+
+// SaveHandshakesToEncoded writes the unsaved handshake frames to fileName.
+// If encode is non-nil, its returned bytes are written instead of the raw
+// packet bytes and linkType is used as the output pcapng link type.
+func (w *WiFi) SaveHandshakesToEncoded(fileName string, linkType layers.LinkType, encode func(gopacket.Packet) ([]byte, error)) error {
 	// check if folder exists first
 	dirName := filepath.Dir(fileName)
 	if _, err := os.Stat(dirName); err != nil {
@@ -283,9 +290,18 @@ func (w *WiFi) SaveHandshakesTo(fileName string, linkType layers.LinkType) error
 				err = nil
 				handshake.EachUnsavedPacket(func(pkt gopacket.Packet) {
 					if err == nil {
+						data := pkt.Data()
+						if encode != nil {
+							data, err = encode(pkt)
+							if err != nil {
+								return
+							}
+						}
 						ci := pkt.Metadata().CaptureInfo
 						ci.InterfaceIndex = 0
-						err = writer.WritePacket(ci, pkt.Data())
+						ci.CaptureLength = len(data)
+						ci.Length = len(data)
+						err = writer.WritePacket(ci, data)
 					}
 				})
 				if err != nil {

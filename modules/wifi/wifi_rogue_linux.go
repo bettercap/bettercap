@@ -821,7 +821,7 @@ func (mod *WiFiModule) rogueOnHandshake(client net.HardwareAddr, m1, m2 gopacket
 
 	fileName := mod.getHandshakeFileFor(ap)
 	if fileName != "" {
-		if err := mod.Session.WiFi.SaveHandshakesTo(fileName, mod.handle.LinkType()); err != nil {
+		if err := mod.saveHandshakes(fileName, mod.handle.LinkType()); err != nil {
 			mod.Error("error while saving handshake frames to %s: %s", fileName, err)
 		}
 	}

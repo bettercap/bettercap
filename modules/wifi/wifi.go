@@ -58,7 +58,9 @@ type WiFiModule struct {
 	stickChan       int
 	shakesFile      string
 	shakesAggregate bool
+	shakesPPI       bool
 	skipBroken      bool
+	location        *wifiLocationTracker
 	lifecycle       sync.Mutex
 	stopCapture     context.CancelFunc
 	// captureCtx ends when the capture is stopped, so a raw frame reader
@@ -118,6 +120,7 @@ func NewWiFiModule(s *session.Session) *WiFiModule {
 	mod := &WiFiModule{
 		SessionModule:   session.NewSessionModule("wifi", s),
 		iface:           s.Interface,
+		location:        newWiFiLocationTracker(),
 		bruteforce:      NewBruteForceConfig(),
 		minRSSI:         -200,
 		apTTL:           300,
@@ -442,6 +445,9 @@ func NewWiFiModule(s *session.Session) *WiFiModule {
 		"Clear all access points collected by the WiFi discovery module.",
 		func(args []string) error {
 			mod.Session.WiFi.Clear()
+			if mod.location != nil {
+				mod.location.clear()
+			}
 			return nil
 		}))
 
@@ -690,6 +696,10 @@ func NewWiFiModule(s *session.Session) *WiFiModule {
 		"true",
 		"If true, all handshakes will be saved inside a single file, otherwise a folder with per-network pcap files will be created."))
 
+	mod.AddParam(session.NewBoolParameter("wifi.handshakes.ppi",
+		"false",
+		"If true, handshake packets are saved in PPI format with the current GPS fix embedded as a PPI GPS field when available."))
+
 	mod.AddParam(session.NewStringParameter("wifi.ap.ssid",
 		"FreeWiFi",
 		"",
@@ -822,6 +832,7 @@ func NewWiFiModule(s *session.Session) *WiFiModule {
 		"true",
 		"If true, dot11 packets with an invalid checksum will be skipped."))
 
+	mod.registerLocationHandlers()
 	mod.registerSaenguineHandlers()
 
 	return mod
@@ -982,6 +993,8 @@ func (mod *WiFiModule) configureLocked() (err error) {
 	}
 
 	if err, mod.shakesAggregate = mod.BoolParam("wifi.handshakes.aggregate"); err != nil {
+		return err
+	} else if err, mod.shakesPPI = mod.BoolParam("wifi.handshakes.ppi"); err != nil {
 		return err
 	} else if err, mod.shakesFile = mod.StringParam("wifi.handshakes.file"); err != nil {
 		return err

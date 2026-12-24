@@ -38,6 +38,26 @@ func (mod *WiFiModule) getHandshakeFileFor(ap *network.AccessPoint) string {
 	return shakesFileName
 }
 
+func (mod *WiFiModule) saveHandshakes(fileName string, linkType layers.LinkType) error {
+	if !mod.shakesPPI || linkType == packets.LinkTypePPI {
+		return mod.Session.WiFi.SaveHandshakesTo(fileName, linkType)
+	}
+	return mod.Session.WiFi.SaveHandshakesToEncoded(fileName, packets.LinkTypePPI, func(pkt gopacket.Packet) ([]byte, error) {
+		gpsState := mod.Session.GPS
+		gps := packets.PPIGPSFromFix(gpsState.Updated,
+			gpsState.Latitude,
+			gpsState.Longitude,
+			gpsState.Altitude,
+			gpsState.FixQuality)
+		wrapped, err := packets.WrapPPI(linkType, pkt.Data(), gps)
+		if err != nil {
+			mod.Debug("could not encode GPS metadata in handshake PPI header: %v", err)
+			wrapped, err = packets.WrapPPI(linkType, pkt.Data(), nil)
+		}
+		return wrapped, err
+	})
+}
+
 func (mod *WiFiModule) discoverHandshakes(radiotap *layers.RadioTap, dot11 *layers.Dot11, packet gopacket.Packet) {
 	isEAPOL := false
 
@@ -120,7 +140,7 @@ func (mod *WiFiModule) discoverHandshakes(radiotap *layers.RadioTap, dot11 *laye
 		doSave := numUnsaved > 0
 		if doSave && shakesFileName != "" {
 			mod.Debug("(aggregate %v) saving handshake frames to %s", mod.shakesAggregate, shakesFileName)
-			if err := mod.Session.WiFi.SaveHandshakesTo(shakesFileName, mod.handle.LinkType()); err != nil {
+			if err := mod.saveHandshakes(shakesFileName, mod.handle.LinkType()); err != nil {
 				mod.Error("error while saving handshake frames to %s: %s", shakesFileName, err)
 			}
 		}
@@ -201,7 +221,7 @@ func (mod *WiFiModule) discoverHandshakes(radiotap *layers.RadioTap, dot11 *laye
 			shakesFileName := mod.getHandshakeFileFor(targetAP)
 			if shakesFileName != "" {
 				mod.Debug("(aggregate %v) saving handshake frames to %s", mod.shakesAggregate, shakesFileName)
-				if err := mod.Session.WiFi.SaveHandshakesTo(shakesFileName, mod.handle.LinkType()); err != nil {
+				if err := mod.saveHandshakes(shakesFileName, mod.handle.LinkType()); err != nil {
 					mod.Error("error while saving handshake frames to %s: %s", shakesFileName, err)
 				}
 			}

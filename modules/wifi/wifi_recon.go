@@ -85,13 +85,17 @@ func (mod *WiFiModule) discoverAccessPoints(radiotap *layers.RadioTap, dot11 *la
 					frequency = int(radio.ChannelFrequency)
 				}
 
-				if ap, isNew := mod.Session.WiFi.AddIfNew(ssid, bssid, frequency, radio.DBMAntennaSignal); !isNew {
+				ap, isNew := mod.Session.WiFi.AddIfNew(ssid, bssid, frequency, radio.DBMAntennaSignal)
+				if !isNew {
 					//set beacon packet on the access point station.
 					//This is for it to be included in the saved handshake file for wifi.assoc
 					ap.Handshake().UpdateBeacon(packet)
 					ap.EachClient(func(mac string, station *network.Station) {
 						station.Handshake().SetBeacon(packet)
 					})
+				}
+				if mod.location != nil {
+					mod.location.observe(ap.Snapshot(), radio.DBMAntennaSignal, mod.Session.GPS, time.Now())
 				}
 			} else {
 				mod.Debug("skipping %s with %d dBm", from.String(), radio.DBMAntennaSignal)

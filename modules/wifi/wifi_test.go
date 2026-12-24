@@ -123,6 +123,7 @@ func TestNewWiFiModule(t *testing.T) {
 		"wifi.txpower",
 		"wifi.handshakes.file",
 		"wifi.handshakes.aggregate",
+		"wifi.handshakes.ppi",
 		"wifi.ap.ssid",
 		"wifi.ap.bssid",
 		"wifi.ap.channel",
@@ -188,6 +189,10 @@ func TestNewWiFiModule(t *testing.T) {
 		"wifi.rogue.deauth MAC",
 		"wifi.rogue.csa BSSID",
 		"wifi.rogue.btm MAC [AP_BSSID]",
+		"wifi.location.show",
+		"wifi.location.export FORMAT FILE",
+		"wifi.location.within LAT LON RADIUS",
+		"wifi.location.clear",
 	}
 
 	if len(handlers) != len(expectedHandlers) {
