@@ -9,7 +9,7 @@
   </p>
 </p>
 
-bettercap is a powerful, easily extensible and portable framework written in Go which aims to offer to security researchers, red teamers and reverse engineers an **easy to use**, **all-in-one solution** with all the features they might possibly need for performing reconnaissance and attacking [WiFi](https://www.bettercap.org/modules/wifi/) networks, [Bluetooth Low Energy](https://www.bettercap.org/modules/ble/) devices, [CAN-bus](https://www.bettercap.org/modules/canbus/), wireless [HID](https://www.bettercap.org/modules/hid/) devices and [Ethernet](https://www.bettercap.org/modules/ethernet) networks.
+bettercap is a powerful, easily extensible and portable framework written in Go which aims to offer to security researchers, red teamers and reverse engineers an **easy to use**, **all-in-one solution** with all the features they might possibly need for performing reconnaissance and attacking [WiFi](https://www.bettercap.org/modules/wifi/) networks, [Bluetooth Low Energy](https://www.bettercap.org/modules/ble/) devices, [CAN-bus](https://www.bettercap.org/modules/canbus/), wireless [HID](https://www.bettercap.org/modules/hid/) devices and [Ethernet](https://www.bettercap.org/modules/ethernet/) networks.
 
 ![UI](https://raw.githubusercontent.com/bettercap/media/master/ui-events.png)
 
@@ -26,7 +26,7 @@ bettercap is a powerful, easily extensible and portable framework written in Go 
 * A very fast port scanner.
 * A powerful [REST API](https://www.bettercap.org/modules/core/apirest/) with support for asynchronous events notification on websocket to orchestrate your attacks easily.
 * **A very convenient [web UI](https://www.bettercap.org/usage/web_ui/).**
-* [More!](https://www.bettercap.org/project/introduction/)
+* [Wi-Fi adapter compatibility](https://www.bettercap.org/project/wifi-compatibility/) and [module directory](https://www.bettercap.org/project/introduction/).
 
 ## BSD build support
 
