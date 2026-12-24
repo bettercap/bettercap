@@ -530,6 +530,16 @@ func (mod *WiFiModule) showLocations() error {
 	return nil
 }
 
+func expandLocationPath(path string) (string, error) {
+	// Only a leading "~" is a home directory abbreviation. Passing paths with
+	// a tilde elsewhere to fs.Expand would replace that literal tilde with the
+	// home directory, corrupting valid paths such as Windows 8.3 short names.
+	if path == "~" || (len(path) > 1 && path[0] == '~' && os.IsPathSeparator(path[1])) {
+		return fs.Expand(path)
+	}
+	return filepath.Abs(path)
+}
+
 func (mod *WiFiModule) exportLocations(format, path string) error {
 	format = strings.ToLower(strings.TrimSpace(format))
 	if format != "csv" && format != "kml" {
@@ -539,7 +549,7 @@ func (mod *WiFiModule) exportLocations(format, path string) error {
 	if path == "" {
 		return fmt.Errorf("location export path cannot be empty")
 	}
-	path, err := fs.Expand(path)
+	path, err := expandLocationPath(path)
 	if err != nil {
 		return err
 	}

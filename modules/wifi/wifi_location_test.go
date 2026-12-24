@@ -279,7 +279,7 @@ func TestWiFiLocationCommandsAndOutput(t *testing.T) {
 		t.Fatal("invalid radius should fail")
 	}
 
-	csvPath := filepath.Join(t.TempDir(), "aps.csv")
+	csvPath := filepath.Join(t.TempDir(), "RUNNER~1", "aps.csv")
 	if err := s.Run("wifi.location.export csv " + csvPath); err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +291,7 @@ func TestWiFiLocationCommandsAndOutput(t *testing.T) {
 		t.Fatalf("unexpected CSV export: %q", string(data))
 	}
 
-	kmlPath := filepath.Join(t.TempDir(), "sub", "aps.kml")
+	kmlPath := filepath.Join(t.TempDir(), "RUNNER~1", "sub", "aps.kml")
 	if err := s.Run("wifi.location.export kml " + kmlPath); err != nil {
 		t.Fatal(err)
 	}
@@ -322,6 +322,33 @@ func TestWiFiLocationCommandsAndOutput(t *testing.T) {
 	}
 	if mod.location.count() != 0 {
 		t.Fatal("wifi.clear did not clear location tracker")
+	}
+}
+
+func TestExpandLocationPath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	literal := filepath.Join(t.TempDir(), "RUNNER~1", "aps.csv")
+	got, err := expandLocationPath(literal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.Abs(literal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("literal tilde path expanded to %q, want %q", got, want)
+	}
+
+	got, err = expandLocationPath(filepath.Join("~", "reports", "aps.csv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = filepath.Join(home, "reports", "aps.csv")
+	if got != want {
+		t.Fatalf("home path expanded to %q, want %q", got, want)
 	}
 }
 
