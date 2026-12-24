@@ -35,3 +35,15 @@ type HandshakeEvent struct {
 	Full       bool   `json:"full"`
 	PMKID      []byte `json:"pmkid"`
 }
+
+type WPSResultEvent struct {
+	BSSID     string `json:"bssid"`
+	ESSID     string `json:"essid"`
+	PIN       string `json:"pin"`
+	PSK       string `json:"psk"`
+	PINSource string `json:"pin_source,omitempty"`
+	Mode      string `json:"mode,omitempty"`
+	Seed      uint32 `json:"seed,omitempty"`
+	AuthType  uint16 `json:"auth_type,omitempty"`
+	EncrType  uint16 `json:"encr_type,omitempty"`
+}

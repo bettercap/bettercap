@@ -139,6 +139,8 @@ func TestNewWiFiModule(t *testing.T) {
 		"wifi.bruteforce.wide",
 		"wifi.bruteforce.stop_at_first",
 		"wifi.bruteforce.timeout",
+		"wifi.wps.mode",
+		"wifi.wps.timeout",
 	}
 	for _, param := range params {
 		if !mod.Session.Env.Has(param) {
@@ -166,6 +168,7 @@ func TestNewWiFiModule(t *testing.T) {
 		"wifi.assoc BSSID",
 		"wifi.ap",
 		"wifi.show.wps BSSID",
+		"wifi.wps BSSID [PIN]",
 		"wifi.show",
 		"wifi.recon.channel CHANNEL",
 		"wifi.client.probe.sta.filter FILTER",

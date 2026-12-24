@@ -109,6 +109,9 @@ type WiFiModule struct {
 	saenguineLink   *saenguineLink
 	saenguineCancel context.CancelFunc
 	saenguineMu     sync.Mutex
+
+	wpsMu     sync.Mutex
+	wpsCancel context.CancelFunc
 }
 
 func NewWiFiModule(s *session.Session) *WiFiModule {
@@ -715,6 +718,24 @@ func NewWiFiModule(s *session.Session) *WiFiModule {
 			return mod.ShowWPS(args[0])
 		}))
 
+	mod.AddParam(session.NewStringParameter("wifi.wps.mode",
+		"auto",
+		"^(auto|rt|ecos|ecos-simple|rtl|simplest|knuth)$",
+		"Pixie-Dust offline PIN recovery mode: auto tries the built-in weak PRNGs in order, or force rt (Ralink/MediaTek), ecos/ecos-simple (eCos LCG), rtl (RTL819x time seed), simplest or knuth."))
+	mod.AddParam(session.NewIntParameter("wifi.wps.timeout",
+		"5",
+		"Timeout in seconds for each WPS authentication/EAP exchange step."))
+	mod.AddHandler(session.NewModuleHandler("wifi.wps BSSID [PIN]",
+		`^wifi\.wps(?:\s+(.*))?$`,
+		"Run the built-in WPS attack (reaver/Pixie-Dust functionality) against a WPS access point: 'wifi.wps BSSID' associates as a WPS Registrar, captures M1-M3, recovers the PIN offline via Pixie-Dust and completes WPS enrollment (M4-M8) to recover the SSID and WPA PSK; 'wifi.wps BSSID PIN' uses a known 8-digit (or 'empty') PIN; 'wifi.wps BSSID capture' only prints the captured Pixie-Dust parameters; 'wifi.wps stop' stops the running attack.",
+		func(args []string) error {
+			cmd := ""
+			if len(args) > 0 {
+				cmd = args[0]
+			}
+			return mod.handleWPSCommand(cmd)
+		}))
+
 	mod.AddHandler(session.NewModuleHandler("wifi.show", "",
 		"Show current wireless stations list (default sorting by essid).",
 		func(args []string) error {
@@ -1265,6 +1286,7 @@ func (mod *WiFiModule) stopLocked() error {
 	mod.bruteforce.running.Store(false)
 	mod.stopRawBruteforce()
 	mod.stopSaenguine()
+	mod.stopWPS()
 	if err := mod.SetRunning(false, nil); err != nil {
 		mod.closeCaptureLocked()
 		return err

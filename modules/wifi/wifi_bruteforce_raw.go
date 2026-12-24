@@ -223,10 +223,17 @@ func (mod *WiFiModule) setupRawBruteforce() error {
 // to the raw frame channel, while running() is true. The rx channel is closed
 // when the reader exits, unblocking any pending consumer.
 func (mod *WiFiModule) startRawReader(running func() bool) {
+	mod.startRawReaderTo(mod.rawRx, running)
+}
+
+// startRawReaderTo feeds frames from the monitor handle to rx, closing rx
+// when the reader exits. It is shared by the raw bruteforce backend and the
+// WPS client.
+func (mod *WiFiModule) startRawReaderTo(rx chan gopacket.Packet, running func() bool) {
 	mod.reads.Add(1)
 	go func() {
 		defer mod.reads.Done()
-		defer close(mod.rawRx)
+		defer close(rx)
 
 		src := gopacket.NewPacketSource(mod.handle, mod.handle.LinkType())
 		for packet := range src.Packets() {
@@ -240,7 +247,7 @@ func (mod *WiFiModule) startRawReader(running func() bool) {
 			// and DHCP exchanges under beacon load, for good
 			for {
 				select {
-				case mod.rawRx <- packet:
+				case rx <- packet:
 					goto sent
 				case <-time.After(50 * time.Millisecond):
 					if !running() {
