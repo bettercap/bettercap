@@ -45,6 +45,12 @@ func (r *rogueState) clearActive() {
 	r.active = rogueActiveConfig{}
 }
 
+func (r *rogueState) setActiveChannel(channel int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.active.Channel = channel
+}
+
 func (r *rogueState) setAP(ap *rogue.RogueAP) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

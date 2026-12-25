@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bettercap/bettercap/v2/modules/wifi/wpa"
@@ -256,7 +257,8 @@ type RogueAP struct {
 	cfg Config
 	tx  Transport
 
-	seq uint16
+	seq     uint16
+	channel atomic.Int32
 
 	mu      sync.RWMutex
 	clients map[string]*clientState
@@ -282,6 +284,8 @@ type RogueAP struct {
 	// probe response rate limiting: the per-client PNL timestamps double as
 	// last-seen markers (see learnSSID/handleProbeRequest)
 	nextAID uint16
+	// bait is the currently armed one-shot custom probe response (see bait.go)
+	bait *baitRequest
 
 	running bool
 	done    chan struct{}
@@ -304,7 +308,7 @@ func New(cfg Config, tx Transport) *RogueAP {
 	if cfg.OWETransition && cfg.OWESSID == "" {
 		cfg.OWESSID = cfg.SSID + "-OWE"
 	}
-	return &RogueAP{
+	ap := &RogueAP{
 		cfg:       cfg,
 		tx:        tx,
 		clients:   make(map[string]*clientState),
@@ -319,6 +323,8 @@ func New(cfg Config, tx Transport) *RogueAP {
 		nextAID:   0xc001,
 		done:      make(chan struct{}),
 	}
+	ap.channel.Store(int32(cfg.Channel))
+	return ap
 }
 
 // BSSID returns the AP's address.
@@ -327,8 +333,12 @@ func (ap *RogueAP) BSSID() net.HardwareAddr { return ap.cfg.BSSID }
 // BaseSSID returns the configured base SSID (may be empty).
 func (ap *RogueAP) BaseSSID() string { return ap.cfg.SSID }
 
-// Channel returns the AP's channel.
-func (ap *RogueAP) Channel() int { return ap.cfg.Channel }
+// Channel returns the AP's current channel.
+func (ap *RogueAP) Channel() int { return int(ap.channel.Load()) }
+
+// SetChannel updates the channel used by beacons, probe responses and
+// neighbor reports after the radio has been retuned.
+func (ap *RogueAP) SetChannel(channel int) { ap.channel.Store(int32(channel)) }
 
 // Encryption returns what the AP advertises.
 func (ap *RogueAP) Encryption() string { return ap.cfg.Encryption.String() }
@@ -888,6 +898,7 @@ func (ap *RogueAP) Start() {
 func (ap *RogueAP) Stop() {
 	ap.mu.Lock()
 	ap.running = false
+	ap.bait = nil
 	// unblock the PEAP/TLS goroutines (they wait on connection reads) so the
 	// wait below also covers them
 	for _, cl := range ap.clients {

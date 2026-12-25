@@ -57,12 +57,12 @@ func (ap *RogueAP) LearnBeaconIEs(ssid string, pkt gopacket.Packet) {
 		case 61: // HT Operation: body byte 0 is the primary channel, rewrite it
 			if len(raw) >= 3 {
 				cp := append([]byte(nil), raw...)
-				cp[2] = byte(ap.cfg.Channel)
+				cp[2] = byte(ap.Channel())
 				out = append(out, cp...)
 			}
 		case 191, 192: // VHT capabilities / operation
 			// VHT is 5 GHz only: cloning it onto a 2.4 GHz beacon is nonsense
-			if ap.cfg.Channel > 14 {
+			if ap.Channel() > 14 {
 				out = append(out, raw...)
 			}
 		case 46: // QBSS Load

@@ -64,6 +64,21 @@ func NewDot11ProbeResponse(bssid, dst net.HardwareAddr, ssid string, channel int
 	return Serialize(stack...)
 }
 
+// NewDot11ProbeResponseWithRawIEs creates a probe response like
+// NewDot11ProbeResponse and appends raw encoded information elements
+// (id+length+body) verbatim, without decoding or validating them. It is meant
+// for protocol research and parser tests that need arbitrary IEs.
+func NewDot11ProbeResponseWithRawIEs(bssid, dst net.HardwareAddr, ssid string, channel int, rsnIE []byte, seq uint16, extraIEs []byte) (error, []byte) {
+	err, raw := NewDot11ProbeResponse(bssid, dst, ssid, channel, rsnIE, seq)
+	if err != nil {
+		return err, nil
+	}
+	if len(extraIEs) > 0 {
+		raw = append(raw, extraIEs...)
+	}
+	return nil, raw
+}
+
 // NewDot11AuthResponse creates an open-system authentication response
 // (transaction 2) with the given status.
 func NewDot11AuthResponse(bssid, dst net.HardwareAddr, status layers.Dot11Status, seq uint16) (error, []byte) {

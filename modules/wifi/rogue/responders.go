@@ -230,7 +230,7 @@ func (ap *RogueAP) sendProbeResponse(to net.HardwareAddr, ssid string) {
 	}
 	// cloned/synthesized PHY capabilities (scan-selection scoring)
 	extra = append(extra, ap.extraIEsFor(ssid)...)
-	if err := ap.sendBestEffort(packets.NewDot11ProbeResponse(ap.cfg.BSSID, to, ap.displaySSID(ssid), ap.cfg.Channel, ap.rsnIEFor(ssid), ap.nextSeq(), extra...)); err != nil {
+	if err := ap.sendBestEffort(packets.NewDot11ProbeResponse(ap.cfg.BSSID, to, ap.displaySSID(ssid), ap.Channel(), ap.rsnIEFor(ssid), ap.nextSeq(), extra...)); err != nil {
 		ap.debug("could not send probe response: %v", err)
 	}
 }
@@ -324,6 +324,9 @@ func rsnHasPSKAKM(pkt gopacket.Packet) bool {
 
 func (ap *RogueAP) handleProbeRequest(packet gopacket.Packet, dot11 *layers.Dot11) {
 	from := dot11.Address2
+	// An armed bait is one-shot and fires on the target's next probe request,
+	// before the normal responder logic (which may rate-limit or filter it).
+	ap.handleBait(from)
 	if !ap.cfg.Filter.allowMAC(from.String()) {
 		return
 	}
@@ -600,6 +603,7 @@ func (ap *RogueAP) handleAssociationRequest(packet gopacket.Packet, dot11 *layer
 
 	ap.mu.Lock()
 	cl := ap.clientLocked(from)
+	alreadyAssoc := cl.assoc && cl.ssid == ssid
 	cl.aid = ap.nextAID
 	ap.nextAID++
 	cl.ssid = ssid
@@ -625,7 +629,10 @@ func (ap *RogueAP) handleAssociationRequest(packet gopacket.Packet, dot11 *layer
 		ap.deliverToClient(from, raw)
 	}
 
-	if ap.cfg.OnAssociation != nil {
+	// Association requests can be retransmitted when the PHY ACK is lost;
+	// only report a new association when the client is not already associated
+	// to this SSID.
+	if ap.cfg.OnAssociation != nil && !alreadyAssoc {
 		ap.cfg.OnAssociation(from, ssid)
 	}
 

@@ -146,6 +146,7 @@ func TestNewWiFiModule(t *testing.T) {
 		"wifi.wps.brute.retries",
 		"wifi.wps.brute.lock_delay",
 		"wifi.wps.brute.progress",
+		"wifi.rogue.bait.timeout",
 	}
 	for _, param := range params {
 		if !mod.Session.Env.Has(param) {
@@ -189,6 +190,11 @@ func TestNewWiFiModule(t *testing.T) {
 		"wifi.rogue.deauth MAC",
 		"wifi.rogue.csa BSSID",
 		"wifi.rogue.btm MAC [AP_BSSID]",
+		"wifi.rogue.raw HEX",
+		"wifi.rogue.probe MAC SSID CHANNEL [IES_HEX]",
+		"wifi.rogue.move CHANNEL",
+		"wifi.rogue.bait MAC CHANNEL",
+		"wifi.rogue.chain MAC CHANNEL CHANNEL",
 		"wifi.location.show",
 		"wifi.location.export FORMAT FILE",
 		"wifi.location.within LAT LON RADIUS",

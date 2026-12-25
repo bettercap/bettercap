@@ -119,6 +119,20 @@ func (mod *WiFiModule) startAPShadow(channel int) error {
 	return nil
 }
 
+// moveAPShadow stops the kernel AP shadow and restarts it on another channel,
+// preserving its BSSID/MAC. Used by wifi.rogue.move while the rogue AP is
+// running with ack_shadow=ap.
+func (mod *WiFiModule) moveAPShadow(channel int) error {
+	if mod.ibssShadowChannel == channel {
+		return nil
+	}
+	mod.execLog("iw", "dev", apShadowName, "ap", "stop")
+	if err := mod.startAPShadow(channel); err != nil {
+		return err
+	}
+	return nil
+}
+
 // teardownAPShadow removes the AP shadow interface and restores the module
 // interface's original MAC address.
 func (mod *WiFiModule) teardownAPShadow() {

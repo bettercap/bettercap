@@ -64,6 +64,8 @@ type rogueState struct {
 	// forward broadcast/multicast frames from the host stack to clients
 	// (wifi.rogue.forward_mcast)
 	forwardMcast bool
+	// moveMu serializes live channel moves (CSA + retune + state update).
+	moveMu sync.Mutex
 
 	// findings captured during the current (or last) run, exposed to the UI
 	credentials []RogueCredEvent
@@ -73,6 +75,13 @@ type rogueState struct {
 	passpoint   []RoguePasspointEvent
 	leases      []RogueLeaseEvent
 	handshakes  []HandshakeEvent
+}
+
+// RogueAssocEvent is fired when a client associates to the rogue AP.
+type RogueAssocEvent struct {
+	Client string
+	SSID   string
+	AP     string
 }
 
 // RogueLeaseEvent is fired when the built-in DHCP server leases an address

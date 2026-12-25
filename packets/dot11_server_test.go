@@ -50,6 +50,27 @@ func TestNewDot11ProbeResponse(t *testing.T) {
 	}
 }
 
+func TestNewDot11ProbeResponseWithRawIEs(t *testing.T) {
+	extra := []byte{201, 4, 0x00, 0x10, 81, 6, 255, 3, 107, 0xaa, 0xbb}
+	err, raw := NewDot11ProbeResponseWithRawIEs(testSrvBSSID, testSrvClient, "RawIES", 11, nil, 9, extra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasSuffix(raw, extra) {
+		t.Fatalf("raw IEs were not appended verbatim: %x", raw)
+	}
+	packet, dot11 := decodeTestFrame(t, raw)
+	if dot11.Type != layers.Dot11TypeMgmtProbeResp {
+		t.Fatalf("bad type %v", dot11.Type)
+	}
+	if ok, ssid := Dot11ParseIDSSID(packet); !ok || ssid != "RawIES" {
+		t.Fatalf("bad ssid %q", ssid)
+	}
+	if found, ch := Dot11ParseDSSet(packet); !found || ch != 11 {
+		t.Fatalf("bad channel %d", ch)
+	}
+}
+
 func TestNewDot11AuthResponse(t *testing.T) {
 	err, raw := NewDot11AuthResponse(testSrvBSSID, testSrvClient, layers.Dot11StatusSuccess, 3)
 	if err != nil {

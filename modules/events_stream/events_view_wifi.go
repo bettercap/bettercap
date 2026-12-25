@@ -144,6 +144,16 @@ func (mod *EventsStream) viewWiFiBruteforceEvent(output io.Writer, e session.Eve
 		success.Elapsed)
 }
 
+func (mod *EventsStream) viewWiFiRogueAssocEvent(output io.Writer, e session.Event) {
+	assoc := e.Data.(wifi.RogueAssocEvent)
+	fmt.Fprintf(output, "[%s] [%s] %s associated to rogue AP %s (%s)\n",
+		e.Time.Format(mod.timeFormat),
+		tui.Green(e.Tag),
+		assoc.Client,
+		tui.Bold(assoc.SSID),
+		assoc.AP)
+}
+
 func (mod *EventsStream) viewWiFiRogueLeaseEvent(output io.Writer, e session.Event) {
 	lease := e.Data.(wifi.RogueLeaseEvent)
 	vend := ""
@@ -264,6 +274,8 @@ func (mod *EventsStream) viewWiFiEvent(output io.Writer, e session.Event) {
 		mod.viewWiFiClientEvent(output, e)
 	} else if e.Tag == "wifi.bruteforce.success" {
 		mod.viewWiFiBruteforceEvent(output, e)
+	} else if e.Tag == "wifi.rogue.client.assoc" {
+		mod.viewWiFiRogueAssocEvent(output, e)
 	} else if e.Tag == "wifi.rogue.client.ip" {
 		mod.viewWiFiRogueLeaseEvent(output, e)
 	} else if e.Tag == "wifi.rogue.cred" {

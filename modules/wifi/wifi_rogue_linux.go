@@ -806,6 +806,11 @@ func (mod *WiFiModule) rogueOnAssociation(client net.HardwareAddr, ssid string) 
 	}
 
 	mod.Info("rogue: %s associated to %s", client.String(), ssid)
+	mod.Session.Events.Add("wifi.rogue.client.assoc", RogueAssocEvent{
+		Client: client.String(),
+		SSID:   ssid,
+		AP:     bssid,
+	})
 }
 
 func (mod *WiFiModule) rogueOnHandshake(client net.HardwareAddr, m1, m2 gopacket.Packet) {

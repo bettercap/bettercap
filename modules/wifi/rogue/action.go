@@ -38,7 +38,7 @@ func (ap *RogueAP) handleNeighborReportRequest(from net.HardwareAddr, body []byt
 	}
 	dialogToken := body[2]
 	ap.debug("neighbor report request from %s", from)
-	report := packets.Dot11NeighborReport{BSSID: ap.cfg.BSSID, Channel: ap.cfg.Channel}
+	report := packets.Dot11NeighborReport{BSSID: ap.cfg.BSSID, Channel: ap.Channel()}
 	if err := ap.send(packets.NewDot11NeighborReportResponse(from, ap.cfg.BSSID, dialogToken,
 		[]packets.Dot11NeighborReport{report}, ap.nextSeq())); err != nil {
 		ap.debug("could not send neighbor report response: %v", err)

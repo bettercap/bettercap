@@ -410,6 +410,10 @@ func NewWiFiModule(s *session.Session) *WiFiModule {
 		"3",
 		"Reason code used by wifi.rogue.deauth (raw 802.11 value). 3 triggers a client rescan and auto-reconnects everywhere; avoid 4/6/7 (wpa_supplicant rejoins the same BSSID without scanning) and 8 (ESP32 stops auto-reconnecting)."))
 
+	mod.AddParam(session.NewIntParameter("wifi.rogue.bait.timeout",
+		"25",
+		"Seconds wifi.rogue.bait keeps transmitting the bait probe response while waiting for a probe request from the target."))
+
 	mod.AddHandler(session.NewModuleHandler("wifi.rogue on", "",
 		"Start the rogue access point (KARMA/MANA).",
 		func(args []string) error {
@@ -444,6 +448,56 @@ func NewWiFiModule(s *session.Session) *WiFiModule {
 		"Steer a client to the rogue AP with 802.11v BSS Transition Management requests, spoofed as its current AP (the AP is looked up in the collected stations when not given).",
 		func(args []string) error {
 			return mod.rogueBTM(args[0], args[1])
+		}))
+
+	mod.AddHandler(session.NewModuleHandler("wifi.rogue.raw HEX", `(?i)^wifi\.rogue\.raw\s+([a-f0-9]+)$`,
+		"Transmit one raw 802.11 frame while the rogue AP is running (MPDU hex, no radiotap header or FCS) on its current channel.",
+		func(args []string) error {
+			return mod.rogueRaw(args[0])
+		}))
+
+	mod.AddHandler(session.NewModuleHandler("wifi.rogue.probe MAC SSID CHANNEL [IES_HEX]", `(?i)^wifi\.rogue\.probe\s+([0-9a-f:]{17})\s+(\S+)\s+(\d+)(?:\s+([a-f0-9]+))?$`,
+		"Send a custom probe response from the rogue BSSID to MAC, with optional raw information elements (id+len+body hex) appended verbatim. Use '-' as SSID for a hidden SSID.",
+		func(args []string) error {
+			channel, err := strconv.Atoi(args[2])
+			if err != nil {
+				return err
+			}
+			return mod.rogueProbe(args[0], args[1], channel, args[3])
+		}))
+
+	mod.AddHandler(session.NewModuleHandler("wifi.rogue.move CHANNEL", `^wifi\.rogue\.move\s+(\d+)$`,
+		"Send a CSA from the rogue AP and move the rogue radio/shadow to another channel without restarting it.",
+		func(args []string) error {
+			channel, err := strconv.Atoi(args[0])
+			if err != nil {
+				return err
+			}
+			return mod.rogueMove(channel)
+		}))
+
+	mod.AddHandler(session.NewModuleHandler("wifi.rogue.bait MAC CHANNEL", `(?i)^wifi\.rogue\.bait\s+([0-9a-f:]{17})\s+(\d+)$`,
+		"Transmit a crafted EHT/RNR bait probe response for MAC on the current channel for up to wifi.rogue.bait.timeout seconds (ending early when MAC probes), announcing CHANNEL in the DS/RNR elements.",
+		func(args []string) error {
+			channel, err := strconv.Atoi(args[1])
+			if err != nil {
+				return err
+			}
+			return mod.rogueBait(args[0], channel)
+		}))
+
+	mod.AddHandler(session.NewModuleHandler("wifi.rogue.chain MAC CHANNEL CHANNEL", `(?i)^wifi\.rogue\.chain\s+([0-9a-f:]{17})\s+(\d+)\s+(\d+)$`,
+		"Run the two-stage bait/CSA chain for MAC: bait and move to the first channel, then bait and move to the second channel.",
+		func(args []string) error {
+			first, err := strconv.Atoi(args[1])
+			if err != nil {
+				return err
+			}
+			second, err := strconv.Atoi(args[2])
+			if err != nil {
+				return err
+			}
+			return mod.rogueChain(args[0], first, second)
 		}))
 
 	mod.AddHandler(session.NewModuleHandler("wifi.clear", "",

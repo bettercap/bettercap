@@ -84,7 +84,7 @@ func (ap *RogueAP) sendBeacon(ssid string, seq uint16) {
 	conf := packets.Dot11ApConfig{
 		SSID:       ap.displaySSID(ssid),
 		BSSID:      ap.cfg.BSSID,
-		Channel:    ap.cfg.Channel,
+		Channel:    ap.Channel(),
 		Encryption: ap.securityFor(ssid) != EncryptionOpen,
 		CustomRSN:  ap.rsnIEFor(ssid),
 		TIM:        ap.beaconTIM(),

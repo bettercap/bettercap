@@ -35,3 +35,23 @@ func (mod *WiFiModule) rogueCSA(_ string) error {
 func (mod *WiFiModule) rogueBTM(_, _ string) error {
 	return errRogueUnsupported
 }
+
+func (mod *WiFiModule) rogueRaw(_ string) error {
+	return errRogueUnsupported
+}
+
+func (mod *WiFiModule) rogueProbe(_, _ string, _ int, _ string) error {
+	return errRogueUnsupported
+}
+
+func (mod *WiFiModule) rogueMove(_ int) error {
+	return errRogueUnsupported
+}
+
+func (mod *WiFiModule) rogueBait(_ string, _ int) error {
+	return errRogueUnsupported
+}
+
+func (mod *WiFiModule) rogueChain(_ string, _, _ int) error {
+	return errRogueUnsupported
+}

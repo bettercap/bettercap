@@ -48,7 +48,7 @@ func ie(id layers.Dot11InformationElementID, body []byte) *layers.Dot11Informati
 
 func TestLearnBeaconIEsSanitize(t *testing.T) {
 	ap := New(testConfig(EncryptionOpen), nil)
-	ap.cfg.Channel = 6
+	ap.SetChannel(6)
 
 	htOpBody := make([]byte, 22)
 	htOpBody[0] = 11 // primary channel of the real AP
