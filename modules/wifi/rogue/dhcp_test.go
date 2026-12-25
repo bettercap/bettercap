@@ -56,6 +56,9 @@ func TestDHCPOffer(t *testing.T) {
 	if _, ok := opts[dhcpOptMSClassless]; !ok {
 		t.Fatal("missing MS classless route option")
 	}
+	if _, ok := opts[dhcpOptCaptive]; ok {
+		t.Fatal("unexpected captive portal option without configuration")
+	}
 
 	// same MAC must get the same lease on REQUEST
 	reply, leased2, err := srv.Handle(buildDiscover(mac, dhcpRequest), mac)
@@ -67,6 +70,24 @@ func TestDHCPOffer(t *testing.T) {
 	}
 	if leased2.String() != "10.0.0.100" {
 		t.Fatalf("bad lease %s", leased2)
+	}
+}
+
+func TestDHCPCaptivePortalOption(t *testing.T) {
+	cfg := testDHCPConfig()
+	api := "https://portal.example/api"
+	cfg.CaptivePortal = api
+	srv := NewDHCPServer(cfg)
+	mac, _ := net.ParseMAC("de:ad:be:ef:00:99")
+
+	reply, _, err := srv.Handle(buildDiscover(mac, dhcpDiscover), mac)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, opts := dhcpOptions(reply)
+	vals := opts[dhcpOptCaptive]
+	if len(vals) != 1 || string(vals[0]) != api {
+		t.Fatalf("bad captive portal option: %q", vals)
 	}
 }
 

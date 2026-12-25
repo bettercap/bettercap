@@ -30,6 +30,7 @@ const (
 	dhcpOptLeaseTime   = 51
 	dhcpOptClassless   = 121 // classless static routes
 	dhcpOptMSClassless = 249 // microsoft variant
+	dhcpOptCaptive     = 114 // RFC 8910 Captive-Portal option (URI)
 	dhcpOptEnd         = 255
 )
 
@@ -46,7 +47,10 @@ type DHCPConfig struct {
 	// Routes are extra classless static routes pushed via options 121/249
 	// (e.g. public CIDRs routed via us, TunnelCrack LocalNet style).
 	Routes []*net.IPNet
-	Lease  time.Duration
+	// CaptivePortal is the RFC 8910 Captive Portal API URI advertised via
+	// DHCP option 114 (max 255 bytes).
+	CaptivePortal string
+	Lease         time.Duration
 }
 
 type dhcpLease struct {
@@ -248,6 +252,10 @@ func (s *DHCPServer) Handle(payload []byte, clientMAC net.HardwareAddr) (reply [
 		}
 		addOpt(dhcpOptClassless, routes...)
 		addOpt(dhcpOptMSClassless, routes...)
+	}
+
+	if s.cfg.CaptivePortal != "" && len(s.cfg.CaptivePortal) <= 255 {
+		addOpt(dhcpOptCaptive, []byte(s.cfg.CaptivePortal)...)
 	}
 
 	out = append(out, dhcpOptEnd)

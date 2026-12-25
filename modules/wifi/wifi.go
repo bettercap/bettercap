@@ -284,6 +284,11 @@ func NewWiFiModule(s *session.Session) *WiFiModule {
 		"",
 		"Path to a directory served as a captive portal: connecting devices get the platform popup (its index.html answers the connectivity checks), every other page is served from it. Empty disables. Requires wifi.rogue.dhcp."))
 
+	mod.AddParam(session.NewStringParameter("wifi.rogue.captive_portal_api",
+		"",
+		"",
+		"Optional RFC 8908 Captive Portal API URL advertised to clients via DHCP option 114 (max 255 bytes). Android may use this for the Captive Portal API and Custom Tabs login flow."))
+
 	mod.AddParam(session.NewStringParameter("wifi.rogue.password",
 		"",
 		"",

@@ -49,7 +49,7 @@ func (mod *WiFiModule) startRogue() error {
 	var filterSSID, filterSSIDMode, filterMAC, filterMACMode string
 	var entCert, entKey, entCN, upstream, saeWordlist, ackShadow, shadowSSID string
 	var ppOIs, ppRealms, ppDomains, ppMCCMNC string
-	var captivePortal string
+	var captivePortal, captivePortalAPI string
 	var err error
 	var karma, loud, hidden, dhcp, overlap, forward, forwardMcast, tlvBypass, essidStrip, wpa3TDI, oweTransition, passpoint bool
 	var softDeauth, autosteer, modernPhy bool
@@ -135,6 +135,8 @@ func (mod *WiFiModule) startRogue() error {
 		return err
 	} else if err, captivePortal = mod.StringParam("wifi.rogue.captive_portal"); err != nil {
 		return err
+	} else if err, captivePortalAPI = mod.StringParam("wifi.rogue.captive_portal_api"); err != nil {
+		return err
 	}
 
 	// a captive portal needs the DHCP server to point clients at us and must
@@ -145,6 +147,15 @@ func (mod *WiFiModule) startRogue() error {
 		}
 		if st, serr := os.Stat(captivePortal); serr != nil || !st.IsDir() {
 			return fmt.Errorf("wifi.rogue.captive_portal %s is not a directory", captivePortal)
+		}
+	}
+
+	if captivePortalAPI != "" {
+		if !dhcp {
+			return fmt.Errorf("wifi.rogue.captive_portal_api requires wifi.rogue.dhcp on")
+		}
+		if len(captivePortalAPI) > 255 {
+			return fmt.Errorf("wifi.rogue.captive_portal_api exceeds DHCP option 114 limit of 255 bytes")
 		}
 	}
 
@@ -300,12 +311,13 @@ func (mod *WiFiModule) startRogue() error {
 			poolEnd := dupIP(gwIP)
 			poolEnd[3] += 199
 			dhcpCfg = &rogue.DHCPConfig{
-				Gateway:      gwIP,
-				Subnet:       subnetNet.Mask,
-				PoolStart:    poolStart,
-				PoolEnd:      poolEnd,
-				RouteOverlap: overlap,
-				Routes:       routesList,
+				Gateway:       gwIP,
+				Subnet:        subnetNet.Mask,
+				PoolStart:     poolStart,
+				PoolEnd:       poolEnd,
+				RouteOverlap:  overlap,
+				Routes:        routesList,
+				CaptivePortal: captivePortalAPI,
 			}
 			if forward {
 				// when forwarding, nothing answers DNS on the gateway: give
