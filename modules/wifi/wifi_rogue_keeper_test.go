@@ -4,6 +4,7 @@ package wifi
 
 import (
 	"encoding/binary"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -53,43 +54,111 @@ func TestKeeperPortalHTTP(t *testing.T) {
 		}
 	}
 
-	// static assets are served
-	rec := httptest.NewRecorder()
-	k.serveHTTP(rec, httptest.NewRequest("GET", "http://whatever.local/style.css", nil))
-	if rec.Body.String() != "body{}" {
-		t.Fatalf("static asset not served: %q", rec.Body.String())
+	// static assets are served, including relative assets from a probe host
+	for _, host := range []string{"whatever.local", "www.google.com", "developer.google.cn"} {
+		rec := httptest.NewRecorder()
+		k.serveHTTP(rec, httptest.NewRequest("GET", "http://"+host+"/style.css", nil))
+		if rec.Body.String() != "body{}" {
+			t.Fatalf("static asset on %s not served: %q", host, rec.Body.String())
+		}
 	}
 }
 
-func TestKeeperPortalOnceThenSuccess(t *testing.T) {
+func TestKeeperPortalUntilLoginThenSuccess(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<h1>PORTAL</h1>"), 0644); err != nil {
 		t.Fatal(err)
 	}
 
-	// with an upstream, the same client gets the portal on the first probe
-	// and a Success afterwards, so the OS validates the network and stays
-	k := &rogueKeeper{portalDir: dir, forward: true, static: http.FileServer(http.Dir(dir)), served: make(map[string]time.Time)}
+	var logged string
+	k := &rogueKeeper{
+		portalDir: dir,
+		forward:   true,
+		static:    http.FileServer(http.Dir(dir)),
+		authed:    make(map[string]time.Time),
+		logf: func(format string, args ...any) {
+			logged = fmt.Sprintf(format, args...)
+		},
+	}
 
+	probes := []string{
+		"http://developer.google.cn/generate_204",
+		"http://connectivitycheck.android.com/generate_204",
+		"http://captive.v2ex.co/generate_204",
+		"http://www.google.com/generate_204",
+		"http://play.googleapis.com/generate_204",
+		"http://www.googleapis.cn/generate_204",
+		"http://cp.cloudflare.com/generate_204",
+		"http://www.v2ex.com/generate_204",
+		"http://detectportal.firefox.com/success.txt",
+		"http://captive.apple.com/hotspot-detect.html",
+	}
+	// Android fires its probes in parallel: every probe in the batch (and the
+	// CaptivePortalLogin WebView request) must get the portal page, not a mix.
+	for _, target := range probes {
+		req := httptest.NewRequest("GET", target, nil)
+		req.RemoteAddr = "10.0.0.42:1234"
+		rec := httptest.NewRecorder()
+		k.serveHTTP(rec, req)
+		if rec.Body.String() != "<h1>PORTAL</h1>" {
+			t.Fatalf("probe %s did not get the portal page: %q", target, rec.Body.String())
+		}
+	}
+
+	// CaptivePortalLogin WebView request from the same client still gets the page.
+	wv := httptest.NewRequest("GET", "http://developer.google.cn/generate_204", nil)
+	wv.RemoteAddr = "10.0.0.42:1234"
+	wv.Header.Set("User-Agent", "Mozilla/5.0 (Linux; Android 13; AYN Thor Build/TKQ1.231222.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/109.0.5414.123 Mobile Safari/537.36")
 	rec := httptest.NewRecorder()
-	k.serveHTTP(rec, httptest.NewRequest("GET", "http://captive.apple.com/hotspot-detect.html", nil))
+	k.serveHTTP(rec, wv)
 	if rec.Body.String() != "<h1>PORTAL</h1>" {
-		t.Fatalf("first probe did not get the portal page: %q", rec.Body.String())
+		t.Fatalf("WebView did not get the portal page before login: %q", rec.Body.String())
+	}
+
+	// A telemetry/beacon text/plain POST must not complete the login.
+	beacon := httptest.NewRequest("POST", "http://developer.google.cn/r", strings.NewReader("beacon"))
+	beacon.RemoteAddr = "10.0.0.42:1234"
+	beacon.Header.Set("Content-Type", "text/plain;charset=UTF-8")
+	rec = httptest.NewRecorder()
+	k.serveHTTP(rec, beacon)
+	if logged == "" {
+		t.Fatal("portal POST was not logged")
+	}
+	rec = httptest.NewRecorder()
+	recReq := httptest.NewRequest("GET", "http://developer.google.cn/generate_204", nil)
+	recReq.RemoteAddr = "10.0.0.42:1234"
+	k.serveHTTP(rec, recReq)
+	if rec.Body.String() != "<h1>PORTAL</h1>" {
+		t.Fatalf("beacon POST should not validate the network, got: %q", rec.Body.String())
+	}
+
+	// A real form login POST authenticates the client; later probes validate.
+	login := httptest.NewRequest("POST", "http://developer.google.cn/", strings.NewReader("username=u&password=p"))
+	login.RemoteAddr = "10.0.0.42:1234"
+	login.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec = httptest.NewRecorder()
+	k.serveHTTP(rec, login)
+	if logged == "" || !strings.Contains(logged, "username=u&password=p") {
+		t.Fatalf("login POST was not logged: %q", logged)
 	}
 
 	rec = httptest.NewRecorder()
-	k.serveHTTP(rec, httptest.NewRequest("GET", "http://captive.apple.com/hotspot-detect.html", nil))
-	if !strings.Contains(rec.Body.String(), "Success") {
-		t.Fatalf("second probe should be a Success page: %q", rec.Body.String())
-	}
-
-	rec = httptest.NewRecorder()
-	k.serveHTTP(rec, httptest.NewRequest("GET", "http://connectivitycheck.gstatic.com/generate_204", nil))
+	recReq = httptest.NewRequest("GET", "http://developer.google.cn/generate_204", nil)
+	recReq.RemoteAddr = "10.0.0.42:1234"
+	k.serveHTTP(rec, recReq)
 	if rec.Code != http.StatusNoContent {
-		t.Fatalf("second generate_204 should be 204, got %d", rec.Code)
+		t.Fatalf("post-login generate_204 should be 204, got %d", rec.Code)
 	}
 
-	// a different client still gets the portal on its first probe
+	rec = httptest.NewRecorder()
+	recReq = httptest.NewRequest("GET", "http://captive.apple.com/hotspot-detect.html", nil)
+	recReq.RemoteAddr = "10.0.0.42:1234"
+	k.serveHTTP(rec, recReq)
+	if !strings.Contains(rec.Body.String(), "Success") {
+		t.Fatalf("post-login Apple probe should be Success, got: %q", rec.Body.String())
+	}
+
+	// a different client still gets the portal page
 	req := httptest.NewRequest("GET", "http://captive.apple.com/hotspot-detect.html", nil)
 	req.RemoteAddr = "10.0.0.99:1234"
 	rec = httptest.NewRecorder()
@@ -143,6 +212,32 @@ func TestKeeperPortalDNS(t *testing.T) {
 	reply = k.answerDNS(keeperQuery(t, "captive.apple.com", 1))
 	if got := net.IP(reply[len(reply)-4:]); !got.Equal(gw) {
 		t.Fatalf("probe domain resolved to %s, want the gateway", got)
+	}
+
+	// Android NetworkMonitor probes several fallback hosts in parallel; all
+	// of them must resolve to the gateway while the portal is active.
+	for _, name := range []string{
+		"developer.google.cn",
+		"connectivitycheck.android.com",
+		"captive.v2ex.co",
+		"connectivitycheck.gstatic.com",
+		"www.googleapis.cn",
+		"www.google.com",
+		"play.googleapis.com",
+		"cp.cloudflare.com",
+		"www.v2ex.com",
+		"www.google-analytics.com",
+		"detectportal.firefox.com",
+		"www.msftconnecttest.com",
+		"www.msftncsi.com",
+	} {
+		reply := k.answerDNS(keeperQuery(t, name, 1))
+		if reply == nil {
+			t.Fatalf("no DNS reply for %s", name)
+		}
+		if got := net.IP(reply[len(reply)-4:]); !got.Equal(gw) {
+			t.Fatalf("%s resolved to %s, want the gateway %s", name, got, gw)
+		}
 	}
 }
 

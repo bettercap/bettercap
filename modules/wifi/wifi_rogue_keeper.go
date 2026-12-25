@@ -31,14 +31,23 @@ var keeperLocalHosts = map[string]bool{
 	"www.airport.us":          true,
 	"www.thinkdifferent.us":   true,
 	"apple.com":               true,
-	// Android / NetworkStack
+	// Android / NetworkStack (parallel fallback probes)
 	"connectivitycheck.gstatic.com": true,
+	"connectivitycheck.android.com": true,
+	"developer.google.cn":           true,
+	"captive.v2ex.co":               true,
+	"www.googleapis.cn":             true,
 	"www.google.com":                true,
 	"play.googleapis.com":           true,
 	"clients3.google.com":           true,
+	"cp.cloudflare.com":             true,
+	"www.v2ex.com":                  true,
+	"www.google-analytics.com":      true,
+	"detectportal.firefox.com":      true,
 	// Windows NCSI
 	"www.msftconnecttest.com": true,
 	"msftconnecttest.com":     true,
+	"www.msftncsi.com":        true,
 }
 
 // dns.msftncsi.com must resolve to this fixed address for the Windows check
@@ -57,17 +66,20 @@ type rogueKeeper struct {
 	httpSrv *http.Server
 	static  http.Handler
 
-	// served tracks which client IPs already got the portal page on a
-	// connectivity probe; with an upstream, their later probes get a plain
-	// "Success" so the OS validates the network and stays associated
-	servedMu sync.Mutex
-	served   map[string]time.Time
+	// authed tracks clients that submitted a login POST from the portal; with
+	// an upstream, their later connectivity probes get a plain "Success" so
+	// the OS validates the network. Until then every probe gets the portal
+	// page: Android fires many probe hosts in parallel, so switching to
+	// "Success" after the first probe would let the batch mix portal and 204
+	// answers and make NetworkMonitor validate without ever showing the portal.
+	authedMu sync.Mutex
+	authed   map[string]time.Time
 
 	wg sync.WaitGroup
 }
 
 func startRogueKeeper(gw net.IP, portalDir string, forward bool, logf func(string, ...any)) (*rogueKeeper, error) {
-	k := &rogueKeeper{gw: gw, portalDir: portalDir, forward: forward, resolver: systemResolver(), logf: logf, served: make(map[string]time.Time)}
+	k := &rogueKeeper{gw: gw, portalDir: portalDir, forward: forward, resolver: systemResolver(), logf: logf, authed: make(map[string]time.Time)}
 	if portalDir != "" {
 		k.static = http.FileServer(http.Dir(portalDir))
 	}
@@ -114,39 +126,68 @@ var probePaths = map[string]bool{
 	"/library/test/success.html": true,
 	"/connecttest.txt":           true,
 	"/ncsi.txt":                  true,
+	"/success.txt":               true,
 }
 
-// portalServedTTL is how long a client that already saw the portal keeps
+// portalAuthedTTL is how long a client that submitted a portal login keeps
 // getting "Success" on its connectivity probes
-const portalServedTTL = 30 * time.Minute
+const portalAuthedTTL = 30 * time.Minute
 
-// portalAlreadyServed reports whether the client IP recently got the portal
-// page on a probe, so its network should now validate as online
-func (k *rogueKeeper) portalAlreadyServed(ip string) bool {
-	k.servedMu.Lock()
-	defer k.servedMu.Unlock()
-	return time.Since(k.served[ip]) < portalServedTTL
+// portalAlreadyAuthed reports whether the client recently submitted a portal
+// login POST, so its connectivity probes should validate the network as online
+func (k *rogueKeeper) portalAlreadyAuthed(ip string) bool {
+	k.authedMu.Lock()
+	defer k.authedMu.Unlock()
+	return time.Since(k.authed[ip]) < portalAuthedTTL
 }
 
-// markPortalServed records that the client IP got the portal page
-func (k *rogueKeeper) markPortalServed(ip string) {
-	k.servedMu.Lock()
-	defer k.servedMu.Unlock()
-	if k.served == nil {
-		k.served = make(map[string]time.Time)
+// markPortalAuthed records that the client completed the portal login
+func (k *rogueKeeper) markPortalAuthed(ip string) {
+	k.authedMu.Lock()
+	defer k.authedMu.Unlock()
+	if k.authed == nil {
+		k.authed = make(map[string]time.Time)
 	}
-	if len(k.served) >= 256 {
+	if len(k.authed) >= 256 {
 		// evict the oldest entry to bound the map
 		var oldest string
 		var oldestAt time.Time
-		for ip, at := range k.served {
+		for ip, at := range k.authed {
 			if oldest == "" || at.Before(oldestAt) {
 				oldest, oldestAt = ip, at
 			}
 		}
-		delete(k.served, oldest)
+		delete(k.authed, oldest)
 	}
-	k.served[ip] = time.Now()
+	k.authed[ip] = time.Now()
+}
+
+// isPortalProbe reports whether the request is a platform connectivity check:
+// known probe paths on any host, plus the root of known probe hosts (Apple and
+// Windows checks). Non-probe paths on probe hosts must still reach the static
+// portal files (relative JS/CSS assets loaded from the probe origin).
+func isPortalProbe(host, path string) bool {
+	if probePaths[path] {
+		return true
+	}
+	return keeperLocalHosts[host] && path == "/"
+}
+
+// isPortalLogin reports whether a POST looks like a real portal login
+// submission rather than beacon/telemetry (text/plain).
+func isPortalLogin(r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		return false
+	}
+	ct := strings.ToLower(r.Header.Get("Content-Type"))
+	if i := strings.IndexByte(ct, ';'); i >= 0 {
+		ct = strings.TrimSpace(ct[:i])
+	}
+	switch ct {
+	case "application/x-www-form-urlencoded", "multipart/form-data", "application/json":
+		return true
+	}
+	return false
 }
 
 // serveSuccess answers a platform connectivity check the way a healthy
@@ -161,8 +202,10 @@ func serveSuccess(w http.ResponseWriter, host, path string) {
 		w.Write([]byte("<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>"))
 	case (host == "www.msftconnecttest.com" || host == "msftconnecttest.com") && path == "/connecttest.txt":
 		w.Write([]byte("Microsoft Connect Test"))
-	case host == "www.msftncsi.com" && path == "/ncsi.txt":
+	case (host == "www.msftncsi.com" || host == "msftncsi.com") && path == "/ncsi.txt":
 		w.Write([]byte("Microsoft NCSI"))
+	case host == "detectportal.firefox.com" && path == "/success.txt":
+		w.Write([]byte("success"))
 	case keeperLocalHosts[host]:
 		// an expected probe host on an unexpected path: still a success
 		w.Write([]byte("<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>"))
@@ -183,16 +226,18 @@ func (k *rogueKeeper) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			if k.logf != nil {
 				k.logf("captive portal POST from %s to %s: %s", r.RemoteAddr, r.URL.Path, strings.TrimSpace(string(body)))
 			}
+			if isPortalLogin(r) {
+				k.markPortalAuthed(clientIP(r.RemoteAddr))
+			}
 		}
-		if keeperLocalHosts[host] || probePaths[path] {
-			// with an upstream, trap the probe only once per client: the
-			// portal pops on the first check, then the OS gets a Success and
-			// validates the network instead of flapping / failing rejoins
-			if k.forward && k.portalAlreadyServed(clientIP(r.RemoteAddr)) {
+		if isPortalProbe(host, path) {
+			// with an upstream, only serve "Success" after the client sent a
+			// portal login POST; until then every probe (including Android's
+			// parallel batch and the CaptivePortalLogin WebView) gets the page
+			if k.forward && k.portalAlreadyAuthed(clientIP(r.RemoteAddr)) {
 				serveSuccess(w, host, path)
 				return
 			}
-			k.markPortalServed(clientIP(r.RemoteAddr))
 			http.ServeFile(w, r, filepath.Join(k.portalDir, "index.html"))
 			return
 		}
