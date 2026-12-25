@@ -201,8 +201,8 @@ func (s *DHCPServer) Handle(payload []byte, clientMAC net.HardwareAddr) (reply [
 	out = append(out, payload[1:4]...)
 	out = append(out, xid...)
 	out = append(out, 0, 0)                    // secs
-	out = append(out, 0, 0)                    // flags
-	out = append(out, 0, 0, 0, 0)              // ciaddr
+	out = append(out, payload[10:12]...)       // flags are copied from the client
+	out = append(out, payload[12:16]...)       // ciaddr is copied from the client
 	out = append(out, ip...)                   // yiaddr
 	out = append(out, s.cfg.Gateway.To4()...)  // siaddr
 	out = append(out, 0, 0, 0, 0)              // giaddr

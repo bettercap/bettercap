@@ -780,14 +780,24 @@ func (ap *RogueAP) handleDHCP(client net.HardwareAddr, payload []byte) {
 	}
 	ap.debug("dhcp type %d from %s, replying", msgType, client)
 
+	replyType, _ := dhcpOptions(reply)
+
 	dst := client
-	// honor the BOOTP broadcast flag (0x8000 in the flags field): clients
-	// that set it (iOS does) drop L2 unicast replies
-	if len(payload) >= 12 && binary.BigEndian.Uint16(payload[10:12])&0x8000 != 0 {
+	dstIP := net.IP(net.IPv4bcast.To4())
+	if replyType == dhcpNak {
 		dst = network.BroadcastHw
+	} else if len(payload) >= 28 && !net.IP(payload[12:16]).IsUnspecified() {
+		// RENEWING/REBINDING client: unicast the ACK to its ciaddr.
+		dstIP = net.IP(payload[12:16])
+	} else if len(payload) >= 12 && binary.BigEndian.Uint16(payload[10:12])&0x8000 != 0 {
+		// honor the BOOTP broadcast flag (0x8000 in the flags field)
+		dst = network.BroadcastHw
+	} else if len(reply) >= 20 {
+		// new lease: unicast the reply to yiaddr and the client hardware address
+		dstIP = net.IP(reply[16:20])
 	}
 
-	eth := buildDHCPReplyEthernet(ap.cfg.BSSID, dst, ap.dhcp.cfg.Gateway, reply)
+	eth := buildDHCPReplyEthernet(ap.cfg.BSSID, dst, ap.dhcp.cfg.Gateway, dstIP, reply)
 	ap.sendToClient(dst, eth)
 	if leased != nil {
 		ap.debug("dhcp lease %s -> %s", client, leased)

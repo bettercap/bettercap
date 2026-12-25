@@ -45,8 +45,10 @@ func ipChecksum(hdr []byte) uint16 {
 }
 
 // buildDHCPReplyEthernet wraps a DHCP payload into a full ethernet + IPv4 +
-// UDP frame addressed to the client (broadcast at L3, unicast at L2).
-func buildDHCPReplyEthernet(srcMAC, dstMAC net.HardwareAddr, srcIP net.IP, dhcp []byte) []byte {
+// UDP frame addressed to the client. The IPv4 destination follows RFC 2131:
+// the client's ciaddr/yiaddr for unicast replies, or 255.255.255.255 when
+// broadcast.
+func buildDHCPReplyEthernet(srcMAC, dstMAC net.HardwareAddr, srcIP, dstIP net.IP, dhcp []byte) []byte {
 	udpLen := 8 + len(dhcp)
 	ipLen := 20 + udpLen
 
@@ -64,7 +66,7 @@ func buildDHCPReplyEthernet(srcMAC, dstMAC net.HardwareAddr, srcIP net.IP, dhcp 
 	ip[8] = 64 // ttl
 	ip[9] = 17 // udp
 	copy(ip[12:16], srcIP.To4())
-	copy(ip[16:20], net.IPv4bcast.To4())
+	copy(ip[16:20], dstIP.To4())
 	binary.BigEndian.PutUint16(ip[10:], ipChecksum(ip))
 	out = append(out, ip...)
 

@@ -2,6 +2,7 @@ package rogue
 
 import (
 	"bytes"
+	"encoding/binary"
 	"net"
 	"testing"
 )
@@ -94,6 +95,53 @@ func buildRequest(mac net.HardwareAddr, reqIP net.IP) []byte {
 	pkt = append(pkt, reqIP.To4()...)
 	pkt = append(pkt, dhcpOptEnd)
 	return pkt
+}
+
+func TestDHCPRenewalCopiesClientAddressAndFlags(t *testing.T) {
+	srv := NewDHCPServer(testDHCPConfig())
+	mac, _ := net.ParseMAC("de:ad:be:ef:00:99")
+
+	req := buildDiscover(mac, dhcpRequest)
+	clientIP := net.ParseIP("10.0.0.100").To4()
+	copy(req[12:16], clientIP)
+	binary.BigEndian.PutUint16(req[10:12], 0x8000)
+	copy(req[24:28], net.ParseIP("10.0.0.1").To4()) // arbitrary giaddr is not used
+
+	reply, leased, err := srv.Handle(req, mac)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgType, _ := dhcpOptions(reply)
+	if msgType != dhcpAck {
+		t.Fatalf("expected ACK, got %d", msgType)
+	}
+	if !bytes.Equal(reply[12:16], clientIP) {
+		t.Fatalf("ciaddr not copied: got %v want %v", net.IP(reply[12:16]), clientIP)
+	}
+	if binary.BigEndian.Uint16(reply[10:12]) != 0x8000 {
+		t.Fatalf("flags not copied: got %#x", binary.BigEndian.Uint16(reply[10:12]))
+	}
+	if leased == nil || !leased.Equal(clientIP) {
+		t.Fatalf("bad lease: %v", leased)
+	}
+}
+
+func TestDHCPReplyEthernetDestination(t *testing.T) {
+	srcMAC, _ := net.ParseMAC("00:c0:ca:91:68:87")
+	dstMAC, _ := net.ParseMAC("80:45:dd:70:60:9d")
+	srcIP := net.ParseIP("10.0.0.1")
+	dstIP := net.ParseIP("10.0.0.100")
+
+	eth := buildDHCPReplyEthernet(srcMAC, dstMAC, srcIP, dstIP, make([]byte, 300))
+	if !bytes.Equal(eth[0:6], dstMAC) {
+		t.Fatalf("ethernet destination = %v, want %v", net.HardwareAddr(eth[0:6]), dstMAC)
+	}
+	if got := net.IP(eth[14+16 : 14+20]); !got.Equal(dstIP) {
+		t.Fatalf("IPv4 destination = %v, want %v", got, dstIP)
+	}
+	if got := net.IP(eth[14+12 : 14+16]); !got.Equal(srcIP) {
+		t.Fatalf("IPv4 source = %v, want %v", got, srcIP)
+	}
 }
 
 // a REQUEST renewing an address of a foreign subnet must be NAKed so the
