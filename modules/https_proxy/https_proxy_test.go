@@ -1,6 +1,7 @@
 package https_proxy
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -72,7 +73,13 @@ func TestHttpsProxyRedirectIface(t *testing.T) {
 	sess := newTestSession(t, fw)
 	mod := NewHttpsProxy(sess)
 
-	caDir := t.TempDir()
+	// Keep the CA paths relative so path expansion does not hit a literal
+	// tilde in a Windows 8.3 temp profile path (e.g. RUNNER~1).
+	caDir, err := os.MkdirTemp(".", "https-proxy-ca-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(caDir) })
 	certPath := filepath.Join(caDir, "ca.pem")
 	keyPath := filepath.Join(caDir, "ca.key")
 	if _, err := btls.GenerateAndLoad(btls.CertConfig{Bits: 2048}, certPath, keyPath, true); err != nil {
