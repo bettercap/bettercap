@@ -26,6 +26,11 @@ func NewHttpProxy(s *session.Session) *HttpProxy {
 		session.IPv4Validator,
 		"Address to bind the HTTP proxy to."))
 
+	mod.AddParam(session.NewStringParameter("http.proxy.iface",
+		"",
+		"",
+		"Interface to redirect HTTP traffic from instead of the session interface (e.g. bcap-tap). When set with the default address, the interface IPv4 address is used."))
+
 	mod.AddParam(session.NewIntParameter("http.proxy.port",
 		"8080",
 		"Port to bind the HTTP proxy to."))
@@ -91,6 +96,7 @@ func (mod *HttpProxy) Author() string {
 func (mod *HttpProxy) Configure() error {
 	var err error
 	var address string
+	var iface string
 	var proxyPort int
 	var httpPort int
 	var doRedirect bool
@@ -103,6 +109,8 @@ func (mod *HttpProxy) Configure() error {
 
 	if mod.Running() {
 		return session.ErrAlreadyStarted(mod.Name())
+	} else if err, iface = mod.StringParam("http.proxy.iface"); err != nil {
+		return err
 	} else if err, address = mod.StringParam("http.proxy.address"); err != nil {
 		return err
 	} else if err, proxyPort = mod.IntParam("http.proxy.port"); err != nil {
@@ -124,6 +132,11 @@ func (mod *HttpProxy) Configure() error {
 	} else if err, pcapOutput = mod.StringParam("http.proxy.pcap"); err != nil {
 		return err
 	}
+
+	if address, err = ResolveProxyRedirectAddress(mod.Session, "http.proxy.address", iface, address); err != nil {
+		return err
+	}
+	mod.proxy.RedirectIface = iface
 
 	mod.proxy.Blacklist = str.Comma(blacklist)
 	mod.proxy.Whitelist = str.Comma(whitelist)

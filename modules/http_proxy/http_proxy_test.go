@@ -141,6 +141,7 @@ func TestNewHttpProxy(t *testing.T) {
 	params := []string{
 		"http.port",
 		"http.proxy.address",
+		"http.proxy.iface",
 		"http.proxy.port",
 		"http.proxy.redirect",
 		"http.proxy.script",
@@ -345,6 +346,89 @@ func TestHttpProxyConfigure(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func findTestIPv4Interface(t *testing.T) (string, string) {
+	t.Helper()
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, iface := range ifaces {
+		ep, err := network.FindInterface(iface.Name)
+		if err != nil || ep == nil {
+			continue
+		}
+		if ep.IpAddress == "" || ep.IpAddress == network.MonitorModeAddress {
+			continue
+		}
+		if ip := net.ParseIP(ep.IpAddress); ip != nil && ip.To4() != nil {
+			return iface.Name, ep.IpAddress
+		}
+	}
+	t.Skip("no interface with an IPv4 address")
+	return "", ""
+}
+
+func TestHttpProxyRedirectIface(t *testing.T) {
+	sess, mockFirewall := createMockSession()
+	mod := NewHttpProxy(sess)
+
+	sess.Env.Set("http.proxy.address", "127.0.0.1")
+	sess.Env.Set("http.proxy.iface", "bcap-tap")
+	if err := mod.Configure(); err != nil {
+		t.Fatal(err)
+	}
+	if len(mockFirewall.redirections) != 1 {
+		t.Fatalf("expected 1 redirection, got %d", len(mockFirewall.redirections))
+	}
+	redir := mockFirewall.redirections[0]
+	if redir.Interface != "bcap-tap" || redir.DstAddress != "127.0.0.1" ||
+		redir.ExcludeAddress != "127.0.0.1" || redir.SrcPort != 80 || redir.DstPort != 8080 {
+		t.Fatalf("unexpected redirection: %+v", redir)
+	}
+}
+
+func TestHttpProxyRedirectIfaceAddressResolution(t *testing.T) {
+	iface, ip := findTestIPv4Interface(t)
+
+	for _, explicitAddress := range []string{"", "0.0.0.0"} {
+		name := "default address"
+		if explicitAddress != "" {
+			name = explicitAddress
+		}
+		t.Run(name, func(t *testing.T) {
+			sess, mockFirewall := createMockSession()
+			mod := NewHttpProxy(sess)
+			sess.Env.Set("http.proxy.iface", iface)
+			if explicitAddress != "" {
+				sess.Env.Set("http.proxy.address", explicitAddress)
+			}
+			if err := mod.Configure(); err != nil {
+				t.Fatal(err)
+			}
+			if mod.proxy.Address != ip {
+				t.Fatalf("proxy address = %q, want %q", mod.proxy.Address, ip)
+			}
+			if len(mockFirewall.redirections) != 1 {
+				t.Fatalf("expected 1 redirection, got %d", len(mockFirewall.redirections))
+			}
+			redir := mockFirewall.redirections[0]
+			if redir.Interface != iface || redir.DstAddress != ip || redir.ExcludeAddress != ip {
+				t.Fatalf("unexpected redirection: %+v", redir)
+			}
+		})
+	}
+}
+
+func TestHttpProxyRedirectIfaceMissing(t *testing.T) {
+	sess, _ := createMockSession()
+	mod := NewHttpProxy(sess)
+	sess.Env.Set("http.proxy.iface", "bettercap-missing-iface")
+	err := mod.Configure()
+	if err == nil || !strings.Contains(err.Error(), "could not resolve proxy redirect interface") {
+		t.Fatalf("unexpected error: %v", err)
 	}
 }
 

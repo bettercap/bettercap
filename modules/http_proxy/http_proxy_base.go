@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/bettercap/bettercap/v2/firewall"
+	"github.com/bettercap/bettercap/v2/network"
 	"github.com/bettercap/bettercap/v2/session"
 	btls "github.com/bettercap/bettercap/v2/tls"
 
@@ -49,9 +50,12 @@ type HTTPProxy struct {
 	LeafBits    int
 	Blacklist   []string
 	Whitelist   []string
-	Sess        *session.Session
-	Stripper    *SSLStripper
-	PcapOutput  string
+	// RedirectIface optionally overrides the interface traffic is redirected
+	// from when redirect is enabled (empty means the session interface).
+	RedirectIface string
+	Sess          *session.Session
+	Stripper      *SSLStripper
+	PcapOutput    string
 
 	connectAction atomic.Pointer[goproxy.ConnectAction]
 	pcapWriter    atomic.Pointer[ProxyPCAP]
@@ -98,6 +102,31 @@ func (l dummyLogger) Printf(format string, v ...interface{}) {
 	}
 
 	l.p.Debug("[goproxy.log] %s", msg)
+}
+
+// ResolveProxyRedirectAddress returns the bind/redirect address for a proxy.
+// When a redirect interface is set, its IPv4 address replaces the default
+// "<interface address>" value (and 0.0.0.0), so the proxy listens on the
+// interface being redirected and DNAT can target a reachable local address.
+func ResolveProxyRedirectAddress(sess *session.Session, addressParam, iface, address string) (string, error) {
+	if iface == "" {
+		return address, nil
+	}
+
+	found, raw := sess.Env.Get(addressParam)
+	if address != "" && address != "0.0.0.0" && (!found || raw != session.ParamIfaceAddress) {
+		return address, nil
+	}
+
+	ep, err := network.FindInterface(iface)
+	if err != nil {
+		return "", fmt.Errorf("could not resolve proxy redirect interface %q: %w", iface, err)
+	}
+	if ep == nil || ep.IpAddress == "" || ep.IpAddress == network.MonitorModeAddress {
+		return "", fmt.Errorf("proxy redirect interface %q has no IPv4 address", iface)
+	}
+
+	return ep.IpAddress, nil
 }
 
 func NewHTTPProxy(s *session.Session, tag string) *HTTPProxy {
@@ -293,11 +322,21 @@ func (p *HTTPProxy) Configure(address string, proxyPort int, httpPort int, doRed
 			p.Sess.Firewall.EnableForwarding(true)
 		}
 
-		p.Redirection = firewall.NewRedirection(p.Sess.Interface.Name(),
+		redirectIface := p.RedirectIface
+		if redirectIface == "" {
+			redirectIface = p.Sess.Interface.Name()
+		}
+
+		p.Redirection = firewall.NewRedirection(redirectIface,
 			"TCP",
 			httpPort,
 			p.Address,
 			proxyPort)
+		if p.RedirectIface != "" {
+			// Do not redirect traffic addressed to the proxy/redirect
+			// interface itself (e.g. a rogue AP's captive portal).
+			p.Redirection.ExcludeAddress = p.Address
+		}
 
 		if err := p.Sess.Firewall.EnableRedirection(p.Redirection, true); err != nil {
 			p.closePCAP()
