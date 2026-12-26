@@ -92,10 +92,28 @@ func TestBaitFiresOnProbeRequest(t *testing.T) {
 		t.Fatal("waitBait did not observe the probe request")
 	}
 
-	// The bait is sent from a random outer BSSID claiming channel 11.
-	baitPkt := waitFrameMatching(t, m.apToClient, func(pkt gopacket.Packet, dot11 *layers.Dot11) bool {
-		return dot11.Type == layers.Dot11TypeMgmtProbeResp && !bytes.Equal(dot11.Address2, testAPMAC)
-	})
+	// The bait (random outer BSSID, channel 11) and the normal rogue probe
+	// response (our BSSID, channel 6) go out for the same probe request and
+	// can arrive in either order: collect both instead of discarding one
+	// while waiting for the other.
+	var baitPkt, normal gopacket.Packet
+	deadline := time.After(2 * time.Second)
+	for baitPkt == nil || normal == nil {
+		select {
+		case pkt := <-m.apToClient:
+			ok, _, dot11 := packets.Dot11Parse(pkt)
+			if !ok || dot11.Type != layers.Dot11TypeMgmtProbeResp {
+				continue
+			}
+			if bytes.Equal(dot11.Address2, testAPMAC) {
+				normal = pkt
+			} else {
+				baitPkt = pkt
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for probe responses (bait=%t normal=%t)", baitPkt != nil, normal != nil)
+		}
+	}
 	if ok, ssid := packets.Dot11ParseIDSSID(baitPkt); !ok || !strings.HasPrefix(ssid, "bait-") {
 		t.Fatalf("unexpected bait SSID %q", ssid)
 	}
@@ -106,10 +124,6 @@ func TestBaitFiresOnProbeRequest(t *testing.T) {
 		t.Fatal("bait frame is missing RNR or EHT MLE IE")
 	}
 
-	// The normal rogue probe response must still be sent alongside the bait.
-	normal := waitFrameMatching(t, m.apToClient, func(pkt gopacket.Packet, dot11 *layers.Dot11) bool {
-		return dot11.Type == layers.Dot11TypeMgmtProbeResp && bytes.Equal(dot11.Address2, testAPMAC)
-	})
 	if ok, ssid := packets.Dot11ParseIDSSID(normal); !ok || ssid != "OtherNet" {
 		t.Fatalf("unexpected normal probe response SSID %q", ssid)
 	}
