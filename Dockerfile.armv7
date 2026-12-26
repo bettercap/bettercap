@@ -1,0 +1,46 @@
+# syntax=docker/dockerfile:1
+
+# build stage for cross-compiling for armhf using native Go cross-compilation
+# trixie is required: its armhf toolchain uses the 64-bit time_t ABI,
+# matching modern Debian/Kali armhf libpcap (libpcap0.8t64).
+FROM golang:1.27-trixie AS builder
+
+# install cross-compilation toolchain and armhf libraries
+RUN dpkg --add-architecture armhf && \
+    apt-get update && apt-get install -y --no-install-recommends \
+    gcc-arm-linux-gnueabihf \
+    libc6-dev-armhf-cross \
+    libpcap-dev:armhf \
+    libnetfilter-queue-dev:armhf \
+    libusb-1.0-0-dev:armhf \
+    libbluetooth-dev:armhf \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+
+# cache go modules (runs natively on x86_64 - fast!)
+RUN go env -w GOCACHE=/go-cache
+RUN go env -w GOMODCACHE=/gomod-cache
+
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/gomod-cache go mod tidy
+RUN --mount=type=cache,target=/gomod-cache go mod download
+
+# copy source code
+COPY . .
+
+# cross-compile for ARMv7 hard-float using native x86_64 Go compiler
+ENV CC=arm-linux-gnueabihf-gcc
+ENV CGO_ENABLED=1
+ENV GOOS=linux
+ENV GOARCH=arm
+ENV GOARM=7
+ENV PKG_CONFIG_PATH=/usr/lib/arm-linux-gnueabihf/pkgconfig
+
+# build with cgo enabled for native library bindings
+RUN --mount=type=cache,target=/gomod-cache --mount=type=cache,target=/go-cache make firmware-notices && make
+
+# Export the binary with its firmware redistribution notices.
+FROM scratch AS output
+COPY --from=builder /src/bettercap /bettercap
+COPY --from=builder /src/build/firmware-notices/ /firmware-notices/

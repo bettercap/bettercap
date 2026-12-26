@@ -57,6 +57,12 @@ build-arm64: clean
 		--output type=local,dest=. \
 		.
 
+build-armv7: clean
+	docker build -f Dockerfile.armv7 \
+		--target=output \
+		--output type=local,dest=. \
+		.
+
 sync-arm64:
 	rsync -rvzc ./bettercap ./firmware-notices pi@10.0.0.2:/home/pi/
 
