@@ -1009,16 +1009,48 @@ const (
 	powerFatal
 )
 
+var iwErrnoPattern = regexp.MustCompile(`\((-\d+)\)`)
+
+// iwErrorCode extracts the negative errno iw reports as "(-N)".
+func iwErrorCode(err error) (int, bool) {
+	if err == nil {
+		return 0, false
+	}
+	match := iwErrnoPattern.FindStringSubmatch(err.Error())
+	if len(match) != 2 {
+		return 0, false
+	}
+	code, perr := strconv.Atoi(match[1])
+	if perr != nil {
+		return 0, false
+	}
+	return code, true
+}
+
+// expectedKernelTxPowerError reports whether a kernel TX power failure is a
+// known driver/platform limitation rather than an unexpected error. EIO (-5)
+// is what brcmfmac firmware returns for any txpower request, EOPNOTSUPP (-95)
+// is a driver without txpower control, and errors.ErrUnsupported means the
+// platform has no iw/iwconfig.
+func expectedKernelTxPowerError(err error) bool {
+	if errors.Is(err, errors.ErrUnsupported) {
+		return true
+	}
+	code, ok := iwErrorCode(err)
+	return ok && (code == -5 || code == -95)
+}
+
 // startupTxPowerFailure decides what a failed startup TX power setting means.
 // A USB driver reports precisely what it cannot do, so its failures stop the
 // module. A kernel interface never did: some drivers reject the request, and
-// macOS and Windows have no iw or iwconfig to make it with. That is only worth
-// a warning when a specific power was asked for and could not be applied.
+// macOS and Windows have no iw or iwconfig to make it with. Expected
+// limitations stay at debug level for default/automatic settings; anything
+// else, or an explicit power that could not be applied, is a warning.
 func startupTxPowerFailure(usb bool, setting string, mode powerMode, err error) powerFailure {
 	if usb {
 		return powerFatal
 	}
-	if errors.Is(err, errors.ErrUnsupported) && (setting == "default" || mode == autoPower) {
+	if expectedKernelTxPowerError(err) && (setting == "default" || mode == autoPower) {
 		return powerQuiet
 	}
 	return powerWarn

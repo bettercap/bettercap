@@ -530,6 +530,8 @@ func TestHopperUsesLightTuningOnlyWhenSweeping(t *testing.T) {
 func TestStartupTxPowerFailure(t *testing.T) {
 	unsupported := fmt.Errorf("kernel TX power control requires iw or iwconfig: %w", errors.ErrUnsupported)
 	rejected := errors.New("iw: command failed: Operation not supported (-95)")
+	ioErr := errors.New("iw: command failed: Input/output error (-5): exit status 251")
+	permErr := errors.New("iw: command failed: Operation not permitted (-1): exit status 255")
 	for _, test := range []struct {
 		name    string
 		usb     bool
@@ -540,8 +542,12 @@ func TestStartupTxPowerFailure(t *testing.T) {
 		{"default without iw", false, "default", unsupported, powerQuiet},
 		{"auto without iw", false, "0", unsupported, powerQuiet},
 		{"explicit power without iw", false, "20", unsupported, powerWarn},
-		{"default rejected by the driver", false, "default", rejected, powerWarn},
-		{"auto rejected by the driver", false, "auto", rejected, powerWarn},
+		{"default rejected by the driver", false, "default", rejected, powerQuiet},
+		{"auto rejected by the driver", false, "auto", rejected, powerQuiet},
+		{"default EIO from the driver", false, "default", ioErr, powerQuiet},
+		{"auto EIO from the driver", false, "0", ioErr, powerQuiet},
+		{"default unexpected driver error", false, "default", permErr, powerWarn},
+		{"explicit power EIO from the driver", false, "20", ioErr, powerWarn},
 		{"usb fixed power unsupported", true, "20", unsupported, powerFatal},
 	} {
 		_, mode, err := startupTxPower(test.setting, test.usb)
