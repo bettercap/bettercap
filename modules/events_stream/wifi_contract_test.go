@@ -68,15 +68,15 @@ func TestWiFiClientEventTriggerContract(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			_, command, err, found := triggers.Dispatch(buildWiFiClientEvent(t))
-			if err != nil {
+			results := triggers.Dispatch(buildWiFiClientEvent(t))
+			if len(results) != 1 {
+				t.Fatalf("got %d dispatched triggers, want 1", len(results))
+			}
+			if err := results[0].Err; err != nil {
 				t.Fatal(err)
 			}
-			if !found {
-				t.Fatal("trigger was not dispatched")
-			}
-			if want := "wifi.deauth 02:00:00:00:00:02"; command != want {
-				t.Fatalf("got command %q, want %q", command, want)
+			if got, want := results[0].Commands, "wifi.deauth 02:00:00:00:00:02"; got != want {
+				t.Fatalf("got command %q, want %q", got, want)
 			}
 		})
 	}

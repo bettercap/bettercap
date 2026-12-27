@@ -47,11 +47,13 @@ func (mod *EventsStream) showTriggers() error {
 }
 
 func (mod *EventsStream) dispatchTriggers(e session.Event) {
-	if id, cmds, err, found := mod.triggerList.Dispatch(e); err != nil {
-		mod.Error("error while dispatching event %s: %v", e.Tag, err)
-	} else if found {
-		mod.Debug("running trigger %s (cmds:'%s') for event %v", id, cmds, e)
-		for _, cmd := range session.ParseCommands(cmds) {
+	for _, res := range mod.triggerList.Dispatch(e) {
+		if res.Err != nil {
+			mod.Error("error while dispatching event %s: %v", e.Tag, res.Err)
+			continue
+		}
+		mod.Debug("running trigger %s (cmds:'%s') for event %v", res.ID, res.Commands, e)
+		for _, cmd := range session.ParseCommands(res.Commands) {
 			if err := mod.Session.Run(cmd); err != nil {
 				mod.Error("%s", err.Error())
 			}
