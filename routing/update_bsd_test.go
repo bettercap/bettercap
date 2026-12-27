@@ -1,4 +1,4 @@
-//go:build freebsd || openbsd
+//go:build freebsd || openbsd || netbsd
 
 package routing
 
@@ -35,6 +35,31 @@ Destination Gateway Flags Netif
 	}
 	if got := parseBSDRoutes(input); !slices.Equal(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
+	}
+
+	// NetBSD calls the interface column "Interface" rather than Netif/Iface.
+	const netbsdInput = `Routing tables
+
+Internet:
+Destination        Gateway            Flags    Refs      Use    Mtu Interface
+default            192.0.2.1          UGS         -        -      -  wm0
+192.0.2.0/24       link#1             UC          -        -      -  wm0
+203.0.113.1        192.0.2.2          UGHS        0        1   1500  wm1
+
+Internet6:
+Destination        Gateway            Flags    Refs      Use    Mtu Interface
+::/0               fe80::1%wm0        UGS         0        0      -  wm0
+::1                ::1                UH          0        0  33224  lo0
+`
+	netbsdWant := []Route{
+		{Type: IPv4, Destination: "default", Gateway: "192.0.2.1", Flags: "UGS", Device: "wm0", Default: true},
+		{Type: IPv4, Destination: "192.0.2.0/24", Gateway: "link#1", Flags: "UC", Device: "wm0"},
+		{Type: IPv4, Destination: "203.0.113.1", Gateway: "192.0.2.2", Flags: "UGHS", Device: "wm1"},
+		{Type: IPv6, Destination: "::/0", Gateway: "fe80::1%wm0", Flags: "UGS", Device: "wm0", Default: true},
+		{Type: IPv6, Destination: "::1", Gateway: "::1", Flags: "UH", Device: "lo0"},
+	}
+	if got := parseBSDRoutes(netbsdInput); !slices.Equal(got, netbsdWant) {
+		t.Fatalf("netbsd: got %+v, want %+v", got, netbsdWant)
 	}
 }
 

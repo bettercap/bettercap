@@ -111,3 +111,20 @@ jobs:
           copyback: false
           prepare: pkg_add go libusb1--
           run: sh .github/test-bsd.sh
+
+  netbsd:
+    name: NetBSD build and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: vmactions/netbsd-vm@5957cf330aef2e6ddc63c604364c99ce2e02b91d # v1.5.3
+        with:
+          release: "11.1"
+          copyback: false
+          prepare: /usr/sbin/pkg_add -u go pkgconf libusb1
+          run: sh .github/test-bsd.sh

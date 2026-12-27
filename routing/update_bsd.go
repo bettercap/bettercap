@@ -40,11 +40,11 @@ func parseBSDRoutes(output string) []Route {
 			continue
 		}
 		if fields[0] == "Destination" {
-			// FreeBSD has an optional Expire after Netif. OpenBSD puts
-			// Iface after additional metric columns.
+			// FreeBSD has an optional Expire after Netif, OpenBSD puts
+			// Iface after additional metric columns, NetBSD spells it Interface.
 			device = -1
 			for i, field := range fields {
-				if field == "Netif" || field == "Iface" {
+				if field == "Netif" || field == "Iface" || field == "Interface" {
 					device = i
 					break
 				}
