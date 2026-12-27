@@ -126,5 +126,5 @@ jobs:
         with:
           release: "11.1"
           copyback: false
-          prepare: /usr/sbin/pkg_add -u go pkgconf libusb1
+          prepare: /usr/sbin/pkg_add -u go127 pkgconf libusb1
           run: sh .github/test-bsd.sh
