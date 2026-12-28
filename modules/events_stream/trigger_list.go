@@ -77,6 +77,12 @@ func (l *TriggerList) indexOf(id string) int {
 	return slices.IndexFunc(l.triggers, func(t Trigger) bool { return t.ID == id })
 }
 
+func (l *TriggerList) Clear() {
+	l.Lock()
+	defer l.Unlock()
+	l.triggers = nil
+}
+
 func (l *TriggerList) Del(id string) (err error) {
 	l.Lock()
 	defer l.Unlock()

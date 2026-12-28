@@ -16,6 +16,10 @@ func (mod *EventsStream) addTrigger(tag string, command string) error {
 }
 
 func (mod *EventsStream) clearTrigger(id string) error {
+	if id == "" {
+		mod.triggerList.Clear()
+		return nil
+	}
 	if err := mod.triggerList.Del(id); err != nil {
 		return err
 	}
