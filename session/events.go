@@ -3,6 +3,7 @@ package session
 import (
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -91,13 +92,15 @@ func (p *EventPool) Listen() EventBus {
 	l := make(chan Event)
 
 	// make sure, without blocking, the new listener
-	// will receive all the queued events
+	// will receive all the queued events. Events added
+	// from now on are not in queued, Add sends them.
+	queued := p.events
 	go func() {
-		for i := len(p.events) - 1; i >= 0; i-- {
+		for i := len(queued) - 1; i >= 0; i-- {
 			defer func() {
 				recover()
 			}()
-			l <- p.events[i]
+			l <- queued[i]
 		}
 	}()
 
@@ -192,9 +195,11 @@ func (p *EventPool) Sorted() []Event {
 	p.Lock()
 	defer p.Unlock()
 
-	sort.Slice(p.events, func(i, j int) bool {
-		return p.events[i].Time.Before(p.events[j].Time)
+	// sort a copy, Add and Listen need the newest event first
+	events := slices.Clone(p.events)
+	sort.Slice(events, func(i, j int) bool {
+		return events[i].Time.Before(events[j].Time)
 	})
 
-	return p.events
+	return events
 }

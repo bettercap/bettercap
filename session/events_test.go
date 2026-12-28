@@ -1,6 +1,7 @@
 package session
 
 import (
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -297,5 +298,71 @@ func TestEventPool_Add(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func listenFor(t *testing.T, bus EventBus, n int) (tags []string) {
+	t.Helper()
+	for range n {
+		select {
+		case e := <-bus:
+			tags = append(tags, e.Tag)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("got only %v", tags)
+		}
+	}
+	return tags
+}
+
+func TestEventPool_ListenAfterSorted(t *testing.T) {
+	want := []string{"first", "second", "third"}
+	p := NewEventPool(false, true)
+	for _, tag := range want {
+		p.Add(tag, nil)
+	}
+	p.Sorted()
+
+	bus := p.Listen()
+	defer p.Unlisten(bus)
+	if got := listenFor(t, bus, len(want)); !slices.Equal(got, want) {
+		t.Errorf("expected the queued events as %v, got %v", want, got)
+	}
+}
+
+func TestEventPool_AddWhileQueuedEventsAreSent(t *testing.T) {
+	p := NewEventPool(false, true)
+	p.Add("first", nil)
+	p.Add("second", nil)
+	bus := p.Listen()
+	defer p.Unlisten(bus)
+
+	// the listener has read nothing yet
+	time.Sleep(50 * time.Millisecond)
+	p.Add("third", nil)
+
+	got := listenFor(t, bus, 3)
+	slices.Sort(got)
+	if want := []string{"first", "second", "third"}; !slices.Equal(got, want) {
+		t.Errorf("expected each event once, got %v", got)
+	}
+	select {
+	case e := <-bus:
+		t.Errorf("got %s twice", e.Tag)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func TestEventPool_SortedReturnsACopy(t *testing.T) {
+	p := NewEventPool(false, true)
+	p.Add("first", nil)
+	p.Add("second", nil)
+
+	events := p.Sorted()
+	if events[0].Tag != "first" || events[1].Tag != "second" {
+		t.Errorf("expected the oldest event first, got %v", events)
+	}
+	events[0].Tag = "changed"
+	if got := p.Sorted()[0].Tag; got != "first" {
+		t.Errorf("the pool changed to %s", got)
 	}
 }
