@@ -25,6 +25,13 @@ type rotation struct {
 	Period   float64
 }
 
+// eventWaiter is a pending events.waitfor command.
+type eventWaiter struct {
+	tag string
+	// buffered, so that the stream never blocks on a wait that just timed out
+	found chan session.Event
+}
+
 type EventsStream struct {
 	session.SessionModule
 	timeFormat string
@@ -38,8 +45,7 @@ type EventsStream struct {
 	outputFile    atomic.Pointer[os.File]
 	rotation      rotation
 	triggerList   *TriggerList
-	waitFor       string
-	waitChan      chan *session.Event
+	waiter        atomic.Pointer[eventWaiter]
 	eventListener <-chan session.Event
 	quit          chan bool
 	dumpHttpReqs  bool
@@ -53,8 +59,6 @@ func NewEventsStream(s *session.Session) *EventsStream {
 		output:        os.Stdout,
 		timeFormat:    "15:04:05",
 		quit:          make(chan bool),
-		waitChan:      make(chan *session.Event),
-		waitFor:       "",
 		triggerList:   NewTriggerList(),
 	}
 
@@ -298,9 +302,8 @@ func (mod *EventsStream) Start() error {
 			var e session.Event
 			select {
 			case e = <-mod.eventListener:
-				if e.Tag == mod.waitFor {
-					mod.waitFor = ""
-					mod.waitChan <- &e
+				if w := mod.waiter.Load(); w != nil && e.Tag == w.tag && mod.waiter.CompareAndSwap(w, nil) {
+					w.found <- e
 				}
 
 				if !mod.Session.EventsIgnoreList.Ignored(e) {
@@ -345,27 +348,25 @@ func (mod *EventsStream) Show(limit int) error {
 }
 
 func (mod *EventsStream) startWaitingFor(tag string, timeout int) error {
+	var expired <-chan time.Time
 	if timeout == 0 {
 		mod.Info("waiting for event %s ...", tui.Green(tag))
 	} else {
 		mod.Info("waiting for event %s for %d seconds ...", tui.Green(tag), timeout)
-		go func() {
-			time.Sleep(time.Duration(timeout) * time.Second)
-			mod.waitFor = ""
-			mod.waitChan <- nil
-		}()
+		expired = time.After(time.Duration(timeout) * time.Second)
 	}
 
-	mod.waitFor = tag
-	event := <-mod.waitChan
+	w := &eventWaiter{tag: tag, found: make(chan session.Event, 1)}
+	mod.waiter.Store(w)
 
-	if event == nil {
-		return fmt.Errorf("'events.waitFor %s %d' timed out.", tag, timeout)
-	} else {
+	select {
+	case event := <-w.found:
 		mod.Debug("got event: %v", event)
+		return nil
+	case <-expired:
+		mod.waiter.CompareAndSwap(w, nil)
+		return fmt.Errorf("'events.waitFor %s %d' timed out.", tag, timeout)
 	}
-
-	return nil
 }
 
 func (mod *EventsStream) Stop() error {
