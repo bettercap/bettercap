@@ -23,6 +23,8 @@ type rotation struct {
 	Format   string
 	How      string
 	Period   float64
+	// when the period was last checked, used to rotate by time
+	lastCheck time.Time
 }
 
 // eventWaiter is a pending events.waitfor command.
@@ -254,13 +256,9 @@ func (mod *EventsStream) Configure() (err error) {
 			mod.output = os.Stdout
 			mod.outputFile.Store(nil)
 		} else if mod.outputName, err = fs.Expand(output); err == nil {
-			var fp *os.File
-			fp, err = os.OpenFile(mod.outputName, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-			if err != nil {
+			if err = mod.openOutput(); err != nil {
 				return err
 			}
-			mod.output = fp
-			mod.outputFile.Store(fp)
 		}
 	}
 
