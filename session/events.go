@@ -195,9 +195,12 @@ func (p *EventPool) Sorted() []Event {
 	p.Lock()
 	defer p.Unlock()
 
-	// sort a copy, Add and Listen need the newest event first
+	// Sort a copy, Add and Listen need the newest event first. Reverse
+	// first so equal timestamps (coarse clocks on Windows) keep insertion
+	// order oldest-first.
 	events := slices.Clone(p.events)
-	sort.Slice(events, func(i, j int) bool {
+	slices.Reverse(events)
+	sort.SliceStable(events, func(i, j int) bool {
 		return events[i].Time.Before(events[j].Time)
 	})
 
