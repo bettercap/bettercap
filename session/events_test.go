@@ -366,3 +366,20 @@ func TestEventPool_SortedReturnsACopy(t *testing.T) {
 		t.Errorf("the pool changed to %s", got)
 	}
 }
+
+func TestEventPool_SortedKeepsInsertionOrderForEqualTimestamps(t *testing.T) {
+	now := time.Now()
+	p := NewEventPool(false, true)
+	p.events = []Event{
+		{Tag: "third", Time: now},
+		{Tag: "second", Time: now},
+		{Tag: "first", Time: now},
+	}
+	got := p.Sorted()
+	want := []string{"first", "second", "third"}
+	for i, e := range got {
+		if e.Tag != want[i] {
+			t.Fatalf("Sorted() = %v, want %v", got, want)
+		}
+	}
+}
