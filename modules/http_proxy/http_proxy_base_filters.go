@@ -80,7 +80,10 @@ func (p *HTTPProxy) doScriptInjection(res *http.Response, cType string) error {
 	raw, err := io.ReadAll(res.Body)
 	if err != nil {
 		return err
-	} else if html := string(raw); strings.Contains(html, "</head>") {
+	}
+
+	html := string(raw)
+	if strings.Contains(html, "</head>") {
 		p.Info("> injecting javascript (%d bytes) into %s (%d bytes) for %s",
 			len(p.jsHook),
 			tui.Yellow(res.Request.Host+res.Request.URL.Path),
@@ -89,13 +92,9 @@ func (p *HTTPProxy) doScriptInjection(res *http.Response, cType string) error {
 
 		html = strings.Replace(html, "</head>", p.jsHook, -1)
 		res.Header.Set("Content-Length", strconv.Itoa(len(html)))
-
-		// reset the response body to the original unread state
-		res.Body = io.NopCloser(strings.NewReader(html))
-
-		return nil
 	}
 
+	res.Body = io.NopCloser(strings.NewReader(html))
 	return nil
 }
 
