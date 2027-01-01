@@ -90,10 +90,11 @@ func (env *Environment) Set(name, value string) string {
 
 	old := env.Data[name]
 	env.Data[name] = value
+	cb, hasCallback := env.cbs[name]
 
 	env.Unlock()
 
-	if cb, hasCallback := env.cbs[name]; hasCallback {
+	if hasCallback {
 		cb(value)
 	}
 
