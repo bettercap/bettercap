@@ -130,7 +130,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3 # v1.4.9
+      - uses: vmactions/openbsd-vm@e134fcc94e49365caeaf8934e490b79381d4b1b4 # v1.5.0
         with:
           release: "8.0"
           copyback: false
