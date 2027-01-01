@@ -286,6 +286,7 @@ func TestTickerWorker(t *testing.T) {
 		Commands: []string{"help"},
 		Period:   100 * time.Millisecond,
 		Running:  true,
+		stop:     make(chan struct{}),
 	}
 
 	// Start worker in goroutine
@@ -299,7 +300,7 @@ func TestTickerWorker(t *testing.T) {
 	time.Sleep(150 * time.Millisecond)
 
 	// Stop the worker
-	params.Running = false
+	params.stopNow()
 
 	// Wait for worker to finish
 	select {
@@ -368,6 +369,58 @@ func TestTickEvent(t *testing.T) {
 	event := TickEvent{}
 	// TickEvent is empty, just ensure it can be created
 	_ = event
+}
+
+func TestTickerRestartDoesNotDuplicate(t *testing.T) {
+	s := createMockSession(t)
+	mod := NewTicker(s)
+	s.Events.Clear()
+
+	mod.Session.Env.Set("ticker.period", "1")
+	mod.Session.Env.Set("ticker.commands", "")
+
+	// Restart within one period: the first worker must not keep ticking alongside the second.
+	if err := mod.Start(); err != nil {
+		t.Fatalf("first Start failed: %v", err)
+	}
+	if err := mod.Stop(); err != nil {
+		t.Fatalf("Stop failed: %v", err)
+	}
+	if err := mod.Start(); err != nil {
+		t.Fatalf("second Start failed: %v", err)
+	}
+
+	if err := mod.createNamed("dup", 1, ""); err != nil {
+		t.Fatalf("first createNamed failed: %v", err)
+	}
+	if err := mod.destroyNamed("dup"); err != nil {
+		t.Fatalf("destroyNamed failed: %v", err)
+	}
+	if err := mod.createNamed("dup", 1, ""); err != nil {
+		t.Fatalf("second createNamed failed: %v", err)
+	}
+
+	time.Sleep(1300 * time.Millisecond)
+	if err := mod.Stop(); err != nil {
+		t.Fatalf("final Stop failed: %v", err)
+	}
+
+	mainTicks := 0
+	namedTicks := 0
+	for _, ev := range s.Events.Sorted() {
+		switch ev.Tag {
+		case "tick":
+			mainTicks++
+		case "ticker.dup":
+			namedTicks++
+		}
+	}
+	if mainTicks != 1 {
+		t.Fatalf("expected 1 main tick after restarting within one period, got %d", mainTicks)
+	}
+	if namedTicks != 1 {
+		t.Fatalf("expected 1 named tick after recreating within one period, got %d", namedTicks)
+	}
 }
 
 // Benchmark tests
