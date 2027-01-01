@@ -12,6 +12,18 @@ type Params struct {
 	Period   time.Duration
 	Commands []string
 	Running  bool
+	stop     chan struct{}
+}
+
+func (p *Params) stopNow() {
+	p.Running = false
+	if p.stop != nil {
+		select {
+		case <-p.stop:
+		default:
+			close(p.stop)
+		}
+	}
 }
 
 type Ticker struct {
@@ -98,6 +110,7 @@ func (mod *Ticker) Configure() error {
 		Commands: session.ParseCommands(commands),
 		Period:   time.Duration(period) * time.Second,
 		Running:  true,
+		stop:     make(chan struct{}),
 	}
 
 	return nil
@@ -117,15 +130,25 @@ func (mod *Ticker) worker(name string, params *Params) {
 	}
 
 	tick := time.NewTicker(params.Period)
-	for range tick.C {
-		if !params.Running {
-			break
-		}
+	defer tick.Stop()
 
-		session.I.Events.Add(eventName, TickEvent{})
-		for _, cmd := range params.Commands {
-			if err := mod.Session.Run(cmd); err != nil {
-				mod.Error("%s", err)
+loop:
+	for {
+		select {
+		case <-params.stop:
+			break loop
+		case <-tick.C:
+			select {
+			case <-params.stop:
+				break loop
+			default:
+			}
+
+			session.I.Events.Add(eventName, TickEvent{})
+			for _, cmd := range params.Commands {
+				if err := mod.Session.Run(cmd); err != nil {
+					mod.Error("%s", err)
+				}
 			}
 		}
 	}
@@ -142,15 +165,16 @@ func (mod *Ticker) Start() error {
 		return err
 	}
 
+	params := mod.main
 	return mod.SetRunning(true, func() {
-		mod.worker("main", &mod.main)
+		mod.worker("main", &params)
 	})
 }
 
 func (mod *Ticker) Stop() error {
-	mod.main.Running = false
+	mod.main.stopNow()
 	for _, params := range mod.named {
-		params.Running = false
+		params.stopNow()
 	}
 
 	return mod.SetRunning(false, nil)
@@ -165,6 +189,7 @@ func (mod *Ticker) createNamed(name string, period int, commands string) error {
 		Commands: session.ParseCommands(commands),
 		Period:   time.Duration(period) * time.Second,
 		Running:  true,
+		stop:     make(chan struct{}),
 	}
 
 	mod.named[name] = params
@@ -179,7 +204,7 @@ func (mod *Ticker) destroyNamed(name string) error {
 		return errors.New("ticker '" + name + "' not found")
 	}
 
-	mod.named[name].Running = false
+	mod.named[name].stopNow()
 	delete(mod.named, name)
 
 	return nil
