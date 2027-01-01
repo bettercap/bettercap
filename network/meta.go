@@ -3,6 +3,7 @@ package network
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -113,14 +114,31 @@ func (m *Meta) Empty() bool {
 }
 
 func (m *Meta) MergeDifferentFields(other *Meta) []string {
+	updated := []string{}
+	if m == nil || other == nil || m == other {
+		return updated
+	}
+
+	other.Lock()
+	var snapshot map[string]interface{}
+	if other.m != nil {
+		snapshot = make(map[string]interface{}, len(other.m))
+		for k, v := range other.m {
+			snapshot[k] = v
+		}
+	}
+	other.Unlock()
+
+	if snapshot == nil {
+		return updated
+	}
+
 	m.Lock()
 	defer m.Unlock()
 
-	updated := []string{}
-
-	if m.m != nil && other.m != nil {
-		for k, v := range other.m {
-			if m.m[k] != v {
+	if m.m != nil {
+		for k, v := range snapshot {
+			if !reflect.DeepEqual(m.m[k], v) {
 				m.m[k] = v
 				updated = append(updated, k)
 			}
