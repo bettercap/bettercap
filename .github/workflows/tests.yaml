@@ -147,7 +147,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: vmactions/netbsd-vm@5957cf330aef2e6ddc63c604364c99ce2e02b91d # v1.5.3
+      - uses: vmactions/netbsd-vm@21339cf88be0feed8dbf0021713e38f0af80efb0 # v1.5.5
         with:
           release: "11.1"
           copyback: false
