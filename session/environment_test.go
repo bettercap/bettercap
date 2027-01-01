@@ -2,9 +2,11 @@ package session
 
 import (
 	"encoding/json"
+	"fmt"
 	"io/ioutil"
 	"os"
 	"reflect"
+	"sync"
 	"testing"
 )
 
@@ -283,4 +285,30 @@ func TestSessionEnvironmentSorted(t *testing.T) {
 	} else if sorted := env.Sorted(); !reflect.DeepEqual(sorted, testEnvSorted) {
 		t.Fatalf("unexpected sorted keys: %v", sorted)
 	}
+}
+
+func TestSessionEnvironmentSetCallbackConcurrent(t *testing.T) {
+	env, err := NewEnvironment("")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 1000; i++ {
+			key := fmt.Sprintf("k%d", i)
+			env.WithCallback(key, "v", func(string) {
+				env.Get(key)
+			})
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 1000; i++ {
+			env.Set("k0", fmt.Sprintf("v%d", i))
+		}
+	}()
+	wg.Wait()
 }
