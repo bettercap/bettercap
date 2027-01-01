@@ -109,4 +109,23 @@ func TestParseCommands(t *testing.T) {
 			t.Fatalf("expected [%q] got %q", cmd, commands)
 		}
 	})
+	t.Run("keeps empty quotes inside opposite quotes and literal sentinel text", func(t *testing.T) {
+		cases := []struct {
+			input string
+			want  string
+		}{
+			{`set foo ""`, `set foo ""`},
+			{`set foo ''`, `set foo ""`},
+			{`set foo 'a""b'`, `set foo a""b`},
+			{`set foo "a''b"`, `set foo a''b`},
+			{`set foo "a''b;c"`, `set foo a''b;c`},
+			{`set foo <empty>`, `set foo <empty>`},
+		}
+		for _, tc := range cases {
+			commands := ParseCommands(tc.input)
+			if len(commands) != 1 || commands[0] != tc.want {
+				t.Errorf("ParseCommands(%q) = %q, want [%q]", tc.input, commands, tc.want)
+			}
+		}
+	})
 }
