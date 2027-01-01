@@ -48,6 +48,8 @@ func (mod *SynScanner) parsePorts(args []string) (err error) {
 	if argc > 2 && str.Trim(args[2]) != "" {
 		if mod.endPort, err = strconv.Atoi(str.Trim(args[2])); err != nil {
 			return fmt.Errorf("invalid end port %s: %s", args[2], err)
+		} else if mod.endPort > 65535 {
+			mod.endPort = 65535
 		}
 	}
 
