@@ -20,7 +20,7 @@ workflows:
         - 'msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e'
         - 'vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915'
         - 'vmactions/netbsd-vm@5957cf330aef2e6ddc63c604364c99ce2e02b91d'
-        - 'vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3'
+        - 'vmactions/openbsd-vm@e134fcc94e49365caeaf8934e490b79381d4b1b4'
 dependencies:
     'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1':
         ref: 'v7.0.1'
@@ -82,8 +82,8 @@ dependencies:
         commit: 'sha1-5957cf330aef2e6ddc63c604364c99ce2e02b91d'
         owner_id: 71690866
         repo_id: 324264532
-    'vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3':
-        ref: 'v1.4.9'
-        commit: 'sha1-f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3'
+    'vmactions/openbsd-vm@e134fcc94e49365caeaf8934e490b79381d4b1b4':
+        ref: 'v1.5.0'
+        commit: 'sha1-e134fcc94e49365caeaf8934e490b79381d4b1b4'
         owner_id: 71690866
         repo_id: 300542254
