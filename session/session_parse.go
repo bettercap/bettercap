@@ -15,9 +15,9 @@ func ParseCommands(line string) []string {
 	doubleQuoted := false
 	finish := false
 
-	line = strings.Replace(line, `""`, `"<empty>"`, -1)
-	line = strings.Replace(line, `''`, `"<empty>"`, -1)
-	for _, c := range line {
+	runes := []rune(line)
+	for i := 0; i < len(runes); i++ {
+		c := runes[i]
 		switch c {
 		case ';':
 			if !singleQuoted && !doubleQuoted {
@@ -33,6 +33,9 @@ func ParseCommands(line string) []string {
 			} else if singleQuoted {
 				// quote initiated with ', so we ignore it
 				buf += string(c)
+			} else if i+1 < len(runes) && runes[i+1] == '"' {
+				buf += `""`
+				i++
 			} else {
 				// quote init here
 				doubleQuoted = true
@@ -43,6 +46,9 @@ func ParseCommands(line string) []string {
 				singleQuoted = false
 			} else if doubleQuoted {
 				buf += string(c)
+			} else if i+1 < len(runes) && runes[i+1] == '\'' {
+				buf += `""`
+				i++
 			} else {
 				singleQuoted = true
 			}
@@ -52,7 +58,6 @@ func ParseCommands(line string) []string {
 		}
 
 		if finish {
-			buf = strings.Replace(buf, `<empty>`, `""`, -1)
 			args = append(args, buf)
 			finish = false
 			buf = ""
@@ -60,7 +65,6 @@ func ParseCommands(line string) []string {
 	}
 
 	if len(buf) > 0 {
-		buf = strings.Replace(buf, `<empty>`, `""`, -1)
 		args = append(args, buf)
 	}
 
